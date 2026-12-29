@@ -17,10 +17,28 @@ const removeButtons = (p: Page) => p.$$<HTMLButtonElement>('.comparator-row butt
 const stored = () => localStorage.getItem(STORAGE_KEY);
 const cells = (p: Page) => p.$$('.score-table tbody tr').map((tr) => [...tr.children].map((c) => c.textContent));
 
-/** A click as a mouse or a finger makes it (detail 1 or more), at a given event time. */
-function pointerClick(el: Element, timeStamp: number, detail = 1) {
-  const e = new MouseEvent('click', { bubbles: true, cancelable: true, detail });
+type PointerKind = 'mouse' | 'touch' | 'pen';
+type ClickOptions = { pointerType?: PointerKind; down?: PointerKind };
+
+/**
+ * A click as a mouse or a finger makes it (detail 1 or more), at a given event time. By default it
+ * lands on the middle of the button's row of a page that does not move: rows 50 px apart. A point
+ * may be given instead, for a page that moved under the pointer (R3.F1-1).
+ * jsdom has no PointerEvent: `pointerType` is set on the click when given, and missing otherwise,
+ * as in a browser whose click is a plain MouseEvent (R3.F2-1, R3.F3-2). `down` sends a `pointerdown`
+ * of that type on the button first, as every browser with pointer events does.
+ */
+function pointerClick(el: Element, timeStamp: number, detail = 1, point?: { x: number; y: number }, opts: ClickOptions = {}) {
+  const row = [...document.querySelectorAll('.comparator-row button')].indexOf(el);
+  const { x, y } = point ?? { x: 300, y: 400 + 50 * row };
+  if (opts.down) {
+    const d = new MouseEvent('pointerdown', { bubbles: true, cancelable: true, clientX: x, clientY: y });
+    Object.defineProperty(d, 'pointerType', { value: opts.down });
+    el.dispatchEvent(d);
+  }
+  const e = new MouseEvent('click', { bubbles: true, cancelable: true, detail, clientX: x, clientY: y });
   Object.defineProperty(e, 'timeStamp', { value: timeStamp });
+  if (opts.pointerType) Object.defineProperty(e, 'pointerType', { value: opts.pointerType });
   el.dispatchEvent(e);
 }
 
@@ -430,5 +448,231 @@ describe('R3.2-1 and Manager\'s re-check at eaccd26: only a second press on the 
     pointerClick(row2, 1100, 2);
     expect(document.activeElement).toBe(p.$('#comparators-heading'));
     expect(p.network()).toBe('1-2 1-3 2-4');
+  });
+});
+
+describe('R3.F1-1: a double press at one point takes one, whatever row the page moves under it', () => {
+  it('the finding\'s case: the last row, then the row the page moved under the same point, 150 ms apart, takes one', async () => {
+    const p = await openPage('#/hole/3');
+    addAll(p, '12 34 13 24');
+    // Scrolled to the bottom: after the last row goes, the row above it lands where it was.
+    pointerClick(removeButtons(p)[3], 1000, 1, { x: 600, y: 700 });
+    pointerClick(removeButtons(p)[2], 1150, 2, { x: 600, y: 700 });
+    expect(p.network()).toBe('1-2 3-4 1-3');
+    expect(document.activeElement).toBe(p.$('#comparators-heading'));
+  });
+
+  it('another form: a long list whose page jumped, an early row under the point, a few px off', async () => {
+    const p = await openPage('#/hole/7');
+    for (let i = 0; i < 6; i++) addAll(p, '12 23');
+    pointerClick(removeButtons(p)[11], 1000, 1, { x: 600, y: 640 });
+    pointerClick(removeButtons(p)[2], 1120, 1, { x: 600 + 15, y: 640 - 18 });
+    expect(p.$$('.comparator-row')).toHaveLength(11);
+  });
+
+  it('the nearest case the old code got right: row 4, then row 1 three rows away, both taken; and the next row 21 px away', async () => {
+    const p = await openPage('#/hole/3');
+    addAll(p, '12 34 13 24');
+    pointerClick(removeButtons(p)[3], 1000, 1, { x: 600, y: 700 });
+    pointerClick(removeButtons(p)[0], 1150, 1, { x: 600, y: 700 - 3 * 50 });
+    expect(p.network()).toBe('3-4 1-3');
+    // Just over the distance, on the next row (half a row is 22 px): taken.
+    addAll(p, '12 24');
+    pointerClick(removeButtons(p)[3], 3000, 1, { x: 600, y: 700 });
+    pointerClick(removeButtons(p)[2], 3100, 1, { x: 600, y: 700 - 21 });
+    expect(p.network()).toBe('3-4 1-3');
+  });
+
+  it('another form of the nearest case: the same point after a scroll by the player (or a test runner) is taken', async () => {
+    const p = await openPage('#/hole/3');
+    addAll(p, '12 34 13 24');
+    pointerClick(removeButtons(p)[0], 1000, 1, { x: 600, y: 700 });
+    Object.defineProperty(window, 'scrollY', { configurable: true, value: 150 });
+    try {
+      pointerClick(removeButtons(p)[2], 1100, 1, { x: 600, y: 700 });
+    } finally {
+      Object.defineProperty(window, 'scrollY', { configurable: true, value: 0 });
+    }
+    expect(p.network()).toBe('3-4 1-3');
+  });
+
+  it('a double tap that drifts along the same "Remove" (30 px across, past the point\'s 20 px) still takes one: the same row', async () => {
+    const p = await openPage('#/hole/3');
+    addAll(p, '12 34 13 24');
+    pointerClick(removeButtons(p)[1], 1000, 1, { x: 600, y: 450 });
+    pointerClick(removeButtons(p)[1], 1150, 1, { x: 630, y: 452 });
+    expect(p.network()).toBe('1-2 1-3 2-4');
+  });
+
+  it('the same point after the double-press time is taken (a deliberate press)', async () => {
+    const p = await openPage('#/hole/3');
+    addAll(p, '12 34 13 24');
+    pointerClick(removeButtons(p)[3], 1000, 1, { x: 600, y: 700 });
+    pointerClick(removeButtons(p)[2], 1500, 1, { x: 600, y: 700 });
+    expect(p.network()).toBe('1-2 3-4');
+  });
+});
+
+describe('R3.F2-1: a quick single click on a row the page moved under the mouse, with no scroll, is taken', () => {
+  // Hole 3 solved with 1-2 3-4 1-3 2-4 2-3 at 1280 x 800, the page at its top (Reviewer's diag-shift-top):
+  // removing row 1 ends the solved state, the page above the list gets 150 px shorter, and the last row
+  // comes to rest 11 px below the point where row 1 was pressed. scrollY stays 0 throughout.
+  const ROW1 = { x: 1180, y: 718 };
+  const LAST_MOVED = { x: 1180, y: 729 };
+  const mouse: ClickOptions = { pointerType: 'mouse' };
+  const SOLVED = '12 34 13 24 23';
+
+  it.each([80, 300, 450])('the finding\'s case: row 1, then the last row %i ms later, both by single clicks: both taken', async (gap) => {
+    const p = await openPage('#/hole/3');
+    addAll(p, SOLVED);
+    expect(p.network()).toBe('1-2 3-4 1-3 2-4 2-3');
+    pointerClick(removeButtons(p)[0], 1000, 1, ROW1, mouse);
+    pointerClick(removeButtons(p)[3], 1000 + gap, 1, LAST_MOVED, mouse);
+    expect(p.network()).toBe('3-4 1-3 2-4');
+    expect(p.strokes()).toBe(3);
+  });
+
+  it('the nearest case the old code got right: a double-click on row 1 there (the second click with detail 2) takes one', async () => {
+    const p = await openPage('#/hole/3');
+    addAll(p, SOLVED);
+    pointerClick(removeButtons(p)[0], 1000, 1, ROW1, mouse);
+    pointerClick(removeButtons(p)[3], 1150, 2, LAST_MOVED, mouse);
+    expect(p.network()).toBe('3-4 1-3 2-4 2-3');
+    expect(document.activeElement).toBe(p.$('#comparators-heading'));
+  });
+
+  it('the nearest case the old code got right: a double-click on the last row, the page scrolled to its bottom, takes one', async () => {
+    const p = await openPage('#/hole/3');
+    addAll(p, '12 34 13 24');
+    // R3.F1-1's case by mouse: the row above lands where the last one was.
+    pointerClick(removeButtons(p)[3], 1000, 1, { x: 600, y: 700 }, mouse);
+    pointerClick(removeButtons(p)[2], 1150, 2, { x: 600, y: 700 }, mouse);
+    expect(p.network()).toBe('1-2 3-4 1-3');
+    // And a double-click on the same row by mouse, which the same-row rule holds back whatever detail says.
+    pointerClick(removeButtons(p)[1], 3000, 1, undefined, mouse);
+    pointerClick(removeButtons(p)[1], 3150, 2, undefined, mouse);
+    expect(p.network()).toBe('1-2 1-3');
+  });
+
+  it('another form: a tap, a pen or a click without pointerType at the same moved point keeps the point rule (held back)', async () => {
+    for (const pointerType of ['touch', 'pen', undefined] as const) {
+      const p = await openPage('#/hole/3');
+      addAll(p, SOLVED);
+      pointerClick(removeButtons(p)[0], 1000, 1, ROW1, { pointerType });
+      pointerClick(removeButtons(p)[3], 1300, 1, LAST_MOVED, { pointerType });
+      expect(p.network()).toBe('3-4 1-3 2-4 2-3');
+    }
+  });
+});
+
+describe('R3.F2-2, explained in D-40: two taps on adjacent rows near their shared edge count as one point by touch, not by mouse', () => {
+  // Two "Remove" buttons, 44 px tall, about 10.6 px apart: row 1's box ends at 417.4, row 2's starts at 428.
+  const ROW_2_TOP_EDGE = { x: 1180, y: 430 };
+  const ROW_1_BOTTOM_EDGE = { x: 1180, y: 415.4 };
+
+  it('the trade-off: row 2 tapped 2 px inside its top edge, then row 1 2 px inside its bottom edge, 14.6 px and 200 ms apart: only the first taken', async () => {
+    for (const pointerType of ['touch', 'pen'] as const) {
+      const p = await openPage('#/hole/3');
+      addAll(p, '12 34 13 24');
+      pointerClick(removeButtons(p)[1], 1000, 1, ROW_2_TOP_EDGE, { pointerType });
+      pointerClick(removeButtons(p)[0], 1200, 1, ROW_1_BOTTOM_EDGE, { pointerType });
+      expect(p.network()).toBe('1-2 1-3 2-4');
+      expect(document.activeElement).toBe(p.$('#comparators-heading'));
+    }
+  });
+
+  it('by mouse, the same two points as single clicks (detail 1 each) are both taken', async () => {
+    const p = await openPage('#/hole/3');
+    addAll(p, '12 34 13 24');
+    pointerClick(removeButtons(p)[1], 1000, 1, ROW_2_TOP_EDGE, { pointerType: 'mouse' });
+    pointerClick(removeButtons(p)[0], 1200, 1, ROW_1_BOTTOM_EDGE, { pointerType: 'mouse' });
+    expect(p.network()).toBe('1-3 2-4');
+  });
+
+  it('a double tap that drifts 14 px onto the row the clamp moved there takes one', async () => {
+    const p = await openPage('#/hole/3');
+    addAll(p, '12 34 13 24');
+    pointerClick(removeButtons(p)[3], 1000, 1, { x: 1180, y: 700 }, { pointerType: 'touch' });
+    pointerClick(removeButtons(p)[2], 1150, 1, { x: 1180, y: 714 }, { pointerType: 'touch' });
+    expect(p.network()).toBe('1-2 3-4 1-3');
+  });
+});
+
+describe('R3.F3-1: a double tap near the edge of the last row on a long list takes one', () => {
+  // Hole 7 with 12 rows; the last row's "Remove" spans y 472.8 to 516.8 and is tapped 3.8 px inside its
+  // bottom edge. The removal jumps the page to the heading and row 4 comes under the finger. Touch
+  // adjustment moves the second tap's click 5.5 px further down, outside the first button's box.
+  const fill12 = (p: Page) => {
+    for (let i = 0; i < 6; i++) addAll(p, '12 23');
+  };
+
+  it("the finding's case: the last row at (278, 513), then a tap on another row at (278, 520) 150 ms later: one taken", async () => {
+    const p = await openPage('#/hole/7');
+    fill12(p);
+    pointerClick(removeButtons(p)[11], 1000, 1, { x: 277.7, y: 513 }, { pointerType: 'touch', down: 'touch' });
+    pointerClick(removeButtons(p)[3], 1150, 1, { x: 278, y: 520 }, { pointerType: 'touch', down: 'touch' });
+    expect(p.$$('.comparator-row')).toHaveLength(11);
+    expect(document.activeElement).toBe(p.$('#comparators-heading'));
+  });
+
+  it('another form: near the top edge, the second tap 7 px above the first and on another row, by touch and by pen: one taken', async () => {
+    for (const pointerType of ['touch', 'pen'] as const) {
+      const p = await openPage('#/hole/7');
+      fill12(p);
+      pointerClick(removeButtons(p)[11], 1000, 1, { x: 278, y: 474.8 }, { pointerType });
+      pointerClick(removeButtons(p)[5], 1150, 2, { x: 279, y: 467.8 }, { pointerType });
+      expect(p.$$('.comparator-row')).toHaveLength(11);
+    }
+  });
+
+  it('the nearest cases the old code got right: a double tap at the centre takes one; a tap 21 px away takes the next one', async () => {
+    const p = await openPage('#/hole/7');
+    fill12(p);
+    pointerClick(removeButtons(p)[11], 1000, 1, { x: 278, y: 494.8 }, { pointerType: 'touch' });
+    pointerClick(removeButtons(p)[3], 1150, 1, { x: 278, y: 494.8 }, { pointerType: 'touch' });
+    expect(p.$$('.comparator-row')).toHaveLength(11);
+    pointerClick(removeButtons(p)[10], 3000, 1, { x: 278, y: 494.8 }, { pointerType: 'touch' });
+    pointerClick(removeButtons(p)[3], 3150, 1, { x: 278, y: 494.8 + 21 }, { pointerType: 'touch' });
+    expect(p.$$('.comparator-row')).toHaveLength(9);
+  });
+});
+
+describe("R3.F3-2: a click with no pointerType takes its pointer type from the button's pointerdown", () => {
+  // R3.F2-1's case (hole 3 solved, the last row moved 11 px from row 1's press, no scroll), in a browser
+  // whose click is a plain MouseEvent (Firefox before 129, Safari before 18.2).
+  const SOLVED = '12 34 13 24 23';
+  const ROW1 = { x: 1180, y: 718 };
+  const LAST_MOVED = { x: 1180, y: 729 };
+
+  it("the finding's case: a mouse pointerdown, then a click with no pointerType, single clicks 300 ms apart: both taken", async () => {
+    const p = await openPage('#/hole/3');
+    addAll(p, SOLVED);
+    pointerClick(removeButtons(p)[0], 1000, 1, ROW1, { down: 'mouse' });
+    pointerClick(removeButtons(p)[3], 1300, 1, LAST_MOVED, { down: 'mouse' });
+    expect(p.network()).toBe('3-4 1-3 2-4');
+  });
+
+  it("the nearest case the old code got right: the same with the second click a double-click's (detail 2): one taken", async () => {
+    const p = await openPage('#/hole/3');
+    addAll(p, SOLVED);
+    pointerClick(removeButtons(p)[0], 1000, 1, ROW1, { down: 'mouse' });
+    pointerClick(removeButtons(p)[3], 1150, 2, LAST_MOVED, { down: 'mouse' });
+    expect(p.network()).toBe('3-4 1-3 2-4 2-3');
+  });
+
+  it("another form: a touch pointerdown keeps the point rule; the click's own type comes first; with neither, the point rule", async () => {
+    const cases: [ClickOptions, string][] = [
+      [{ down: 'touch' }, '3-4 1-3 2-4 2-3'],
+      [{ down: 'touch', pointerType: 'mouse' }, '3-4 1-3 2-4'],
+      [{ down: 'mouse', pointerType: 'touch' }, '3-4 1-3 2-4 2-3'],
+      [{}, '3-4 1-3 2-4 2-3'],
+    ];
+    for (const [opts, net] of cases) {
+      const p = await openPage('#/hole/3');
+      addAll(p, SOLVED);
+      pointerClick(removeButtons(p)[0], 1000, 1, ROW1, opts);
+      pointerClick(removeButtons(p)[3], 1300, 1, LAST_MOVED, opts);
+      expect(p.network()).toBe(net);
+    }
   });
 });

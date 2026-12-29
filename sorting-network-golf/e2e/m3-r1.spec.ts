@@ -407,3 +407,189 @@ test.describe('R3.2-1: presses on two different rows take both; a double press l
     }
   });
 });
+
+// ---- R3.F1-1: a double press at one point takes one, even when the rows move under the pointer ----
+
+test.describe('R3.F1-1: a double press on the last row takes one when the page moves', () => {
+  test.use({ viewport: { width: 1280, height: 800 } });
+
+  test('hole 3, 1-2 3-4 1-3 2-4, the page scrolled to its bottom: a dblclick() on the last "Remove" takes one', async ({ page }) => {
+    await page.goto('/#/hole/3');
+    await addAll(page, '12 34 13 24');
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    const b = (await removeButton(page, 3).boundingBox())!;
+    await page.mouse.dblclick(b.x + b.width / 2, b.y + b.height / 2);
+    await expect(page.locator('.comparator-row')).toHaveCount(3);
+    expect(await network(page)).toBe('1-2 3-4 1-3');
+    await expect(page.locator('#comparators-heading')).toBeFocused();
+    // The nearest case the old code got right, beside it: the first, then the last, are both taken.
+    await removeButton(page, 0).click();
+    await removeButton(page, 1).click();
+    expect(await network(page)).toBe('3-4');
+  });
+
+  test('a long list, the last row 40 px above the window\'s bottom: a double press takes one', async ({ page }) => {
+    await page.goto('/#/hole/7');
+    for (let i = 0; i < 6; i++) await addAll(page, '12 23');
+    const last = removeButton(page, 11);
+    await last.evaluate((el) => window.scrollBy(0, el.getBoundingClientRect().bottom - (window.innerHeight - 40)));
+    const b = (await last.boundingBox())!;
+    const x = b.x + b.width / 2;
+    const y = b.y + b.height / 2;
+    await page.mouse.click(x, y);
+    await page.mouse.click(x, y, { clickCount: 2 });
+    await expect(page.locator('.comparator-row')).toHaveCount(11);
+    // The second press may land on no control once the page has moved; never on a "Remove".
+    expect(await page.evaluate(() => !!document.activeElement?.closest('.comparator-row'))).toBe(false);
+  });
+});
+
+// ---- R3.F2-1: a quick single click on the row the page moved under the mouse is taken ----
+
+test.describe('R3.F2-1: hole 3 solved, page at its top, 1280 x 800: removing row 1 moves the last row under the pointer', () => {
+  test.use({ viewport: { width: 1280, height: 800 } });
+
+  /** Each click's event time and `detail`, as the page saw them. */
+  const recordClicks = (page: Page) =>
+    page.evaluate(() => {
+      const w = window as unknown as { clicks: { t: number; detail: number }[] };
+      w.clicks = [];
+      document.addEventListener('click', (e) => w.clicks.push({ t: e.timeStamp, detail: e.detail }), true);
+    });
+  const clicks = (page: Page) => page.evaluate(() => (window as unknown as { clicks: { t: number; detail: number }[] }).clicks);
+  const centre = async (page: Page, i: number) => {
+    const b = (await removeButton(page, i).boundingBox())!;
+    return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+  };
+
+  async function solvedAtTop(page: Page) {
+    await page.goto('/#/hole/3');
+    await addAll(page, FIXTURE_4);
+    await expect(page.locator('.solved-message')).toHaveText('Sorted in 5 strokes. Par.');
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await recordClicks(page);
+  }
+
+  test('the finding\'s case: a click on row 1, then a quick click on the last row, takes both', async ({ page }) => {
+    await solvedAtTop(page);
+    const first = await centre(page, 0);
+    await page.mouse.click(first.x, first.y);
+    await expect(page.locator('.comparator-row')).toHaveCount(4);
+    // The list moved up without a scroll; the last row is now a few px from the first press.
+    const last = await centre(page, 3);
+    expect(Math.abs(last.y - first.y)).toBeLessThan(20);
+    await page.mouse.click(last.x, last.y);
+    await expect(page.locator('.comparator-row')).toHaveCount(3);
+    expect(await network(page)).toBe('3-4 1-3 2-4');
+    const c = await clicks(page);
+    expect(c.map((k) => k.detail)).toEqual([1, 1]);
+    expect(c[1].t - c[0].t).toBeLessThan(500);
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  });
+
+  test('the nearest case the old code got right: a double-click on row 1 there takes one', async ({ page }) => {
+    await solvedAtTop(page);
+    const first = await centre(page, 0);
+    await page.mouse.dblclick(first.x, first.y);
+    await expect(page.locator('.comparator-row')).toHaveCount(4);
+    expect(await network(page)).toBe('3-4 1-3 2-4 2-3');
+    expect((await clicks(page)).map((k) => k.detail)).toEqual([1, 2]);
+    await expect(page.locator('#comparators-heading')).toBeFocused();
+  });
+
+  test('the nearest case the old code got right: a double-click on the last row of the solved list, scrolled into view, takes one', async ({ page }) => {
+    await solvedAtTop(page);
+    // At the top of the page the last row is below the window; bring it in, as a player would.
+    await removeButton(page, 4).scrollIntoViewIfNeeded();
+    const last = await centre(page, 4);
+    await page.mouse.dblclick(last.x, last.y);
+    await expect(page.locator('.comparator-row')).toHaveCount(4);
+    expect(await network(page)).toBe('1-2 3-4 1-3 2-4');
+  });
+});
+
+// ---- R3.F3-1: a double tap near the edge of the last row on a long list takes one ----
+
+test.describe('R3.F3-1: a phone, hole 7 with 12 rows, the last row 150 px above the window\'s bottom', () => {
+  test.use({ viewport: { width: 375, height: 667 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
+
+  for (const [edge, inset, drift] of [
+    ['bottom', 2, 4],
+    ['bottom', 4, 8],
+    ['top', 2, 4],
+  ] as const) {
+    test(`CDP taps ${inset} px inside the button's ${edge} edge, then ${drift} px further out: one taken`, async ({ page, context }) => {
+      // Twelve rows stored, as after a reload (AC-26).
+      await page.goto('/#/hole/7');
+      const net = '12 34 56 78 13 24 57 68 23 67 14 58'.replace(/ /g, '');
+      await page.evaluate(([k, n]) => localStorage.setItem(k, JSON.stringify({ version: 1, last: 7, holes: { 7: { network: n } } })), [KEY, net]);
+      await page.reload();
+      await expect(page.locator('.comparator-row')).toHaveCount(12);
+      const last = removeButton(page, 11);
+      await last.evaluate((el) => window.scrollBy(0, el.getBoundingClientRect().bottom - (window.innerHeight - 150)));
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      const b = (await last.boundingBox())!;
+      const x = b.x + b.width / 2;
+      const y1 = edge === 'top' ? b.y + inset : b.y + b.height - inset;
+      const y2 = edge === 'top' ? y1 - drift : y1 + drift;
+      const client = await context.newCDPSession(page);
+      const tap = async (y: number) => {
+        await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+        await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      };
+      await tap(y1);
+      await expect(page.locator('.comparator-row')).toHaveCount(11);
+      // The gap is the input under test (D-40): well inside the 500 ms window.
+      await page.waitForTimeout(150);
+      await tap(y2);
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      await expect(page.locator('.comparator-row')).toHaveCount(11);
+    });
+  }
+});
+
+// ---- R3.F3-2: a click with no pointerType (Firefox before 129, Safari before 18.2) ----
+
+test.describe('R3.F3-2: R3.F2-1\'s case in a browser whose click carries no pointerType', () => {
+  test.use({ viewport: { width: 1280, height: 800 } });
+
+  test('a click on row 1, then a quick click on the last row the page moved there, takes both', async ({ page }) => {
+    await page.addInitScript(() => {
+      const d = Object.getOwnPropertyDescriptor(PointerEvent.prototype, 'pointerType')!;
+      Object.defineProperty(PointerEvent.prototype, 'pointerType', {
+        configurable: true,
+        get(this: PointerEvent) {
+          return this.type === 'click' ? undefined : d.get!.call(this);
+        },
+      });
+    });
+    await page.goto('/#/hole/3');
+    await addAll(page, FIXTURE_4);
+    await expect(page.locator('.solved-message')).toHaveText('Sorted in 5 strokes. Par.');
+    await page.evaluate(() => window.scrollTo(0, 0));
+    const types = await page.evaluate(
+      () =>
+        new Promise<string>((resolve) => {
+          document.addEventListener('click', (e) => resolve(String((e as PointerEvent).pointerType)), { once: true, capture: true });
+          document.body.dispatchEvent(new PointerEvent('click', { pointerType: 'mouse' }));
+        }),
+    );
+    expect(types).toBe('undefined');
+    const centre = async (i: number) => {
+      const b = (await removeButton(page, i).boundingBox())!;
+      return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+    };
+    const first = await centre(0);
+    await page.mouse.click(first.x, first.y);
+    await expect(page.locator('.comparator-row')).toHaveCount(4);
+    const last = await centre(3);
+    expect(Math.abs(last.y - first.y)).toBeLessThan(20);
+    await page.mouse.click(last.x, last.y);
+    await expect(page.locator('.comparator-row')).toHaveCount(3);
+    expect(await network(page)).toBe('3-4 1-3 2-4');
+    // The nearest case the old code got right: a double-click there still takes one.
+    const now = await centre(0);
+    await page.mouse.dblclick(now.x, now.y);
+    await expect(page.locator('.comparator-row')).toHaveCount(2);
+  });
+});
