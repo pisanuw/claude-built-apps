@@ -46,8 +46,18 @@ export const io = {
 
 export const EXPORT_FILE = 'line-break-my-data.json';
 
-/** The message after "Delete my account", shown once on the signed-out screen that follows. */
+/**
+ * The message after "Delete my account" (R3.1-4, D-84). The template signs out before it calls back on a deletion, so
+ * the signed-out screen may be on the page already: the message is written there. Otherwise ("Sign in again" calls
+ * back first) it is kept for the next signed-out screen, which shows it once.
+ */
 let farewell = '';
+let showHere: ((text: string) => void) | null = null;
+
+/** The file "Download my data" saves (AC-53, CR-8): `export_my_data`'s answer, and beside it the sign-in's email and name. */
+export function exportFile(data: Record<string, unknown>, person: { email: string | null; name?: string | null }): string {
+  return `${JSON.stringify({ email: person.email ?? 'none', name: person.name ?? 'none', export_my_data: data }, null, 2)}\n`;
+}
 
 function solvedList(ctx: Ctx): HTMLElement {
   const progress = ctx.progress();
@@ -100,19 +110,22 @@ export function mountMe(main: HTMLElement, ctx: Ctx): Screen {
       open.hidden = true;
       go.focus();
     });
+    let busy = false;
     keep.addEventListener('click', () => {
+      if (busy) return;
       close();
       open.focus();
     });
     go.addEventListener('click', () =>
-      act(
+      !busy && act(
         () => {
           close();
           open.focus();
         },
         (on) => {
-          go.disabled = on;
-          keep.disabled = on;
+          // aria-disabled, not disabled: a focused button that disables itself would drop the focus (R3.1-7).
+          busy = on;
+          for (const b of [go, keep]) b.setAttribute('aria-disabled', String(on));
         },
       ),
     );
@@ -122,6 +135,10 @@ export function mountMe(main: HTMLElement, ctx: Ctx): Screen {
   if (!person) {
     message.textContent = farewell;
     farewell = '';
+    const here = (text: string) => {
+      message.textContent = text;
+    };
+    showHere = here;
     section.append(
       h('p', {}, ME_TEXT.signedOut, ' ', ME_TEXT.signInToKeep),
       listSlot,
@@ -132,23 +149,31 @@ export function mountMe(main: HTMLElement, ctx: Ctx): Screen {
       }),
       message,
     );
-    return { sync: drawList, destroy: () => undefined };
+    return {
+      sync: drawList,
+      destroy: () => {
+        if (showHere === here) showHere = null;
+      },
+    };
   }
 
   const account = cloud.account;
   const download = h('button', { type: 'button', class: 'button' }, 'Download my data');
+  let preparing = false;
   download.addEventListener('click', async () => {
-    if (!account) return;
-    download.disabled = true;
+    if (!account || preparing) return;
+    preparing = true;
+    download.setAttribute('aria-disabled', 'true');
     message.textContent = 'Preparing your file.';
     try {
       const data = await account.exportData();
-      io.download(EXPORT_FILE, `${JSON.stringify(data, null, 2)}\n`);
+      io.download(EXPORT_FILE, exportFile(data, person));
       message.textContent = `Your data is saved as ${EXPORT_FILE}.`;
     } catch {
       message.textContent = ME_TEXT.downloadFailed;
     } finally {
-      download.disabled = false;
+      preparing = false;
+      download.setAttribute('aria-disabled', 'false');
     }
   });
   let destroyed = false;
@@ -157,7 +182,7 @@ export function mountMe(main: HTMLElement, ctx: Ctx): Screen {
     statusLine,
     listSlot,
     h('h2', {}, 'Your data'),
-    h('p', {}, 'The file holds your progress, your saved rule, your classes and when you first and last came, as JSON.'),
+    h('p', {}, 'The file holds your progress, your saved rule, your classes, when you first and last came, and your sign-in’s email address and name, as JSON.'),
     h('div', { class: 'me-action' }, download),
     confirmable('Delete my data', ME_TEXT.deleteWhat, 'Yes, delete my data', (done, busy) => {
       busy(true);
@@ -179,8 +204,11 @@ export function mountMe(main: HTMLElement, ctx: Ctx): Screen {
     message,
     h('h2', {}, 'Your account'),
     ctx.accountControl((text) => {
-      farewell = text;
-      message.textContent = text;
+      if (showHere) showHere(text);
+      else {
+        farewell = text;
+        message.textContent = text;
+      }
     }),
   );
   return {

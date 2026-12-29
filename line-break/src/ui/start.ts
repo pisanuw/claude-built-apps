@@ -9,10 +9,17 @@
 import { mountSignIn, onAuth, type AuthClient, type SignInOptions } from '../lib/auth';
 import { deleteAccountControl } from '../lib/account';
 import type { AccountApi } from '../lib/account-api';
+import type { Person } from '../lib/cloud';
 import { previewAuthClient, previewSendLink } from '../lib/preview';
-import { openReturnRoute, rememberRoute } from '../lib/return-route';
+import { forgetRoute, openReturnRoute, rememberRoute } from '../lib/return-route';
 import { localStore } from '../lib/store';
 import { makeCtx, mountApp, type App, type Ctx, type CtxDeps } from './app';
+
+/** The person a session names: its id, email and name (AC-53's file). */
+export function personOf(user: { id: string; email?: string | null; user_metadata?: Record<string, unknown> }): Person {
+  const name = user.user_metadata?.full_name;
+  return { id: user.id, email: user.email ?? null, name: typeof name === 'string' && name.trim() ? name : null };
+}
 
 export interface StartDeps {
   /** The live client, or none for the preview build. */
@@ -39,8 +46,15 @@ export function startApp(doc: Document, deps: StartDeps = {}): Started {
   if (!main || !signin) throw new Error('index.html needs <main id="main"> and <div id="signin">');
 
   openReturnRoute(win, storage);
-  const remember = () => rememberRoute(win.location.hash, storage);
+  // Only the two presses that start a sign-in which can leave the page note where to come back to (R3.1-6, D-85):
+  // "Sign in with Google", and sending the email form (the code's email also holds a link).
+  const remember = (e: Event) => {
+    const t = e.target instanceof Element ? e.target : null;
+    const emailForm = e.type === 'submit' && !!t?.querySelector('input[type="email"]');
+    if (emailForm || (e.type === 'click' && t?.closest('.hw-signin-google'))) rememberRoute(win.location.hash, storage);
+  };
   signin.addEventListener('click', remember, true);
+  signin.addEventListener('submit', remember, true);
 
   const client = deps.client;
   const ctx = makeCtx(localStore(storage), {
@@ -50,11 +64,15 @@ export function startApp(doc: Document, deps: StartDeps = {}): Started {
     accountControl: (onDone) => deleteAccountControl({ ...(client ? { client } : {}), ...deps.signIn?.deleteOptions, onDone }),
   });
   const app = mountApp(main, ctx, win);
+  // Any change of person on this page (a code typed here, a sign-out, another tab's change) ends the note's use.
+  const offPerson = ctx.cloud.on((e) => {
+    if (e === 'person') forgetRoute(storage);
+  });
   let stopAuth = () => {};
   let unmount: () => void;
   if (client) {
     unmount = mountSignIn(signin, { ...deps.signIn, client });
-    stopAuth = onAuth((user) => ctx.cloud.setPerson(user ? { id: user.id, email: user.email ?? null } : null), client);
+    stopAuth = onAuth((user) => ctx.cloud.setPerson(user ? personOf(user) : null), client);
   } else {
     unmount = mountSignIn(signin, { profileClient: false, sendLink: previewSendLink, completeFromUrl: false, storage: null, ...deps.signIn, client: previewAuthClient() });
     ctx.cloud.setPerson(null);
@@ -67,6 +85,8 @@ export function startApp(doc: Document, deps: StartDeps = {}): Started {
       unmount();
       app.destroy();
       signin.removeEventListener('click', remember, true);
+      signin.removeEventListener('submit', remember, true);
+      offPerson();
     },
   };
 }

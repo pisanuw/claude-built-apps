@@ -1,8 +1,9 @@
 /**
  * The screen to come back to after a sign-in that leaves the page (AC-51, S3-4). Google returns to the page's address
  * with `?code=` and no hash, and the emailed link opens a new page with `?token_hash=…&type=email` and no hash, so the
- * route open when the sign-in started is kept in this browser's local storage, written when a sign-in control is
- * pressed, and opened once by the page that comes back.
+ * route open when the sign-in started is kept in this browser's local storage, written when "Sign in with Google" is
+ * pressed or a code is asked for, opened once by the page that comes back, and removed at any change of person on a
+ * page that stayed (R3.1-6).
  */
 import { parseRoute } from '../core/router';
 
@@ -15,6 +16,15 @@ export function rememberRoute(hash: string, storage: () => Storage | null = () =
     storage()?.setItem(RETURN_KEY, hash || '#/');
   } catch {
     // Storage is blocked: the page comes back to the home screen.
+  }
+}
+
+/** Removes the note: a sign-in that did not leave the page, or a sign-out (R3.1-6). */
+export function forgetRoute(storage: () => Storage | null = () => window.localStorage): void {
+  try {
+    storage()?.removeItem(RETURN_KEY);
+  } catch {
+    // Storage is blocked: nothing was noted.
   }
 }
 

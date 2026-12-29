@@ -89,6 +89,11 @@ export async function serve(context: BrowserContext, b: Backend): Promise<void> 
       return route.fulfill({ status: r.status, headers: { ...r.headers, ...CORS }, body: r.body });
     }
     b.auth.push(`${req.method()} ${u.pathname}`);
+    // The platform's sign-in-link function (the emailed code): sent with a code, and any typed code wrong.
+    if (u.pathname === '/functions/v1/sign-in-link') {
+      const body = JSON.parse(req.postData() ?? '{}') as { action?: string };
+      return route.fulfill({ json: body.action === 'verify' ? { status: 'wrong', left: 4 } : { status: 'sent', withCode: true }, headers: CORS });
+    }
     if (u.pathname === '/auth/v1/authorize') return route.fulfill({ status: 302, headers: { location: `${u.searchParams.get('redirect_to')}?code=fake` } });
     if (u.pathname === '/auth/v1/token' || u.pathname === '/auth/v1/verify') return route.fulfill({ json: session(b.who), headers: CORS });
     if (u.pathname.startsWith('/auth/v1/user')) {

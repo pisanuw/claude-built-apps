@@ -98,6 +98,7 @@ export function mountAdmin(main: HTMLElement, ctx: Ctx): Screen {
         ...statsPart(stats),
       ),
     );
+    main.ownerDocument.title = 'Admin · Line Break';
     if (focus) (main.querySelector('h1') as HTMLElement).focus();
   };
   void load(false);

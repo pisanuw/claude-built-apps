@@ -19,10 +19,11 @@ import { RETURN_KEY, openReturnRoute, rememberRoute } from '../src/lib/return-ro
 import { EMAIL_CODE_TEXT, GOOGLE_BUTTON_TEXT, type AuthClient } from '../src/lib/auth';
 import { PREVIEW_SIGN_IN, previewAuthClient, previewSendLink } from '../src/lib/preview';
 import { makeCtx, NOT_SAVED } from '../src/ui/app';
-import { ME_TEXT, deletedText, io, EXPORT_FILE } from '../src/ui/me';
+import { ME_TEXT, deletedText, exportFile, io, EXPORT_FILE } from '../src/ui/me';
 import { NOBODY, ADMIN_FAILED, utcText } from '../src/ui/admin';
 import { STORED } from '../src/ui/about';
-import { startApp, type Started } from '../src/ui/start';
+import { personOf, startApp, type Started } from '../src/ui/start';
+import { deleteAccountControl } from '../src/lib/account';
 
 const A = { id: '00000000-0000-4000-8000-0000000000aa', email: 'ann@example.com' };
 const B = { id: '00000000-0000-4000-8000-0000000000bb', email: 'bob@example.com' };
@@ -679,7 +680,9 @@ describe('AC-53: #/me', () => {
     control('Download my data').click();
     await flush();
     expect(saved[0].name).toBe(EXPORT_FILE);
-    expect(JSON.parse(saved[0].text)).toMatchObject({ format: 'line-break-export-1', progress: [{ level_id: 'w1-01' }, { level_id: 'w1-02' }] });
+    // CR-8: the function's answer as it came, and beside it the sign-in's email and name ("none": this person has none).
+    expect(JSON.parse(saved[0].text)).toMatchObject({ email: A.email, name: 'none', export_my_data: { format: 'line-break-export-1', progress: [{ level_id: 'w1-01' }, { level_id: 'w1-02' }] } });
+    expect(Object.keys(JSON.parse(saved[0].text))).toEqual(['email', 'name', 'export_my_data']);
     expect(text()).toContain(`Your data is saved as ${EXPORT_FILE}.`);
     server.fail.add('export');
     control('Download my data').click();
@@ -770,6 +773,154 @@ describe('AC-53: #/me', () => {
   });
 });
 
+describe('R3.1-5 (CR-8): the downloaded file carries the sign-in’s email and name', () => {
+  it('writes them beside export_my_data’s answer, "none" when missing, and takes the name from the session', () => {
+    const data = { ok: true, format: 'line-break-export-1' };
+    expect(JSON.parse(exportFile(data, { email: 'ann@example.com', name: 'Ann Example' }))).toEqual({ email: 'ann@example.com', name: 'Ann Example', export_my_data: data });
+    expect(JSON.parse(exportFile(data, { email: null }))).toEqual({ email: 'none', name: 'none', export_my_data: data });
+    expect(personOf({ id: 'u', email: 'a@b.c', user_metadata: { full_name: 'Ann Example' } })).toEqual({ id: 'u', email: 'a@b.c', name: 'Ann Example' });
+    expect(personOf({ id: 'u', user_metadata: { full_name: '  ' } })).toEqual({ id: 'u', email: null, name: null });
+    expect(personOf({ id: 'u' })).toEqual({ id: 'u', email: null, name: null });
+  });
+  it('takes a new name for the same person without a change of person', () => {
+    const { page: p } = signedPage('#/');
+    p.ctx.cloud.setPerson(A);
+    expect(p.ctx.cloud.setPerson({ ...A, name: 'Ann' })).toBe(false);
+    expect(p.ctx.cloud.person()?.name).toBe('Ann');
+  });
+});
+
+describe('R3.1-4: "Delete my account" on #/me ends with its message', () => {
+  const ENV = { VITE_SUPABASE_URL: 'https://auth.hintwise.org', VITE_SUPABASE_ANON_KEY: 'anon-key' };
+  for (const order of ['deleted: sign-out first, then the message', 'sign in again: the message first, then the sign-out'] as const) {
+    it(`shows the template's message on the signed-out screen (${order})`, async () => {
+      const storage = new FakeStorage();
+      const answer = order.startsWith('deleted') ? { status: 'deleted', message: 'Your account is deleted.' } : { status: 'reauth', message: 'Sign in again.' };
+      const fetchStub = vi.fn(async () => new Response(JSON.stringify(answer), { status: 200, headers: { 'content-type': 'application/json' } }));
+      let p: Page;
+      const client = {
+        auth: {
+          getSession: async () => ({ data: { session: { access_token: 'tok', user: { id: A.id } } }, error: null }),
+          // As supabase-js: the sign-out's event reaches the page before signOut resolves.
+          signOut: async () => {
+            p.ctx.cloud.setPerson(null);
+            return { error: null };
+          },
+        },
+      } as unknown as AuthClient;
+      p = mount('#/me', storage, new FakeApi(), undefined, {
+        account: new FakeServer().as(() => A.id),
+        accountControl: (onDone) => deleteAccountControl({ client, env: ENV, fetch: fetchStub as unknown as typeof fetch, onDone }),
+      });
+      page = p;
+      p.ctx.cloud.setPerson(A);
+      const box = document.querySelector('main .hw-account-delete') as HTMLDetailsElement;
+      box.open = true;
+      const input = box.querySelector('input') as HTMLInputElement;
+      input.value = 'DELETE';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      if (order.startsWith('deleted')) {
+        (box.querySelector('form') as HTMLFormElement).requestSubmit();
+        await flush();
+        await flush();
+        expect(p.ctx.cloud.person()).toBeNull();
+        expect(document.querySelector('.me-message')?.textContent).toBe('Your account is deleted.');
+      } else {
+        // "Sign in again" calls back before its sign-out.
+        (box.querySelector('form') as HTMLFormElement).requestSubmit();
+        await flush();
+        await flush();
+        const again = all('main button').find((b) => b.textContent === 'Sign in again');
+        again?.click();
+        await flush();
+        expect(p.ctx.cloud.person()).toBeNull();
+        expect(document.querySelector('.me-message')?.textContent).toContain('Sign in again');
+      }
+      // Shown once: the next signed-out visit to #/me has no message.
+      go('#/');
+      go('#/me');
+      expect(document.querySelector('.me-message')?.textContent).toBe('');
+    });
+  }
+});
+
+describe('R3.1-6: the return note is written only by a sign-in that can leave the page', () => {
+  afterEach(() => localStorage.clear());
+  it('notes the route for Google and for sending a code, never for Sign out, and forgets it at a change of person', async () => {
+    document.body.innerHTML = HEADER;
+    history.replaceState(null, '', '/#/level/w1-02');
+    const auth = fakeAuth(sessionOf(A));
+    started = startApp(document, { client: auth.client, account: new FakeServer().as(() => started?.ctx.cloud.person()?.id ?? null), signIn: { profileClient: false, storage: null } });
+    await flush();
+    await flush();
+    all('#signin button').find((b) => (b.textContent ?? '').includes('Sign out'))?.click();
+    await flush();
+    expect(localStorage.getItem(RETURN_KEY)).toBeNull();
+    all('#signin button').find((b) => b.classList.contains('hw-signin-google'))?.click();
+    expect(localStorage.getItem(RETURN_KEY)).toBe('#/level/w1-02');
+    localStorage.removeItem(RETURN_KEY);
+    all('#signin button').find((b) => b.classList.contains('hw-signin-magic'))?.click();
+    expect(localStorage.getItem(RETURN_KEY)).toBeNull();
+    const email = document.querySelector('#signin input[type="email"]') as HTMLInputElement;
+    email.value = 'ann@example.com';
+    (email.closest('form') as HTMLFormElement).requestSubmit();
+    expect(localStorage.getItem(RETURN_KEY)).toBe('#/level/w1-02');
+    // The code typed here signs in: the page stayed, so the note goes.
+    auth.emit('SIGNED_IN', sessionOf(A));
+    await flush();
+    expect(localStorage.getItem(RETURN_KEY)).toBeNull();
+  });
+});
+
+describe('R3.1-7: busy buttons keep the keyboard focus', () => {
+  it('keeps the focus on "Try again" while the save runs and when it fails again, and on "Download my data"', async () => {
+    const { page: p, server } = signedPage('#/me');
+    p.ctx.cloud.setPerson(A);
+    await flush();
+    await flush();
+    server.fail.add('save');
+    p.ctx.update((q) => setOptimal(q));
+    await p.ctx.cloud.sync();
+    const note = document.querySelector('.sync-note') as HTMLElement;
+    const again = control('Try again', note);
+    again.focus();
+    server.hold.add('load');
+    again.click();
+    expect(note.textContent).toContain('Saving to your account');
+    expect(document.activeElement).toBe(again);
+    expect(again.getAttribute('aria-disabled')).toBe('true');
+    again.click();
+    expect(server.waiting).toBe(1);
+    server.hold.clear();
+    server.release();
+    await flush();
+    await flush();
+    expect(note.textContent).toContain(NOT_SAVED);
+    expect(document.activeElement).toBe(again);
+    server.fail.delete('save');
+    again.click();
+    await flush();
+    await flush();
+    expect(note.hidden).toBe(true);
+    // The line goes once saved: the focus goes to the screen's heading, not to the page.
+    expect(document.activeElement).toBe(document.querySelector('main h1'));
+
+    vi.spyOn(io, 'download').mockImplementation(() => undefined);
+    server.hold.add('export');
+    const download = control('Download my data');
+    download.focus();
+    download.click();
+    expect(document.activeElement).toBe(download);
+    expect(download.getAttribute('aria-disabled')).toBe('true');
+    download.click();
+    expect(server.calls.filter((c) => c === 'export')).toHaveLength(1);
+    server.release();
+    await flush();
+    expect(download.getAttribute('aria-disabled')).toBe('false');
+    expect(document.activeElement).toBe(download);
+  });
+});
+
 describe('AC-53: About covers signed-in progress, the sign-in record and the sign-in panel’s items (S3-5 e)', () => {
   it('says each as section 5’s table does, with Resend and Google among the processors', () => {
     page = mount('#/about');
@@ -786,6 +937,12 @@ describe('AC-53: About covers signed-in progress, the sign-in record and the sig
     expect(STORED.processors).toMatch(/Google signs you in/);
     expect(STORED.processors).toMatch(/Turnstile/);
     expect(text).not.toContain('There is no sign-in');
+    // CR-8 and CR-9 (R3.1-5): the file's email and name, and a session that ends without a sign-out.
+    expect(STORED.export).toMatch(/the email address and name of your account/);
+    expect(STORED.export).not.toMatch(/not in it/);
+    expect(STORED.account).toMatch(/If your session ends another way \(it expires or is revoked\), your copy stays in this browser, shown to no one, until you sign in here again, use “Delete my data”, or clear this site’s data\./);
+    expect(STORED.panel).toMatch(/The browser id stays until this site’s data is cleared; the time, until a code signs you in/);
+    expect(STORED.panel).toMatch(/Pressing “Sign in with Google”, or sending a code/);
   });
 });
 
@@ -849,12 +1006,14 @@ describe('AC-54: #/admin', () => {
     expect(document.querySelector('h1')?.textContent).toBe('Admin');
     expect(document.activeElement).toBe(document.querySelector('h1'));
   });
-  it('is "That page is not here" for anyone else, signed in or not', async () => {
+  it('is "That page is not here" for anyone else, signed in or not, under the not-found title (R3.1-8)', async () => {
     const { page: p } = signedPage('#/admin');
     p.ctx.cloud.setPerson(B);
+    expect(document.title).toBe('Not here · Line Break');
     await flush();
     await flush();
     expect(document.querySelector('h1')?.textContent).toBe('That page is not here');
+    expect(document.title).toBe('Not here · Line Break');
     p.ctx.cloud.setPerson(null);
     expect(document.querySelector('h1')?.textContent).toBe('That page is not here');
     // The preview build: nobody can sign in.

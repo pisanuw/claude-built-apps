@@ -25,6 +25,8 @@ import type { Store } from './store';
 export interface Person {
   readonly id: string;
   readonly email: string | null;
+  /** The sign-in's name (`user_metadata.full_name`), or null (AC-53's file says "none"). */
+  readonly name?: string | null;
 }
 
 export const PENDING_KEY = 'line-break:pending';
@@ -147,7 +149,7 @@ export class Cloud {
     const prev = this.current;
     const wasKnown = this.known;
     if ((prev?.id ?? null) === (next?.id ?? null)) {
-      if (next && prev && next.email !== prev.email) this.current = next;
+      if (next && prev && (next.email !== prev.email || (next.name ?? null) !== (prev.name ?? null))) this.current = next;
       if (wasKnown) return false;
       this.known = true;
       // The first state, nobody signed in: a save still waiting from an earlier page is nobody's now (AC-52).

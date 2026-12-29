@@ -129,11 +129,13 @@ const TITLES: Record<Route['name'], string> = {
   level: 'Level · Line Break',
   about: 'About · Line Break',
   me: 'Your progress · Line Break',
-  admin: 'Admin · Line Break',
+  // "Admin" only once the admin lists have arrived (src/ui/admin.ts): for anyone else it is the not-found screen (R3.1-8).
+  admin: 'Not here · Line Break',
   notfound: 'Not here · Line Break',
 };
 
 export const NOT_SAVED = 'Not saved to your account yet.';
+export const SAVING = 'Saving to your account.';
 
 /** Draws the current route into `main` and follows the hash from then on. */
 export function mountApp(main: HTMLElement, ctx: Ctx, win: Window = window): App {
@@ -145,16 +147,32 @@ export function mountApp(main: HTMLElement, ctx: Ctx, win: Window = window): App
   // The line for a save that did not reach the account (AC-52), one live region for the page's life.
   const note = h('div', { class: 'sync-note', role: 'status' });
   main.before(note);
+  // The line and its button stay the same elements while a retry runs, so the keyboard focus stays on "Try again"
+  // (R3.1-7); when the save lands and the line goes, the focus moves to the screen's heading.
+  const words = win.document.createTextNode(NOT_SAVED);
+  const again = h('button', { type: 'button', class: 'button small', 'aria-disabled': 'false' }, 'Try again');
+  let retrying = false;
+  again.addEventListener('click', () => {
+    if (again.getAttribute('aria-disabled') === 'true') return;
+    retrying = true;
+    void cloud.sync();
+  });
+  const line = h('p', {}, words, ' ', again);
   const drawNote = () => {
-    if (cloud.status() !== 'failed' || !cloud.person()) {
+    const status = cloud.status();
+    if (status !== 'syncing') retrying = false;
+    const show = !!cloud.person() && (status === 'failed' || (status === 'syncing' && retrying));
+    if (!show) {
+      const hadFocus = note.contains(win.document.activeElement);
       note.replaceChildren();
       note.hidden = true;
+      if (hadFocus) (main.querySelector('h1') as HTMLElement | null)?.focus();
       return;
     }
-    const again = h('button', { type: 'button', class: 'button small' }, 'Try again');
-    again.addEventListener('click', () => void cloud.sync());
+    words.data = status === 'failed' ? NOT_SAVED : SAVING;
+    again.setAttribute('aria-disabled', String(status !== 'failed'));
     note.hidden = false;
-    note.replaceChildren(h('p', {}, NOT_SAVED, ' ', again));
+    if (line.parentNode !== note) note.replaceChildren(line);
   };
 
   let drawn = false;

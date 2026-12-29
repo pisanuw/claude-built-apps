@@ -83,7 +83,11 @@ test('AC-51: the emailed link opens a new page on the level, and "Finish signing
   await page.goto('/#/level/w1-03');
   await tapWord(page, 3, touch(info.project.name));
   await page.getByRole('button', { name: 'Email code' }).click();
-  await expect(page.getByLabel('Email for a sign-in code')).toBeVisible();
+  // Sending the code notes the level (R3.1-6: opening the panel alone does not).
+  await page.getByLabel('Email for a sign-in code').fill('ann@example.com');
+  await page.getByRole('button', { name: 'Email me a sign-in code' }).click();
+  await expect(page.locator('#signin input.hw-signin-code-input')).toBeVisible();
+  expect(await page.evaluate(() => localStorage.getItem('line-break:return'))).toBe('#/level/w1-03');
   const link = await context.newPage();
   await link.goto('/?token_hash=abc123&type=email');
   expect(new URL(link.url()).hash).toBe('#/level/w1-03');
@@ -96,6 +100,8 @@ test('AC-51: the emailed link opens a new page on the level, and "Finish signing
 });
 
 test('AC-49 and AC-50: signed-out progress goes to the account; a second device shows it; a sign-out and another person see none of it', async ({ page, browser }, info) => {
+  // R1a.T-2's stamp is compared with the database's clock before the write, not with a wall-clock limit (R3.1-13 b).
+  const [{ now: before }] = await b.rest.d.su<{ now: number }>('select (extract(epoch from now()) * 1000)::float8 as now');
   await solve(page, 'w1-01', touch(info.project.name));
   await page.goto('/#/');
   await google(page).click();
@@ -104,7 +110,7 @@ test('AC-49 and AC-50: signed-out progress goes to the account; a second device 
   const [row] = await rowsOf(b.who.id);
   expect(row.level_key).toBe(LEVELS[0].key);
   expect(row.answer).toEqual(optimumOf('w1-01'));
-  expect(Date.now() - new Date(row.updated_at).getTime()).toBeLessThan(60_000);
+  expect(new Date(row.updated_at).getTime()).toBeGreaterThanOrEqual(before);
   await expect(page.locator('a[href="#/level/w1-01"] .mark')).toContainText('Optimal');
 
   // A second device, the same account.
@@ -161,8 +167,9 @@ test('AC-53: #/me signed in: the solved levels, "Download my data" and "Delete m
   const file = await download;
   expect(file.suggestedFilename()).toBe('line-break-my-data.json');
   const data = JSON.parse(await (await file.createReadStream()).toArray().then((c) => Buffer.concat(c).toString('utf8')));
-  expect(data).toMatchObject({ ok: true, format: 'line-break-export-1', progress: [{ level_id: 'w1-01' }], rule: null, classes: [] });
-  expect(data.person.first_seen).toBeTruthy();
+  // CR-8: the function's answer, and beside it the session's email and name.
+  expect(data).toMatchObject({ email: 'ann@example.com', name: 'Ann Example', export_my_data: { ok: true, format: 'line-break-export-1', progress: [{ level_id: 'w1-01' }], rule: null, classes: [] } });
+  expect(data.export_my_data.person.first_seen).toBeTruthy();
   await page.getByRole('button', { name: 'Delete my data' }).click();
   await expect(page.locator('.confirm')).toContainText('Your sign-in record');
   await page.getByRole('button', { name: 'Yes, delete my data' }).click();
@@ -171,6 +178,50 @@ test('AC-53: #/me signed in: the solved levels, "Download my data" and "Delete m
   await expect(page.locator('.solved')).toContainText('Nothing solved yet.');
   // The sign-in record stays (it goes with the account).
   expect(await b.rest.d.su('select 1 from app_line_break.people where user_id = $1', [b.who.id])).toHaveLength(1);
+});
+
+test('R3.1-5 (CR-8): a person with no name gets "none" in the file', async ({ page }) => {
+  b.who = { ...BOB, user_metadata: {} };
+  await page.goto('/#/me');
+  await google(page).click();
+  await expect(signOut(page)).toBeVisible();
+  await page.goto('/#/me');
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download my data' }).click();
+  const file = await download;
+  const data = JSON.parse(Buffer.concat(await (await file.createReadStream()).toArray()).toString('utf8'));
+  expect([data.email, data.name, data.export_my_data.format]).toEqual(['bob@example.com', 'none', 'line-break-export-1']);
+});
+
+test('R3.1-1: "Delete my data" on one browser is not undone by another browser signed in as the same person', async ({ page, browser }, info) => {
+  await page.goto('/#/');
+  await google(page).click();
+  await expect(signOut(page)).toBeVisible();
+  await solve(page, 'w1-01', touch(info.project.name));
+  await solve(page, 'w1-02', touch(info.project.name));
+  await expect.poll(async () => (await rowsOf(b.who.id)).length).toBe(2);
+  const other = await browser.newContext({ ...info.project.use });
+  await serve(other, b);
+  await fakeAnswers(other);
+  const p2 = await other.newPage();
+  await p2.goto('/#/');
+  await google(p2).click();
+  await expect(p2.locator('a[href="#/level/w1-02"] .mark')).toContainText('Optimal');
+  await page.goto('/#/me');
+  await page.getByRole('button', { name: 'Delete my data' }).click();
+  await page.getByRole('button', { name: 'Yes, delete my data' }).click();
+  await expect(page.locator('.me-message')).toContainText('Deleted from your account: 2 levels of progress');
+  expect(await rowsOf(b.who.id)).toEqual([]);
+  // The other browser loads again: it writes nothing back, and its marks go.
+  await p2.reload();
+  await expect(signOut(p2)).toBeVisible();
+  await expect(p2.locator('a[href="#/level/w1-01"] .unplayed')).toHaveText('Not set yet');
+  await expect(p2.locator('a[href="#/level/w1-02"] .unplayed')).toHaveText('Not set yet');
+  expect(await rowsOf(b.who.id)).toEqual([]);
+  await page.reload();
+  await page.goto('/#/me');
+  await expect(page.locator('.solved')).toContainText('Nothing solved yet.');
+  await other.close();
 });
 
 test('AC-54: #/admin for an admin; "That page is not here" for anyone else', async ({ page }) => {
@@ -208,9 +259,29 @@ for (const theme of ['light', 'dark'] as const) {
       const bad = result.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`);
       expect([hash, bad]).toEqual([hash, []]);
     }
-    // The signed-in panel, open.
+    // The signed-in panel, open; "Delete my account" keeps its marker and is 44 px tall (R3.1-9).
     await page.locator('.hw-signin-person').click();
+    const summary = page.locator('#signin .hw-account-delete summary');
+    expect(await summary.evaluate((el) => getComputedStyle(el).display)).toBe('list-item');
+    expect((await summary.boundingBox())?.height).toBeGreaterThanOrEqual(44);
     const result = await new AxeBuilder({ page }).analyze();
     expect(result.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id)).toEqual([]);
+  });
+
+  test(`AC-30 for milestone 3, ${theme}: the emailed code's step, with a wrong code, has no serious or critical axe violation (R3.1-3)`, async ({ page }) => {
+    await page.addInitScript((t) => localStorage.setItem('hw-theme', t), theme);
+    await page.goto('/#/');
+    await page.getByRole('button', { name: 'Email code' }).click();
+    await page.getByLabel('Email for a sign-in code').fill('ann@example.com');
+    await page.getByRole('button', { name: 'Email me a sign-in code' }).click();
+    const code = page.locator('#signin input.hw-signin-code-input');
+    await expect(code).toBeVisible();
+    await code.fill('123456');
+    await page.locator('#signin .hw-signin-panel').getByRole('button', { name: 'Sign in', exact: true }).click();
+    await expect(page.locator('#signin .hw-signin-error')).not.toBeEmpty();
+    await expect(page.locator('#signin .hw-signin-hint').first()).toBeVisible();
+    const result = await new AxeBuilder({ page }).include('#signin').analyze();
+    const bad = result.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`);
+    expect(bad).toEqual([]);
   });
 }
