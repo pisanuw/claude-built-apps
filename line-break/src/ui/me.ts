@@ -140,8 +140,12 @@ export function mountMe(main: HTMLElement, ctx: Ctx): Screen {
   }
 
   const drawList = () => {
-    listSlot.replaceChildren(solvedList(ctx));
-    statusLine.textContent = person && cloud.status() === 'syncing' ? ME_TEXT.loading : '';
+    const syncing = !!person && cloud.status() === 'syncing';
+    const list = solvedList(ctx);
+    // While the account's progress is on its way, an empty list is not yet "Nothing solved" (Manager m7, Observation 5).
+    if (syncing && !list.querySelector('.solved-list')) listSlot.replaceChildren();
+    else listSlot.replaceChildren(list);
+    statusLine.textContent = syncing ? ME_TEXT.loading : '';
   };
   drawList();
 

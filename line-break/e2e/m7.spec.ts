@@ -241,3 +241,16 @@ test('R7.1-6: served with public/_headers (and the deploy’s footer and analyti
   errors.expectNone();
   await expectPolicyOn(page);
 });
+
+test('Manager m7, Observation 6: with the typeface refused, a World 2 level says why its lines stop short; with it, nothing is said', async ({ page, context }, info) => {
+  test.skip(isPhone(info.project.name), 'one project');
+  await page.goto('/#/level/w2-01');
+  await settled(page);
+  await expect(page.locator('.play .editor')).toBeVisible();
+  await expect(page.locator('.font-failed')).toHaveCount(0);
+  await context.route('**/*.woff2', (r) => r.abort('connectionfailed'));
+  const fresh = await context.newPage();
+  await fresh.goto('/#/level/w2-01');
+  await expect(fresh.locator('.font-failed')).toHaveText('The game’s typeface did not load, so the lines may not meet the ruled edge; the scores are still right. Reload the page to try again.');
+  await fresh.close();
+});

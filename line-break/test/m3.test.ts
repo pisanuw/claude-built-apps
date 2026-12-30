@@ -1061,10 +1061,14 @@ describe('AC-53: #/me', () => {
     server.hold.add('load');
     p.ctx.cloud.setPerson(A);
     expect(document.querySelector('main')?.textContent).toContain(ME_TEXT.loading);
+    // Manager m7, Observation 5: not "Nothing solved yet." while the account's progress is on its way.
+    expect(document.querySelector('main')?.textContent).not.toContain(ME_TEXT.nothing);
     server.release();
     await flush();
     await flush();
     expect(document.querySelector('main')?.textContent).not.toContain(ME_TEXT.loading);
+    // The account holds nothing: now it says so.
+    expect(document.querySelector('main')?.textContent).toContain(ME_TEXT.nothing);
   });
   it('shows the "Delete my account" control, and its farewell once on the signed-out screen that follows', async () => {
     const storage = new FakeStorage();

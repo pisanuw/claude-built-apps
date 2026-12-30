@@ -303,6 +303,21 @@ export function rulesOf(level: Level): HTMLElement | null {
   );
 }
 
+/** Said above a World 2 or 3 paragraph when its typeface did not arrive (Manager m7, Observation 6). */
+export const FONT_FAILED = 'The game’s typeface did not load, so the lines may not meet the ruled edge; the scores are still right. Reload the page to try again.';
+
+/**
+ * Whether World 2 and 3's typeface failed to load: the browser's font set refuses the load, or reports the face in
+ * error. False where the browser has no font set, and while it loads.
+ */
+export function typefaceFailed(fonts: Pick<FontFaceSet, 'load'> | undefined | null): Promise<boolean> {
+  if (!fonts || typeof fonts.load !== 'function') return Promise.resolve(false);
+  return fonts.load('16px "IBM Plex Serif"', 'a').then(
+    (faces) => faces.some((f) => f.status === 'error'),
+    () => true,
+  );
+}
+
 /** An open level: `sync` takes the level's state as stored now (another tab changed it); `destroy` ends a drag. */
 export interface LevelScreen {
   readonly sync: () => void;
@@ -381,6 +396,11 @@ export function mountLevel(main: HTMLElement, level: Level, ctx: Ctx): LevelScre
   const reveal = h('section', { class: 'reveal', 'aria-labelledby': 'reveal-title' });
   const screen = h('section', { class: 'screen level', 'aria-labelledby': 'level-title' }, head, ...[newTermNote(level), howto, rulesOf(level)].filter((x): x is HTMLElement => x !== null), play, reveal, live);
   main.append(screen);
+  // The widths of World 2 and 3 are the typeface's: without it the lines stop short of the edge, and the page says why.
+  if (isTypeset(scoring))
+    void typefaceFailed(main.ownerDocument.fonts).then((failed) => {
+      if (failed && screen.isConnected) play.before(h('p', { class: 'note font-failed', role: 'status' }, FONT_FAILED));
+    });
 
   let howtoOpen = firstOpen;
 

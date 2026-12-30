@@ -10,8 +10,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { all, control, FakeApi, FakeStorage, flush, go, mount, type Page } from './helpers/page';
 import { FakeServer } from './helpers/account';
 import { levelById, solutionOf } from '../src/levels';
+import { FONT_FAILED, typefaceFailed } from '../src/ui/level';
 import { LOADING_SLOW, LOADING_SLOW_MS, mountLazyRules, mountLazyTeach } from '../src/ui/app';
-import { ADMIN_FAILED, NOBODY } from '../src/ui/admin';
+import { ADMIN_FAILED, ADMIN_TIMEOUT_MS, NOBODY } from '../src/ui/admin';
 import { io as meIo, ME_TEXT, OFFLINE_RETRY } from '../src/ui/me';
 import { TEXT as HIST_TEXT } from '../src/ui/histogram';
 import { CLASS_TEXT as JOIN_TEXT } from '../src/ui/class';
@@ -326,6 +327,74 @@ describe('AC-77: every screen of section 4, its empty, loading and error states'
     server.fail.clear();
     await open();
     honest('admin, nobody', NOBODY);
+  });
+
+  it('Manager m7, Observations 1 and 4: #/admin gives up after its time limit with Try again (the late answer changes nothing); its wide tables can be scrolled by keyboard', async () => {
+    vi.useFakeTimers();
+    // The page helpers' flush is a 0 ms timer: under fake timers, each step runs the due ones.
+    const tick = async () => {
+      for (let i = 0; i < 6; i++) await vi.advanceTimersByTimeAsync(0);
+    };
+    const server = new FakeServer();
+    server.admins.add(ANN.id);
+    server.users = [{ user_id: ANN.id, email: ANN.email, display_name: ANN.name, first_seen: '2026-12-01T00:00:00Z', last_seen: '2026-12-30T00:00:00Z' }];
+    server.stats = { ...server.stats, keys: [{ level_key: 'w1-01.1', rows: 2, players: 1 }] };
+    const holder: { p: Page | null } = { p: null };
+    page = mount('#/admin', new FakeStorage(), new FakeApi(), undefined, { account: server.as(() => holder.p?.ctx.cloud.person()?.id ?? null) });
+    holder.p = page;
+    server.hold.add('adminUsers');
+    page.ctx.cloud.setPerson(ANN);
+    await tick();
+    expect(document.querySelector('main h1')?.textContent).toBe('Loading');
+    await vi.advanceTimersByTimeAsync(ADMIN_TIMEOUT_MS - 1);
+    await tick();
+    expect(document.querySelector('main h1')?.textContent).toBe('Loading');
+    await vi.advanceTimersByTimeAsync(1);
+    await tick();
+    honest('admin, no answer', ADMIN_FAILED);
+    // The held answer comes late: the error stays, with its way on.
+    server.release();
+    server.hold.clear();
+    await tick();
+    honest('admin, late answer', ADMIN_FAILED);
+    control('Try again').click();
+    await tick();
+    expect(document.querySelector('main h1')?.textContent).toBe('Admin');
+    expect(vi.getTimerCount()).toBe(0);
+    for (const box of all('main .table-wrap')) expect([box.getAttribute('tabindex'), box.getAttribute('role'), box.getAttribute('aria-label')]).toEqual(['0', 'region', expect.stringMatching(/scrolls sideways$/)]);
+    expect(all('main .table-wrap')).toHaveLength(2);
+  });
+
+  it('Manager m7, Observation 6: a World 2 or 3 level whose typeface did not load says why; one that loaded, and World 1, say nothing', async () => {
+    const forms: [string, Pick<FontFaceSet, 'load'> | undefined, boolean][] = [
+      ['refused', { load: () => Promise.reject(new Error('NetworkError')) }, true],
+      ['in error', { load: () => Promise.resolve([{ status: 'error' } as FontFace]) }, true],
+      ['loaded', { load: () => Promise.resolve([{ status: 'loaded' } as FontFace]) }, false],
+      ['no font set', undefined, false],
+    ];
+    for (const [label, fonts, failed] of forms) expect([label, await typefaceFailed(fonts)]).toEqual([label, failed]);
+    const asked: string[] = [];
+    Object.defineProperty(document, 'fonts', { configurable: true, value: { load: (font: string) => (asked.push(font), Promise.reject(new Error('NetworkError'))) } });
+    try {
+      page = mount('#/level/w1-01');
+      await settle();
+      expect(document.querySelector('.font-failed')).toBeNull();
+      expect(asked).toEqual([]);
+      for (const id of ['w2-01', 'w3-01']) {
+        go(`#/level/${id}`);
+        await settle();
+        expect(document.querySelector('.font-failed')?.textContent).toBe(FONT_FAILED);
+        expect(document.querySelector('.font-failed')?.nextElementSibling?.classList.contains('play')).toBe(true);
+        honest(`${id}, no typeface`, FONT_FAILED);
+      }
+      expect(asked).toEqual(['16px "IBM Plex Serif"', '16px "IBM Plex Serif"']);
+      Object.defineProperty(document, 'fonts', { configurable: true, value: { load: () => Promise.resolve([{ status: 'loaded' }]) } });
+      go('#/level/w2-02');
+      await settle();
+      expect(document.querySelector('.font-failed')).toBeNull();
+    } finally {
+      delete (document as unknown as { fonts?: unknown }).fonts;
+    }
   });
 
   it('About and the not-found screen', () => {

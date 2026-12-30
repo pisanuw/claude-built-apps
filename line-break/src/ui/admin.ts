@@ -12,6 +12,8 @@ import { numText } from './level';
 
 export const NOBODY = 'Nobody has signed in yet.';
 export const ADMIN_FAILED = 'The admin figures could not be loaded. Try again.';
+/** A read that has not answered by then is said as failed, with "Try again" (Manager m7, Observation 4). */
+export const ADMIN_TIMEOUT_MS = 15_000;
 
 /** A time from the database as "2026-12-28 14:05 UTC" (or the text as it came when it is not a time). */
 export function utcText(iso: string): string {
@@ -23,14 +25,14 @@ function peopleTable(users: readonly AdminUser[]): HTMLElement {
   if (users.length === 0) return h('p', {}, NOBODY);
   const head = h('tr', {}, ...['Email', 'Name', 'First seen', 'Last seen'].map((t) => h('th', { scope: 'col' }, t)));
   const rows = users.map((u) => h('tr', {}, h('td', {}, u.email ?? '—'), h('td', {}, u.display_name ?? '—'), h('td', {}, utcText(u.first_seen)), h('td', {}, utcText(u.last_seen))));
-  return h('div', { class: 'table-wrap' }, h('table', { class: 'admin-table' }, h('caption', { class: 'sr-only' }, 'People, newest first'), h('thead', {}, head), h('tbody', {}, ...rows)));
+  return h('div', { class: 'table-wrap', tabindex: '0', role: 'region', 'aria-label': 'People, scrolls sideways' }, h('table', { class: 'admin-table' }, h('caption', { class: 'sr-only' }, 'People, newest first'), h('thead', {}, head), h('tbody', {}, ...rows)));
 }
 
 function statsPart(s: AdminStats): HTMLElement[] {
   const keys =
     s.keys.length === 0
       ? h('p', {}, 'No answers yet.')
-      : h('div', { class: 'table-wrap' },
+      : h('div', { class: 'table-wrap', tabindex: '0', role: 'region', 'aria-label': 'Answers by level key, scrolls sideways' },
           h('table', { class: 'admin-table' },
             h('caption', { class: 'sr-only' }, 'Answers by level key, most first'),
             h('thead', {}, h('tr', {}, ...['Level key', 'Answers', 'Players'].map((t) => h('th', { scope: 'col' }, t)))),
@@ -72,8 +74,12 @@ export function mountAdmin(main: HTMLElement, ctx: Ctx): Screen {
     if (again) (main.querySelector('h1') as HTMLElement).focus();
     let users: Awaited<ReturnType<typeof account.adminUsers>>;
     let stats: Awaited<ReturnType<typeof account.adminStats>>;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      [users, stats] = await Promise.all([account.adminUsers(), account.adminStats()]);
+      const late = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('timed out')), ADMIN_TIMEOUT_MS);
+      });
+      [users, stats] = await Promise.race([Promise.all([account.adminUsers(), account.adminStats()]), late]);
     } catch {
       if (closed) return;
       const focus = headingFocused();
@@ -82,6 +88,8 @@ export function mountAdmin(main: HTMLElement, ctx: Ctx): Screen {
       main.replaceChildren(h('section', { class: 'screen admin', 'aria-labelledby': 'admin-title' }, h('h1', { id: 'admin-title', tabindex: '-1' }, 'Could not load this page'), h('p', {}, ADMIN_FAILED), h('p', {}, retry)));
       if (focus) (main.querySelector('h1') as HTMLElement).focus();
       return;
+    } finally {
+      clearTimeout(timer);
     }
     if (closed) return;
     const focus = headingFocused();
