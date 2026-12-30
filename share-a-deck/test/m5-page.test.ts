@@ -559,6 +559,11 @@ describe('AC-61 a signed-out Save waits for the sign-in', () => {
     expect(text()).toContain('Sign in to save your deck. It stays in this tab while you sign in, and is saved when you are back.');
     expect(session.get(PENDING_KEY)).toBe('save');
     expect(document.activeElement!.textContent).toBe('Sign in with Google');
+    // The live check's observation (D-176): the focus is at the top, so the sentence is there too, right under the heading.
+    const top = main().querySelector('h1')!.nextElementSibling!;
+    expect(top.className).toBe('signin-needed');
+    expect(top.textContent).toBe('Sign in to save your deck. It stays in this tab while you sign in, and is saved when you are back.');
+    expect(top.querySelector('[role]')).toBeNull();
     signIn(A);
     await flush();
     expect(location.hash).toBe('#/edit/new');
@@ -578,6 +583,7 @@ describe('AC-61 a signed-out Save waits for the sign-in', () => {
     expect(session.get(PENDING_KEY)).toBe('share');
     // m6 acceptance, observation 3: a waiting Share asks "Share this deck?" after the sign-in, so it promises no save.
     expect(text()).toContain('Sign in to share your deck. It stays in this tab while you sign in, and you are asked whether to share it when you are back.');
+    expect(main().querySelector('.signin-needed')!.textContent).toBe('Sign in to share your deck. It stays in this tab while you sign in, and you are asked whether to share it when you are back.');
     expect(text()).not.toContain('is saved when you are back');
     // Google's sign-in leaves the page and comes back to the address without the route.
     app!.dispose();

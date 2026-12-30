@@ -386,6 +386,9 @@ export const PRIVACY = {
         'A deck you paste, type or make and do not save stays in this page until you close the tab.',
         'The topic you type into the deck maker is sent to the model provider, Anthropic, to write the cards: through HintWise’s gateway when you are signed in, or with your own key straight from your browser to Anthropic. HintWise does not keep the topic, except as far as you keep it yourself: the deck maker puts it in the deck’s title, which you can change, and you may write it in the topic note. Once a deck is shared, anyone with its link sees both.',
         'If you save your own Anthropic key, it stays in this browser, is sent only to Anthropic, and stays until you press Forget my key.',
+        // L-2 release, minor 1 of the live check (standing requirement 16, D-175): the sign-in's own browser data.
+        'Signing in keeps your sign-in in this browser until you press Sign out or the sign-in ends: your email address, your account’s id, the keys that keep you signed in, how you signed in, the account’s dates (such as when it was made and last signed in), your name and picture address where the account has them and, if you used Google sign-in, Google’s own id for you. Signing in with Google also keeps a one-time value that checks Google’s answer, until you sign out or clear the site’s data.',
+        'Asking for a code by email keeps a random id for this browser, which the sign-in service uses against abuse; it is sent with each request for a code and each code you type, and it stays after Sign out and after Delete my account, until you clear the site’s data. The time of your last code request is kept until your next sign-in.',
       ],
     },
     {
@@ -400,6 +403,7 @@ export const PRIVACY = {
       lines: [
         'Accounts are for adults who save and share decks. Children should not sign in: they play without an account.',
         'For a person who signs in (with Google or an emailed code): the dates they first and last used the app, the date they confirmed they are 18 or older, and the decks they save, until they delete them. This is kept in HintWise’s database (Supabase, US East).',
+        'HintWise’s sign-in service logs each request for a code for 30 days. The log holds your email address, your network address and the browser id only as keyed hashes, never as plain text. The code itself is kept only as a keyed hash, until it is used or soon after its 10 minutes are up.',
         'Plays of a shared deck, counted per round (a number and the time of the last play, nothing about the player).',
         'A report a visitor chooses to send: its reason, its note and its time, and a code made from a random number that the browser keeps for reports (hashed with the deck, so it holds no name or address). The note is cleared when an admin dismisses the reports or restores the deck.',
         'When a signed-in person makes a deck from a topic through HintWise’s gateway, the gateway records who made it, when, and its size in tokens for the daily allowance, and the first and last time it saw that person; not the topic.',
