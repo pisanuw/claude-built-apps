@@ -30,5 +30,11 @@ export const MAX_NESTING = 100;
 /** The worker's backstop (AC-66): 5 times the 2 seconds the step limit stands for. */
 export const BACKSTOP_MS = 10_000;
 
+/**
+ * How long the worker's script may take to load before the run is ended (R5.2-2, D-159): the first Run on a slow
+ * mobile link fetches it, and "Stop" works meanwhile. The backstop starts when the worker says it is ready.
+ */
+export const LOAD_MS = 60_000;
+
 /** A rule's length, as the `rules` table allows (0001: 20,000 characters). */
 export const MAX_RULE_CHARACTERS = LIMITS.ruleCharacters;

@@ -477,6 +477,53 @@ describe('Fix round 1: the editor, the end of a run, Reset and Submit (R5.1-10, 
     expect(document.querySelector('.run-status')?.textContent).toBe(RULES_TEXT.noStart);
     expect(all('table.results tbody td.result').map((c) => c.textContent)).toEqual(Array(10).fill('Not run'));
   });
+
+  it('R5.2-2: a worker quiet after a paragraph says which paragraph did not start; a script not loaded in 60 seconds says so, and "Loading" shows until it is ready', async () => {
+    page = mount('#/rules');
+    await loaded();
+    control('Run').click();
+    workers[0].say({ type: 'start', index: 0 });
+    workers[0].say({ type: 'done', index: 0, result: okResult(0, false), ms: 1 });
+    clock.advance(10_000);
+    expect(document.querySelector('.run-status')?.textContent).toBe('The run was stopped on this device: paragraph 2 did not start within 10 seconds. No score.');
+    // A script still loading.
+    runDeps.options = { worker: () => {
+      const w = new FakeWorker(false);
+      workers.push(w);
+      return w;
+    }, clock };
+    control('Run').click();
+    expect(document.querySelector('.run-status')?.textContent).toBe(RULES_TEXT.loadingRunner);
+    clock.advance(10_000);
+    expect(workers[1].terminated).toBe(false);
+    clock.advance(50_000);
+    expect(workers[1].terminated).toBe(true);
+    expect(document.querySelector('.run-status')?.textContent).toBe(RULES_TEXT.noLoad);
+    // Loaded: "Running."
+    control('Run').click();
+    workers[2].say({ type: 'ready' });
+    expect(document.querySelector('.run-status')?.textContent).toBe('Running.');
+  });
+});
+
+describe('R5.2-4 on the page', () => {
+  it('says the account’s rule was deleted on another device, keeps the work shown, and saves it at Run', async () => {
+    const storage = new FakeStorage();
+    storage.map.set(ruleKey(ANN.id), JSON.stringify({ source: MINE, held: 'old' }));
+    const { p, sign, rules, server } = signedPage('#/rules', storage);
+    page = p;
+    sign(ANN);
+    await loaded();
+    for (let k = 0; k < 5; k++) await flush();
+    expect(area().value).toBe(MINE);
+    expect(document.body.textContent).toContain(RULES_TEXT.deletedElsewhere);
+    expect(rules.calls.filter((c) => c.startsWith('save'))).toEqual([]);
+    control('Run').click();
+    for (let k = 0; k < 5; k++) await flush();
+    expect(server.rules.get(ANN.id)).toBe(MINE);
+    expect(document.body.textContent).not.toContain(RULES_TEXT.deletedElsewhere);
+    expect(STORED.ruleAccount).toContain('that work stays here, the page says so');
+  });
 });
 
 describe('AC-67: Submit', () => {

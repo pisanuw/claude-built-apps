@@ -845,7 +845,10 @@ function execute(program: FnInfo, main: FnInfo, paragraph: RuleParagraph, limit:
   let code = info.code;
   let env: Env = { slots: new Array<Maybe>(info.size), parent: null, info };
   let pc = 0;
+  // A name read or written across function levels costs one step for each level crossed, so a step's work stays
+  // bounded however deep declarations nest (R5.2-1, D-158).
   const up = (e: Env, hops: number): Env => {
+    steps += hops;
     for (let k = 0; k < hops; k++) e = e.parent as Env;
     return e;
   };

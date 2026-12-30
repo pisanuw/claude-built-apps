@@ -44,6 +44,9 @@ export const RULES_TEXT = {
   submitNeeds: 'Submit needs a run with all ten paragraphs allowed.',
   submitStale: 'Your rule has changed since this run. Run it again to submit it.',
   noStart: 'The run was stopped on this device: it did not start within 10 seconds. No score.',
+  deletedElsewhere: 'Your saved rule was deleted from your account on another device. The rule shown is the work kept in this browser; it is saved to your account again when you run it or leave the editor.',
+  noLoad: 'The run could not start: the part of the game that runs rules did not load within 60 seconds. Check your connection and press Run again.',
+  loadingRunner: 'Loading the part of the game that runs rules.',
   notBetter: 'This run does not beat your recorded best, so it is not sent.',
   unavailable: "Other players' results are not available right now.",
   changed: 'World 4 has changed. Reload the page to get the new one.',
@@ -225,6 +228,7 @@ export function mountRules(main: HTMLElement, ctx: Ctx): Screen {
       again.addEventListener('click', () => void (st === 'unloaded' ? keeper.load() : keeper.save()));
       accountLine.append(h('p', {}, st === 'unloaded' ? RULES_TEXT.unloaded : RULES_TEXT.unsaved, ' ', again));
     }
+    if (keeper.deletedElsewhere()) accountLine.append(h('p', { class: 'note' }, RULES_TEXT.deletedElsewhere));
     const offer = keeper.offer();
     if (offer !== null) {
       const use = h('button', { type: 'button', class: 'button small' }, 'Use this browser’s rule');
@@ -421,7 +425,7 @@ export function mountRules(main: HTMLElement, ctx: Ctx): Screen {
     ranSource = source;
     selected = null;
     drawView();
-    runStatus.textContent = 'Running.';
+    runStatus.textContent = RULES_TEXT.loadingRunner;
     const started = new RuleRun(source, RULE_PARAGRAPHS.map((p) => p.scoring), {
       syntax: (_line, _column, message) => {
         run = null;
@@ -444,17 +448,26 @@ export function mountRules(main: HTMLElement, ctx: Ctx): Screen {
         setRunning(false);
         drawTable();
       },
-      stopped: (index, why) => {
+      ready: () => {
+        runStatus.textContent = 'Running.';
+      },
+      stopped: (index, why, done) => {
         run = null;
         outcomes = outcomes.map((o, k) => o ?? (k === index && why === 'backstop' ? { ok: false, kind: 'stopped', message: RULES_TEXT.stoppedHere, steps: null } : k === index && why === 'fault' ? { ok: false, kind: 'fault', message: RULES_TEXT.fault, steps: null } : { ok: false, kind: 'not_run', message: RULES_TEXT.notRun, steps: null }));
+        // Each way a run ends has its own words: the script not loaded, no paragraph started, the paragraph after the
+        // done ones not started, or one paragraph too long (R5.2-2).
         runStatus.textContent =
-          why === 'backstop'
-            ? index === null
-              ? RULES_TEXT.noStart
-              : `The run was stopped on this device: paragraph ${index + 1} took more than ${BACKSTOP_MS / 1000} seconds.`
-            : why === 'fault'
-              ? RULES_TEXT.fault
-              : RULES_TEXT.stopped;
+          why === 'load'
+            ? RULES_TEXT.noLoad
+            : why === 'backstop'
+              ? index !== null
+                ? `The run was stopped on this device: paragraph ${index + 1} took more than ${BACKSTOP_MS / 1000} seconds.`
+                : done === 0
+                  ? RULES_TEXT.noStart
+                  : `The run was stopped on this device: paragraph ${done + 1} did not start within ${BACKSTOP_MS / 1000} seconds. No score.`
+              : why === 'fault'
+                ? RULES_TEXT.fault
+                : RULES_TEXT.stopped;
         setRunning(false);
         drawTable();
       },

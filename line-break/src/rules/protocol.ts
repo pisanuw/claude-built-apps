@@ -10,6 +10,8 @@ export interface RunRequest {
 }
 
 export type WorkerMessage =
+  /** The worker's script has loaded: its first message (R5.2-2). */
+  | { readonly type: 'ready' }
   | { readonly type: 'syntax'; readonly line: number; readonly column: number; readonly message: string }
   | { readonly type: 'fault' }
   | { readonly type: 'start'; readonly index: number }

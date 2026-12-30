@@ -25,6 +25,13 @@ async function writeRule(page: Page, source: string) {
   await area.fill(source);
 }
 
+/** A loop in the innermost of `depth` nested functions, reading `x` from breakLines, `depth` levels up (R5.2-1). */
+const nestedRead = (depth: number) => {
+  let inner = 'function g0() { let s = 0; while (true) { s = s + x; } }';
+  for (let d = 1; d < depth; d++) inner = `function g${d}() { ${inner} return g${d - 1}(); }`;
+  return `  let x = 1;\n  ${inner}\n  g${depth - 1}();`;
+};
+
 /** The longest paragraph (the first of the most parts). */
 const LONGEST = LEVELS.reduce((best, l, i) => (l.words.length > LEVELS[best].words.length ? i : best), 0);
 /**
@@ -205,6 +212,9 @@ test('AC-64: the interpreter’s steps per second in the worker and the referenc
     ['block names', `  while (true) { continue; ${lets(900)} }`],
     ['call locals', `  while (true) { f(); }\n  function f() {\n    if (false) { ${lets(900)} }\n    return 0;\n  }`],
     ['inner functions', `  while (true) { f(); }\n  function f() {\n${Array.from({ length: 300 }, (_, i) => `    function g${i}() { return 0; }`).join('\n')}\n    return 0;\n  }`],
+    // R5.2-1: a loop reading a name declared 45 and 90 functions up (each level crossed is a step, D-158).
+    ['outer name 45 up', nestedRead(45)],
+    ['outer name 90 up', nestedRead(90)],
   ];
   const rates: number[] = [];
   for (const [name, body] of kinds) {

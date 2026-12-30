@@ -47,6 +47,12 @@ class HeldRules implements RuleApi {
     await this.wait(`save ${userId}`);
     this.rows.set(userId, source);
   }
+  /** Releases the call waiting at `i` (0 is the oldest). */
+  nextAt(i: number) {
+    const [w] = this.waiting.splice(i, 1);
+    w.go(false);
+    return w.what;
+  }
   next(fail = false) {
     const w = this.waiting.shift();
     if (!w) throw new Error('nothing waiting');
@@ -393,5 +399,69 @@ describe('R5.1-9: storage that can be read but not written', () => {
     };
     k2.clearDevice();
     expect(k2.source()).toBe(STARTER_RULE);
+  });
+});
+
+describe('M5 review round 2, carried to M6: R5.2-3 and R5.2-4', () => {
+  it('R5.2-3: "Delete my data" waits for every save that is out, so an older save answering last makes no row again', async () => {
+    const s = new FakeStorage();
+    s.map.set(ruleKey(A), JSON.stringify({ source: 'v1', held: 'v1' }));
+    const api = new HeldRules();
+    api.rows.set(A, 'v1');
+    const k = new RuleKeeper(store(s), fakeCloud(A).cloud, api);
+    api.next();
+    await flush();
+    k.set('v2');
+    void k.save();
+    k.set('v3');
+    void k.save();
+    const order: string[] = [];
+    const deleting = k.whileDeleting(async () => {
+      order.push('delete');
+      api.rows.delete(A);
+      return 'deleted';
+    });
+    // The newer save answers first: the delete still waits for the older.
+    expect(api.nextAt(1)).toBe(`save ${A}`);
+    await flush();
+    expect(order).toEqual([]);
+    expect(api.next()).toBe(`save ${A}`);
+    await flush();
+    expect(await deleting).toBe('deleted');
+    expect(api.rows.has(A)).toBe(false);
+  });
+
+  it('R5.2-4: when the account’s rule was deleted elsewhere, newer work typed here is kept and said so, saved only by the player, never by a read', async () => {
+    const s = new FakeStorage();
+    s.map.set(ruleKey(A), JSON.stringify({ source: 'new work', held: 'old' }));
+    const api = new HeldRules();
+    const k = new RuleKeeper(store(s), fakeCloud(A).cloud, api);
+    api.next();
+    await flush();
+    expect(k.source()).toBe('new work');
+    expect(k.deletedElsewhere()).toBe(true);
+    expect(api.waiting).toHaveLength(0);
+    // A second read (a reload) saves nothing either.
+    void k.load();
+    api.next();
+    await flush();
+    expect(api.waiting).toHaveLength(0);
+    expect(k.deletedElsewhere()).toBe(true);
+    // The player's save (Run, or leaving the editor) saves it, and the words go.
+    void k.save();
+    api.next();
+    await flush();
+    expect(api.rows.get(A)).toBe('new work');
+    expect(k.deletedElsewhere()).toBe(false);
+    // The nearest case: a copy that held only the account's text is dropped, as R5.1-7 says.
+    const s2 = new FakeStorage();
+    s2.map.set(ruleKey(A), JSON.stringify({ source: 'old', held: 'old' }));
+    const api2 = new HeldRules();
+    const k2 = new RuleKeeper(store(s2), fakeCloud(A).cloud, api2);
+    api2.next();
+    await flush();
+    expect(k2.source()).toBe(STARTER_RULE);
+    expect(k2.deletedElsewhere()).toBe(false);
+    expect(s2.map.has(ruleKey(A))).toBe(false);
   });
 });
