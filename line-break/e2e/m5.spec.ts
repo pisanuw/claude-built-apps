@@ -59,6 +59,11 @@ test('AC-65: #/rules shows the editor with the starter and line numbers, the ref
   await page.keyboard.press('Tab');
   await expect(area).toBeFocused();
   expect((await area.inputValue()).startsWith('  // Greedy')).toBe(true);
+  // R5.1-10: the indent is typed as the browser types, so undo takes it back; then Tab again.
+  await page.keyboard.press('Control+z');
+  await expect(area).toHaveValue(STARTER_RULE);
+  await page.keyboard.press('Tab');
+  expect((await area.inputValue()).startsWith('  // Greedy')).toBe(true);
   // Escape, then Tab, leaves the editor for the next control.
   await page.keyboard.press('Escape');
   await page.keyboard.press('Tab');

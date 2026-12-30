@@ -27,7 +27,7 @@ const num = (n: number) => n.toLocaleString('en-US');
 
 export const RULES_TEXT = {
   intro: 'Write a small program, breakLines(p), that sets ten paragraphs on its own. It starts as greedy filling; make it find the best setting, with as few steps as you can.',
-  keys: 'Tab indents. To leave the editor, press Escape, then Tab.',
+  keys: 'Tab indents, and Enter keeps the line’s indentation. To leave the editor, press Escape, then Tab.',
   loading: 'Loading your saved rule from your account.',
   unloaded: 'Your saved rule could not be loaded from your account. Your rule is kept in this browser, and nothing is saved to your account until it loads.',
   unsaved: 'Your rule is not saved to your account yet.',
@@ -40,6 +40,8 @@ export const RULES_TEXT = {
   fault: 'The run failed in this browser. No score.',
   empty: 'Press Run to set the ten paragraphs with your rule.',
   submitNeeds: 'Submit needs a run with all ten paragraphs allowed.',
+  submitStale: 'Your rule has changed since this run. Run it again to submit it.',
+  noStart: 'The run was stopped on this device: it did not start within 10 seconds. No score.',
   notBetter: 'This run does not beat your recorded best, so it is not sent.',
   unavailable: "Other players' results are not available right now.",
   changed: 'World 4 has changed. Reload the page to get the new one.',
@@ -76,11 +78,26 @@ export function withVariant(answers: readonly (readonly number[])[], variant: nu
 /** Tests replace the worker and the clock. */
 export const runDeps: { options: RunOptions } = { options: {} };
 
+/**
+ * Puts `text` in place of the area's characters from `start` to `end` as typing would, so the browser's undo keeps it
+ * (R5.1-10); where the browser cannot (jsdom), the text is set directly.
+ */
+function insert(area: HTMLTextAreaElement, text: string, start: number, end: number): void {
+  area.setSelectionRange(start, end);
+  let typed = false;
+  try {
+    typed = area.ownerDocument.execCommand('insertText', false, text);
+  } catch {
+    typed = false;
+  }
+  if (!typed) area.setRangeText(text, start, end, 'end');
+}
+
 /** Inserts two spaces at the caret (Tab), or takes up to two from the start of each selected line (Shift+Tab). */
 export function indent(area: HTMLTextAreaElement, out: boolean): void {
   const { value, selectionStart: a, selectionEnd: b } = area;
   if (!out) {
-    area.setRangeText('  ', a, b, 'end');
+    insert(area, '  ', a, b);
     return;
   }
   const lineStart = value.lastIndexOf('\n', a - 1) + 1;
@@ -96,9 +113,18 @@ export function indent(area: HTMLTextAreaElement, out: boolean): void {
       return l.slice(k);
     })
     .join('\n');
-  area.setRangeText(next, lineStart, b, 'preserve');
+  if (removed === 0) return;
+  insert(area, next, lineStart, b);
   area.selectionStart = Math.max(lineStart, a - removedFirst);
   area.selectionEnd = Math.max(area.selectionStart, b - removed);
+}
+
+/** Enter: a new line with the same indentation as the line the caret is on (Manager's observation 7). */
+export function newLine(area: HTMLTextAreaElement): void {
+  const { value, selectionStart: a, selectionEnd: b } = area;
+  const lineStart = value.lastIndexOf('\n', a - 1) + 1;
+  const lead = /^ */.exec(value.slice(lineStart, a))?.[0] ?? '';
+  insert(area, `\n${lead}`, a, b);
 }
 
 export function mountRules(main: HTMLElement, ctx: Ctx): Screen {
@@ -106,6 +132,8 @@ export function mountRules(main: HTMLElement, ctx: Ctx): Screen {
   let run: RuleRun | null = null;
   let outcomes: (Outcome | null)[] = RULE_PARAGRAPHS.map(() => null);
   let selected: number | null = null;
+  /** The rule the table's run was of. */
+  let ranSource: string | null = null;
   let closed = false;
 
   // ---- the editor (AC-65) ----------------------------------------------------------------------------------------
@@ -146,11 +174,19 @@ export function mountRules(main: HTMLElement, ctx: Ctx): Screen {
       drawGutter();
       return;
     }
+    if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && !e.isComposing) {
+      e.preventDefault();
+      newLine(area);
+      keeper.set(area.value);
+      drawGutter();
+    }
     if (e.key !== 'Shift') leaving = false;
   });
   area.addEventListener('input', () => {
     keeper.set(area.value);
     drawGutter();
+    // An edit after a run: the table is that run's, and Submit waits for a new run (observation 6).
+    drawSubmit();
   });
   area.addEventListener('scroll', () => {
     gutter.scrollTop = area.scrollTop;
@@ -200,6 +236,8 @@ export function mountRules(main: HTMLElement, ctx: Ctx): Screen {
   const resetNo = h('button', { type: 'button', class: 'button' }, 'Keep my rule');
   resetBox.append(h('p', {}, RULES_TEXT.resetWhat), h('div', { class: 'buttons' }, resetYes, resetNo));
   resetBtn.addEventListener('click', () => {
+    // Marked unavailable while a run goes (observation 5).
+    if (run) return;
     resetBox.hidden = false;
     resetNo.focus();
   });
@@ -213,6 +251,7 @@ export function mountRules(main: HTMLElement, ctx: Ctx): Screen {
     keeper.set(STARTER_RULE);
     void keeper.save();
     drawGutter();
+    drawSubmit();
     area.focus();
   });
   const runStatus = h('p', { class: 'run-status', role: 'status' });
@@ -333,8 +372,11 @@ export function mountRules(main: HTMLElement, ctx: Ctx): Screen {
   };
 
   const setRunning = (on: boolean) => {
+    // When a run ends with the focus on Stop, which hides, the focus goes back to Run (observation 1).
+    const onStop = !on && stopBtn === main.ownerDocument.activeElement;
     runBtn.hidden = on;
     stopBtn.hidden = !on;
+    if (onStop) runBtn.focus();
     resetBtn.setAttribute('aria-disabled', String(on));
     drawSubmit();
   };
@@ -356,6 +398,7 @@ export function mountRules(main: HTMLElement, ctx: Ctx): Screen {
       return;
     }
     outcomes = RULE_PARAGRAPHS.map(() => null);
+    ranSource = source;
     selected = null;
     drawView();
     runStatus.textContent = 'Running.';
@@ -384,7 +427,14 @@ export function mountRules(main: HTMLElement, ctx: Ctx): Screen {
       stopped: (index, why) => {
         run = null;
         outcomes = outcomes.map((o, k) => o ?? (k === index && why === 'backstop' ? { ok: false, kind: 'stopped', message: RULES_TEXT.stoppedHere, steps: null } : k === index && why === 'fault' ? { ok: false, kind: 'fault', message: RULES_TEXT.fault, steps: null } : { ok: false, kind: 'not_run', message: RULES_TEXT.notRun, steps: null }));
-        runStatus.textContent = why === 'backstop' ? `The run was stopped on this device: paragraph ${(index ?? 0) + 1} took more than ${BACKSTOP_MS / 1000} seconds.` : why === 'fault' ? RULES_TEXT.fault : RULES_TEXT.stopped;
+        runStatus.textContent =
+          why === 'backstop'
+            ? index === null
+              ? RULES_TEXT.noStart
+              : `The run was stopped on this device: paragraph ${index + 1} took more than ${BACKSTOP_MS / 1000} seconds.`
+            : why === 'fault'
+              ? RULES_TEXT.fault
+              : RULES_TEXT.stopped;
         setRunning(false);
         drawTable();
       },
@@ -405,9 +455,10 @@ export function mountRules(main: HTMLElement, ctx: Ctx): Screen {
   const submitView = h('div', { class: 'submit-view', 'aria-live': 'polite' });
   let sending = false;
   function drawSubmit() {
-    const can = !run && allOk() && !sending;
+    const stale = ranSource !== null && area.value !== ranSource;
+    const can = !run && allOk() && !sending && !stale;
     submitBtn.setAttribute('aria-disabled', String(!can));
-    submitNote.textContent = can ? RULES_TEXT.neverSent : RULES_TEXT.submitNeeds;
+    submitNote.textContent = can ? RULES_TEXT.neverSent : !run && allOk() && stale ? RULES_TEXT.submitStale : RULES_TEXT.submitNeeds;
   }
   const histView = (hist: SetHistogram, you: { total: number; steps: number } | null, note: SetNote | null) => renderSetHistogram(hist, you, note);
   const showFailure = (r: ApiResult<unknown>, retry: () => void) => {
@@ -490,8 +541,8 @@ export function mountRules(main: HTMLElement, ctx: Ctx): Screen {
   );
   const langRef = h('details', { class: 'reference' },
     h('summary', {}, 'What the language allows'),
-    h('p', {}, 'A small part of JavaScript: ', h('code', {}, 'function'), ' (declared at the top level or directly inside another function), ', h('code', {}, 'let'), ' and ', h('code', {}, 'const'), ' with a starting value, ', h('code', {}, 'if'), ', ', h('code', {}, 'else'), ', ', h('code', {}, 'for (…; …; …)'), ', ', h('code', {}, 'while'), ', ', h('code', {}, 'break'), ', ', h('code', {}, 'continue'), ', ', h('code', {}, 'return'), '; numbers, ', h('code', {}, 'true'), ', ', h('code', {}, 'false'), ', ', h('code', {}, 'Infinity'), '; ', h('code', {}, '+ - * / %'), ', ', h('code', {}, '< <= > >= === !=='), ', ', h('code', {}, '&& || !'), ', ', h('code', {}, '= += -= *= /= ++ --'), '; arrays with ', h('code', {}, '[ ]'), ', ', h('code', {}, 'length'), ', ', h('code', {}, 'push'), ', ', h('code', {}, 'pop'), ' and ', h('code', {}, 'reverse'), '; ', h('code', {}, 'Math.min'), ', ', h('code', {}, 'Math.max'), ', ', h('code', {}, 'Math.abs'), ', ', h('code', {}, 'Math.floor'), '. Anything else is refused with its line and column.'),
-    h('p', {}, `Every piece of your rule that runs counts as a step. Each paragraph may take ${num(STEP_LIMIT)} steps, calls nested at most 1,000 deep and 200,000 array elements in all; your rule runs in this browser only.`),
+    h('p', {}, 'A small part of JavaScript: ', h('code', {}, 'function'), ' (declared at the top level or directly inside another function), ', h('code', {}, 'let'), ' and ', h('code', {}, 'const'), ' with a starting value, ', h('code', {}, 'if'), ', ', h('code', {}, 'else'), ', ', h('code', {}, 'for (…; …; …)'), ', ', h('code', {}, 'while'), ', ', h('code', {}, 'break'), ', ', h('code', {}, 'continue'), ', ', h('code', {}, 'return'), '; numbers, ', h('code', {}, 'true'), ', ', h('code', {}, 'false'), ', ', h('code', {}, 'Infinity'), '; ', h('code', {}, '+ - * / %'), ', ', h('code', {}, '< <= > >= === !== == !='), ' (', h('code', {}, '=='), ' and ', h('code', {}, '!='), ' only between values of one kind), ', h('code', {}, '&& || !'), ', ', h('code', {}, '= += -= *= /= %= ++ --'), '; arrays with ', h('code', {}, '[ ]'), ', ', h('code', {}, 'length'), ', ', h('code', {}, 'push'), ', ', h('code', {}, 'pop'), ' and ', h('code', {}, 'reverse'), '; ', h('code', {}, 'Math.min'), ', ', h('code', {}, 'Math.max'), ', ', h('code', {}, 'Math.abs'), ', ', h('code', {}, 'Math.floor'), '. Anything else is refused with its line and column.'),
+    h('p', {}, `Every piece of your rule that runs counts as a step; a call also counts one for each name its function declares, entering a block one for each name the block declares, and reverse one for each element. Each paragraph may take ${num(STEP_LIMIT)} steps, calls nested at most 1,000 deep and 200,000 array elements in all; your rule runs in this browser only.`),
   );
   const hints = [
     ['Hint 1: look one line ahead', 'Greedy looks only at the line it is filling. Choose each line by what it costs together with the best line after it, and the totals already drop.'],

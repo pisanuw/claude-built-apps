@@ -38,15 +38,15 @@ export type HistogramView =
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
 
 /** Buckets for the moves chart: each distinct count when there are at most 8, else 8 equal ranges. */
-export function moveBuckets(moves: readonly { moves: number; count: number }[]): { label: string; count: number }[] {
+export function moveBuckets(moves: readonly { moves: number; count: number }[], fmt: (n: number) => string = String): { label: string; count: number }[] {
   const list = [...moves].filter((m) => m.count > 0).sort((a, b) => a.moves - b.moves);
-  if (list.length <= 8) return list.map((m) => ({ label: String(m.moves), count: m.count }));
+  if (list.length <= 8) return list.map((m) => ({ label: fmt(m.moves), count: m.count }));
   const lo = list[0].moves;
   const hi = list[list.length - 1].moves;
   const w = Math.ceil((hi - lo + 1) / 8);
   const out = Array.from({ length: 8 }, (_, i) => ({ from: lo + i * w, to: lo + (i + 1) * w - 1, count: 0 }));
   for (const m of list) out[Math.min(7, Math.floor((m.moves - lo) / w))].count += m.count;
-  return out.filter((b) => b.from <= hi).map((b) => ({ label: b.from === b.to ? String(b.from) : `${b.from} to ${b.to}`, count: b.count }));
+  return out.filter((b) => b.from <= hi).map((b) => ({ label: b.from === b.to ? fmt(b.from) : `${fmt(b.from)} to ${fmt(b.to)}`, count: b.count }));
 }
 
 export function bars(rows: { label: string; count: number; you?: boolean }[], className: string): HTMLElement {

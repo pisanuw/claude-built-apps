@@ -3,7 +3,7 @@
  * submissions), binned as AC-16 with the ten optima and the ten greedy totals summed; the player's place, ordered by
  * demerits and then steps; and, among optimal totals, the steps. Only these words are shown, never the server's.
  */
-import { binsOf, rangeText } from '../core/histogram';
+import { binsOf, rangeTextWith } from '../core/histogram';
 import type { SetHistogram } from '../server/sets';
 import { placeOf } from '../server/sets';
 import { bars, moveBuckets } from './histogram';
@@ -61,21 +61,21 @@ export function renderSetHistogram(hist: SetHistogram, you: { total: number; ste
     facts,
     h('figure', { class: 'hist-chart' },
       h('figcaption', {}, 'Total demerits of each player’s best result, lowest (best) first'),
-      bars(bins.map((b) => ({ label: rangeText(b), count: b.count, you: b.index === youBin })), 'score-bars'),
-      h('ul', { class: 'sr-only' }, ...bins.map((b) => h('li', {}, `Total ${rangeText(b)}: ${plural(b.count, 'player')}${b.index === youBin ? ', you' : ''}`))),
+      bars(bins.map((b) => ({ label: rangeTextWith(b, num), count: b.count, you: b.index === youBin })), 'score-bars'),
+      h('ul', { class: 'sr-only' }, ...bins.map((b) => h('li', {}, `Total ${rangeTextWith(b, num)}: ${plural(b.count, 'player')}${b.index === youBin ? ', you' : ''}`))),
     ),
     h('details', { class: 'hist-table' },
       h('summary', {}, 'The same numbers as a table'),
       h('table', { class: 'bins-table' },
         h('caption', {}, 'Total demerits of each player’s best result'),
         h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Total'), h('th', { scope: 'col' }, 'Players'), h('th', { scope: 'col' }, 'Yours'))),
-        h('tbody', {}, ...bins.map((b) => h('tr', { class: b.index === youBin ? 'you' : '' }, h('th', { scope: 'row' }, rangeText(b)), h('td', {}, String(b.count)), h('td', {}, b.index === youBin ? 'You' : '')))),
+        h('tbody', {}, ...bins.map((b) => h('tr', { class: b.index === youBin ? 'you' : '' }, h('th', { scope: 'row' }, rangeTextWith(b, num)), h('td', {}, num(b.count)), h('td', {}, b.index === youBin ? 'You' : '')))),
       ),
     ),
   );
   const steps = results.filter((r) => r.total === hist.optimum).map((r) => ({ moves: r.steps, count: r.count }));
   if (steps.length) {
-    const buckets = moveBuckets(steps);
+    const buckets = moveBuckets(steps, num);
     box.append(
       h('figure', { class: 'moves-chart' },
         h('figcaption', {}, 'Steps of the optimal results, fewest first.'),

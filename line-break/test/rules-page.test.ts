@@ -163,7 +163,7 @@ describe('AC-29 and AC-65: the screen', () => {
     expect(label?.textContent).toBe('Your rule');
     expect(area().value).toBe(STARTER_RULE);
     expect(area().getAttribute('aria-describedby')).toBe('rule-keys');
-    expect(document.getElementById('rule-keys')?.textContent).toBe('Tab indents. To leave the editor, press Escape, then Tab.');
+    expect(document.getElementById('rule-keys')?.textContent).toBe('Tab indents, and Enter keeps the line’s indentation. To leave the editor, press Escape, then Tab.');
     expect(document.querySelector('.gutter')?.textContent).toBe(Array.from({ length: STARTER_RULE.split('\n').length }, (_, i) => i + 1).join('\n'));
     expect(document.querySelector('.gutter')?.getAttribute('aria-hidden')).toBe('true');
     const hints = all('details.hint');
@@ -378,6 +378,107 @@ describe('AC-66: Run, the table, Stop and the backstop', () => {
   });
 });
 
+describe('Fix round 1: the editor, the end of a run, Reset and Submit (R5.1-10, R5.1-12, Manager’s observations 1, 5, 6, 7)', () => {
+  it('R5.1-10: Tab and Shift+Tab insert as typing does (execCommand, which keeps undo), and fall back where it is missing', async () => {
+    page = mount('#/rules');
+    await loaded();
+    type('ab\n  cd');
+    const typed: string[] = [];
+    const doc = document as unknown as { execCommand: (cmd: string, ui: boolean, text: string) => boolean };
+    const before = doc.execCommand;
+    doc.execCommand = (cmd, _ui, text) => {
+      typed.push(`${cmd}:${JSON.stringify(text)}`);
+      area().setRangeText(text, area().selectionStart, area().selectionEnd, 'end');
+      return true;
+    };
+    try {
+      area().setSelectionRange(0, 0);
+      indent(area(), false);
+      expect(area().value).toBe('  ab\n  cd');
+      area().setSelectionRange(area().value.length, area().value.length);
+      indent(area(), true);
+      expect(area().value).toBe('  ab\ncd');
+      // Nothing to take back: nothing is typed.
+      indent(area(), true);
+      expect(typed).toEqual(['insertText:"  "', 'insertText:"cd"']);
+    } finally {
+      doc.execCommand = before;
+    }
+  });
+
+  it('observation 7: Enter keeps the line’s indentation; with Shift or another key it is the browser’s own', async () => {
+    page = mount('#/rules');
+    await loaded();
+    type('function f() {\n    return 1;');
+    area().setSelectionRange(area().value.length, area().value.length);
+    const enter = (opts: KeyboardEventInit = {}) => {
+      const e = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...opts });
+      area().dispatchEvent(e);
+      return e.defaultPrevented;
+    };
+    expect(enter()).toBe(true);
+    expect(area().value).toBe('function f() {\n    return 1;\n    ');
+    expect(page.storage.map.get(RULE_KEY)).toContain('return 1;\\n    ');
+    expect(document.querySelector('.gutter')?.textContent).toBe('1\n2\n3');
+    expect(enter({ shiftKey: true })).toBe(false);
+    expect(enter({ ctrlKey: true })).toBe(false);
+  });
+
+  it('observation 1: when a run ends with the focus on Stop, the focus goes to Run; observation 5: Reset does nothing during a run', async () => {
+    page = mount('#/rules');
+    await loaded();
+    control('Run').click();
+    expect(document.activeElement).toBe(control('Stop'));
+    control('Reset to the starter').click();
+    expect(document.querySelector('.world4 .confirm')?.hasAttribute('hidden')).toBe(true);
+    const w = workers[0];
+    for (let i = 0; i < 10; i++) {
+      w.say({ type: 'start', index: i });
+      w.say({ type: 'done', index: i, result: okResult(i, true), ms: 1 });
+    }
+    w.say({ type: 'end' });
+    expect(document.activeElement).toBe(control('Run'));
+    // Focus elsewhere is left alone.
+    control('Run').click();
+    area().focus();
+    workers[1].fail();
+    expect(document.activeElement).toBe(area());
+    control('Reset to the starter').click();
+    expect(document.querySelector('.world4 .confirm')?.hasAttribute('hidden')).toBe(false);
+  });
+
+  it('observation 6: an edit after a run holds Submit until the rule is run again, and says so', async () => {
+    page = mount('#/rules', new FakeStorage(), new FakeApi());
+    await loaded();
+    await runAll((i) => okResult(i, true));
+    expect(control('Submit').getAttribute('aria-disabled')).toBe('false');
+    type(`${area().value}// changed\n`);
+    expect(control('Submit').getAttribute('aria-disabled')).toBe('true');
+    expect(document.querySelector('.submit-note')?.textContent).toBe(RULES_TEXT.submitStale);
+    control('Submit').click();
+    expect((page.api as FakeApi).submits).toHaveLength(0);
+    // Back to the rule that ran: Submit is offered again; a new run of the new rule too.
+    type(area().value.replace('// changed\n', ''));
+    expect(control('Submit').getAttribute('aria-disabled')).toBe('false');
+    type(`${area().value}// changed\n`);
+    await runAll((i) => okResult(i, true));
+    expect(control('Submit').getAttribute('aria-disabled')).toBe('false');
+    control('Reset to the starter').click();
+    control('Yes, use the starter').click();
+    expect(document.querySelector('.submit-note')?.textContent).toBe(RULES_TEXT.submitStale);
+  });
+
+  it('R5.1-12: a worker that never starts is ended after 10 seconds, with words that say so', async () => {
+    page = mount('#/rules');
+    await loaded();
+    control('Run').click();
+    clock.advance(10_000);
+    expect(workers[0].terminated).toBe(true);
+    expect(document.querySelector('.run-status')?.textContent).toBe(RULES_TEXT.noStart);
+    expect(all('table.results tbody td.result').map((c) => c.textContent)).toEqual(Array(10).fill('Not run'));
+  });
+});
+
 describe('AC-67: Submit', () => {
   const histogram = (over: Partial<SetHistogram> = {}): SetHistogram => {
     const scores = [{ score: SET_OPTIMUM, count: 2 }, { score: SET_GREEDY, count: 3 }];
@@ -460,6 +561,21 @@ describe('AC-67: Submit', () => {
     expect(page.storage.map.get(RECORDED_KEY)).toBeUndefined();
     expect(document.querySelector('.set-histogram .hist-note')?.textContent).toBe(SET_TEXT.same);
     expect(document.querySelector('.set-histogram .hist-facts')?.textContent).not.toContain('Your place');
+  });
+
+  it('observation 3: World 4’s histogram groups its digits, in the bars, the table and the steps chart', async () => {
+    const api = new FakeApi();
+    page = mount('#/rules', new FakeStorage(), api);
+    await loaded();
+    await runAll((i) => okResult(i, true, 100_000));
+    api.autoSet = { post: { kind: 'ok', body: posted(histogram(), { steps: 1_000_000 }) } };
+    control('Submit').click();
+    await flush();
+    const labels = all('.set-histogram .score-bars .range').map((e) => e.textContent);
+    expect(labels[0]).toBe(SET_OPTIMUM.toLocaleString('en-US'));
+    expect(labels.every((l) => !/\d{4}/.test(l ?? ''))).toBe(true);
+    expect(all('.set-histogram .bins-table th[scope="row"]').every((e) => !/\d{4}/.test(e.textContent ?? ''))).toBe(true);
+    expect(all('.set-histogram .move-bars .range').map((e) => e.textContent)).toContain('1,000,000');
   });
 
   it('“limit”, “full” and “busy” are said with the criterion’s words; after “busy”, Submit sends it again', async () => {
