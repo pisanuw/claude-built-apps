@@ -1,7 +1,8 @@
 /**
  * SPEC section 5, "Personal data": the rows the About page shows word for word under "What is stored" (AC-16 the
- * milestone 1 rows; milestone 5 adds its rows). Each row's five sentences are, in order: kept until, deleted by, who
- * can see it, in the export, processors. HANDOFF.md lists the file or migration that bears out each sentence.
+ * milestone 1 rows; milestone 5 adds its rows), then the paragraph under that table (CR-3, launch: what the sign-in
+ * itself keeps in this browser). Each row's five sentences are, in order: kept until, deleted by, who can see it, in
+ * the export, processors. HANDOFF.md lists the file or migration that bears out each sentence.
  */
 
 export interface PrivacyRow {
@@ -37,7 +38,7 @@ export const PRIVACY_M5: PrivacyRow[] = [
   {
     name: 'Your email and name',
     sentences: [
-      'They are kept until you delete your account; a record of each emailed-code request, with the address and IP hashed, is kept for 30 days. While you are signed in, this browser also keeps your sign-in, with your email, until you sign out.',
+      'They are kept until you delete your account; a record of each emailed-code request, with the address and IP hashed, is kept for 30 days. This browser also keeps some things for the sign-in, named at the end of this section.',
       '"Delete my account" removes them; if your sign-in is also used by an app outside HintWise, the sign-in itself stays and the page tells you to email support@hintwise.org.',
       'You and HintWise admins can see your email and your name.',
       'They are not in the download: they belong to your sign-in, shared by all HintWise apps.',
@@ -75,3 +76,13 @@ export const PRIVACY_M5: PrivacyRow[] = [
     ],
   },
 ];
+
+/**
+ * SPEC section 5, the paragraph under the "Personal data" table (CR-3, launch; AC-33, AC-41), word for word: what the
+ * sign-in itself keeps in this browser. About shows it after the six rows, at the end of "What is stored"; the README
+ * prints it after the rows. Borne out by `src/lib/auth.ts` (`hintwise.browserId`, `hintwise.signInCodeAt`, Google's
+ * PKCE start), `src/lib/account.ts` (the sign-outs), `src/lib/supabase.ts` (PKCE, the default storage key) and
+ * @supabase/auth-js 2.121.0 (`_saveSession`, `_removeSession`, `storePKCEVerifier`); HANDOFF.md lists each sentence.
+ */
+export const PRIVACY_SIGN_IN =
+  'Signing in also keeps a few things in this browser. While you are signed in, it keeps your sign-in, until you press "Sign out" or "Delete my account", or the page finds that the sign-in has ended. That is your email address, your account\'s id, the keys that keep you signed in, how you signed in, the account\'s dates (such as when it was made and last signed in), your name and picture address where the account has them and, if you have used Google sign-in, Google\'s own id for you. After you sign in with Google it can also hold a key that Google issued for your basic profile, until the sign-in is next renewed or you sign out. Asking for a code by email keeps a random id for this browser. The id is sent with each request for a code and each code you type, and the sign-in service uses it against abuse. The 30-day record of code requests holds it only in hashed form. The id stays after "Sign out" and after "Delete my account", until you clear this site\'s data. The time a code was last emailed to you is kept until your next sign-in, or until you clear this site\'s data. Pressing "Sign in with Google" keeps a one-time value that checks Google\'s answer. It stays after you have signed in, until you sign out or clear this site\'s data.';
