@@ -137,15 +137,22 @@ describe('a change of person (AC-50, S3-3)', () => {
     await flush();
     expect(k.source()).toBe(STARTER_RULE);
     expect(s.map.has(ruleKey(A))).toBe(false);
-    // B's load fails, and is said; a save started for B finishing after B left changes nothing.
+    // B's load fails, and is said; nothing is saved for B until a read succeeds (R5.1-6).
     api.next(true);
     await flush();
     expect(k.status()).toBe('unloaded');
     k.set('Bob’s');
-    const saving = k.save();
+    await k.save();
+    expect(api.waiting).toHaveLength(0);
+    // Read again: B's account is empty, so the browser's rule is saved there; a save finishing after B left changes
+    // nothing.
+    void k.load();
+    api.next();
+    await flush();
+    expect(api.waiting.map((w) => w.what)).toEqual([`save ${B}`]);
     sign(null);
     api.next(true);
-    await saving;
+    await flush();
     expect(k.status()).toBe('idle');
   });
 
@@ -187,7 +194,187 @@ describe('the recorded best (AC-67)', () => {
     expect(k.recorded('w4-set.aaaaaaaa', 'h1')).toBeNull();
     expect(k.anyRecorded()).toBeNull();
     k.setRecorded({ key: 'w4-set.aaaaaaaa', hash: 'h1', total: 300, steps: 9, optimal: true });
+    // A sign-in from nobody keeps the device id, and the best with it (R5.1-5: each signed-in page load is one).
     sign(A);
+    expect(k.recorded('w4-set.aaaaaaaa', 'h1')).toMatchObject({ total: 300 });
+    // Signing out renews the device id: the best goes. So does a change from one person to another.
+    sign(null);
     expect(s.map.has(RECORDED_KEY)).toBe(false);
+    sign(A);
+    k.setRecorded({ key: 'w4-set.aaaaaaaa', hash: 'h1', total: 300, steps: 9, optimal: true });
+    sign(B);
+    expect(s.map.has(RECORDED_KEY)).toBe(false);
+  });
+});
+
+describe('R5.1-6: nothing replaces the account’s rule before it has been read', () => {
+  const start = (deviceRule = 'browser rule') => {
+    const s = new FakeStorage();
+    s.map.set(RULE_KEY, JSON.stringify({ source: deviceRule }));
+    const api = new HeldRules();
+    api.rows.set(A, 'account rule');
+    const { cloud, sign } = fakeCloud();
+    const k = new RuleKeeper(store(s), cloud, api);
+    sign(A);
+    return { s, api, k };
+  };
+
+  it('K1: the read failed; Run (a save) leaves the account’s rule, and the browser’s is offered once a read succeeds', async () => {
+    const { api, k } = start();
+    api.next(true);
+    await flush();
+    expect(k.status()).toBe('unloaded');
+    expect(k.source()).toBe('browser rule');
+    await k.save();
+    expect(api.waiting).toHaveLength(0);
+    expect(api.rows.get(A)).toBe('account rule');
+    void k.load();
+    api.next();
+    await flush();
+    expect([k.source(), k.offer(), k.offerWhy()]).toEqual(['account rule', 'browser rule', 'before']);
+    expect(api.rows.get(A)).toBe('account rule');
+  });
+
+  it('K2: the read still out; a save does nothing, and the read then shows the account’s rule with the browser’s offered', async () => {
+    const { api, k } = start();
+    await k.save();
+    expect(api.waiting.map((w) => w.what)).toEqual([`load ${A}`]);
+    api.next();
+    await flush();
+    expect([k.source(), k.offer()]).toEqual(['account rule', 'browser rule']);
+    expect(api.rows.get(A)).toBe('account rule');
+    // After the read, a save goes (the nearest case the code got right).
+    k.set('edited');
+    void k.save();
+    expect(api.next()).toBe(`save ${A}`);
+    await flush();
+    expect(api.rows.get(A)).toBe('edited');
+  });
+});
+
+describe('R5.1-7: "Delete my data" stays deleted', () => {
+  it('(a) another device’s copy, known to be held by the account, is dropped when the account has no rule, never saved back', async () => {
+    const s = new FakeStorage();
+    // This device saved "Ann rule" to the account before (held), then the account's rule was deleted elsewhere.
+    s.map.set(ruleKey(A), JSON.stringify({ source: 'Ann rule', held: 'Ann rule' }));
+    const api = new HeldRules();
+    const k = new RuleKeeper(store(s), fakeCloud(A).cloud, api);
+    expect(api.next()).toBe(`load ${A}`);
+    await flush();
+    expect(api.waiting).toHaveLength(0);
+    expect(api.rows.has(A)).toBe(false);
+    expect(k.source()).toBe(STARTER_RULE);
+    expect(s.map.has(ruleKey(A))).toBe(false);
+  });
+
+  it('(a) a copy never saved (no mark) is still saved to an empty account, and so is the signed-out rule', async () => {
+    const s = new FakeStorage();
+    s.map.set(ruleKey(A), JSON.stringify({ source: 'never saved' }));
+    const api = new HeldRules();
+    const k = new RuleKeeper(store(s), fakeCloud(A).cloud, api);
+    api.next();
+    await flush();
+    expect(api.next()).toBe(`save ${A}`);
+    await flush();
+    expect(api.rows.get(A)).toBe('never saved');
+    expect(JSON.parse(s.map.get(ruleKey(A)) ?? '')).toEqual({ source: 'never saved', held: 'never saved' });
+    // The signed-out rule moved at sign-in, onto a stale mark: it is the visitor's own work, saved.
+    const s2 = new FakeStorage();
+    s2.map.set(RULE_KEY, JSON.stringify({ source: 'signed-out work' }));
+    s2.map.set(ruleKey(B), JSON.stringify({ source: 'old', held: 'old' }));
+    const api2 = new HeldRules();
+    const { cloud, sign } = fakeCloud();
+    new RuleKeeper(store(s2), cloud, api2);
+    sign(B);
+    api2.next();
+    await flush();
+    expect(api2.next()).toBe(`save ${B}`);
+    await flush();
+    expect(api2.rows.get(B)).toBe('signed-out work');
+    void k;
+  });
+
+  it('(b) a save already out when the delete starts is waited for, and none starts until the delete is answered', async () => {
+    const s = new FakeStorage();
+    const api = new HeldRules();
+    api.rows.set(A, 'Ann rule');
+    const k = new RuleKeeper(store(s), fakeCloud(A).cloud, api);
+    api.next();
+    await flush();
+    k.set('edited');
+    void k.save();
+    const order: string[] = [];
+    const deleting = k.whileDeleting(async () => {
+      order.push('delete');
+      api.rows.delete(A);
+      return 'deleted';
+    });
+    await flush();
+    expect(order).toEqual([]);
+    // Saves asked for during the delete start nothing.
+    await k.save();
+    expect(api.next()).toBe(`save ${A}`);
+    await flush();
+    expect(await deleting).toBe('deleted');
+    expect(order).toEqual(['delete']);
+    expect(api.waiting).toHaveLength(0);
+    expect(api.rows.has(A)).toBe(false);
+    // After the delete, a save goes again.
+    void k.save();
+    expect(api.next()).toBe(`save ${A}`);
+  });
+});
+
+describe('R5.1-8: newer work after a reload', () => {
+  it('stays shown and is saved when the account still holds what this browser last saw; offered with true words when the account changed too', async () => {
+    const s = new FakeStorage();
+    s.map.set(ruleKey(A), JSON.stringify({ source: 'newer work', held: 'saved before' }));
+    const api = new HeldRules();
+    api.rows.set(A, 'saved before');
+    const k = new RuleKeeper(store(s), fakeCloud(A).cloud, api);
+    api.next();
+    await flush();
+    expect([k.source(), k.offer()]).toEqual(['newer work', null]);
+    expect(api.next()).toBe(`save ${A}`);
+    await flush();
+    expect(api.rows.get(A)).toBe('newer work');
+    const s2 = new FakeStorage();
+    s2.map.set(ruleKey(A), JSON.stringify({ source: 'newer work', held: 'saved before' }));
+    const api2 = new HeldRules();
+    api2.rows.set(A, 'changed elsewhere');
+    const k2 = new RuleKeeper(store(s2), fakeCloud(A).cloud, api2);
+    api2.next();
+    await flush();
+    expect([k2.source(), k2.offer(), k2.offerWhy()]).toEqual(['changed elsewhere', 'newer work', 'unsaved']);
+    expect(api2.waiting).toHaveLength(0);
+  });
+});
+
+describe('R5.1-9: storage that can be read but not written', () => {
+  it('the newer rule in the page’s copy wins over the older stored one, and is what a save sends', async () => {
+    const s = new FakeStorage();
+    s.map.set(ruleKey(A), JSON.stringify({ source: 'old', held: 'old' }));
+    const api = new HeldRules();
+    api.rows.set(A, 'old');
+    const k = new RuleKeeper(store(s), fakeCloud(A).cloud, api);
+    api.next();
+    await flush();
+    s.readOnly = true;
+    k.set('new');
+    expect(k.source()).toBe('new');
+    void k.save();
+    api.next();
+    await flush();
+    expect(api.rows.get(A)).toBe('new');
+    expect(k.source()).toBe('new');
+    // A removal storage refused is not undone by the stored value either.
+    const blocked = new FakeStorage();
+    blocked.map.set(RULE_KEY, JSON.stringify({ source: 'stored' }));
+    const k2 = new RuleKeeper(store(blocked), fakeCloud().cloud, null);
+    blocked.removeItem = () => {
+      throw new Error('blocked');
+    };
+    k2.clearDevice();
+    expect(k2.source()).toBe(STARTER_RULE);
   });
 });

@@ -29,9 +29,10 @@ export const RULES_TEXT = {
   intro: 'Write a small program, breakLines(p), that sets ten paragraphs on its own. It starts as greedy filling; make it find the best setting, with as few steps as you can.',
   keys: 'Tab indents. To leave the editor, press Escape, then Tab.',
   loading: 'Loading your saved rule from your account.',
-  unloaded: 'Your saved rule could not be loaded from your account.',
+  unloaded: 'Your saved rule could not be loaded from your account. Your rule is kept in this browser, and nothing is saved to your account until it loads.',
   unsaved: 'Your rule is not saved to your account yet.',
   offer: 'This browser has a rule written before you signed in. Your account’s rule is shown.',
+  offerUnsaved: 'This browser has a version of your rule that is not saved in your account. Your account’s rule is shown.',
   resetWhat: 'Replace your rule with the greedy starter? Your rule is not kept anywhere else.',
   notRun: 'Not run',
   stoppedHere: 'The run was stopped on this device: this paragraph took more than 10 seconds. No score.',
@@ -174,7 +175,7 @@ export function mountRules(main: HTMLElement, ctx: Ctx): Screen {
       const keep = h('button', { type: 'button', class: 'button small' }, 'Keep my account’s rule');
       use.addEventListener('click', () => keeper.useOffer());
       keep.addEventListener('click', () => keeper.dropOffer());
-      accountLine.append(h('div', { class: 'note offer' }, h('p', {}, RULES_TEXT.offer), h('div', { class: 'buttons' }, use, keep)));
+      accountLine.append(h('div', { class: 'note offer' }, h('p', {}, keeper.offerWhy() === 'unsaved' ? RULES_TEXT.offerUnsaved : RULES_TEXT.offer), h('div', { class: 'buttons' }, use, keep)));
     }
   };
   drawAccount();

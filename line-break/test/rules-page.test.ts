@@ -582,7 +582,7 @@ describe('AC-65 and S3-3: the rule in the account, and a change of person', () =
     expect(document.querySelector('.rule-account .offer')?.textContent).toContain(RULES_TEXT.offer);
     // The signed-out copy moved to Ann's copy (with the offer), and the account was not written.
     expect(storage.map.has(RULE_KEY)).toBe(false);
-    expect(JSON.parse(storage.map.get(ruleKey(ANN.id)) ?? 'null')).toEqual({ source: 'function breakLines(p) {\n  return [1];\n}\n', offer: MINE });
+    expect(JSON.parse(storage.map.get(ruleKey(ANN.id)) ?? 'null')).toEqual({ source: 'function breakLines(p) {\n  return [1];\n}\n', held: 'function breakLines(p) {\n  return [1];\n}\n', offer: MINE, offerWhy: 'before' });
     expect(s.rules.calls).toEqual([`load ${ANN.id}`]);
     control('Use this browser’s rule').click();
     await flush();
@@ -709,6 +709,41 @@ describe('AC-65 and S3-3: the rule in the account, and a change of person', () =
     expect(document.body.textContent).toContain('1 saved rule');
     expect(storage.map.has(ruleKey(ANN.id))).toBe(false);
     expect(s.server.rules.has(ANN.id)).toBe(false);
+  });
+
+  it('R5.1-6: Run while the account’s rule is loading saves nothing; R5.1-7: "Delete my data" waits for a save already out', async () => {
+    const s = signedPage('#/rules');
+    s.server.rules.set(ANN.id, 'function breakLines(p) {\n  return [7];\n}\n');
+    page = s.p;
+    s.rules.holding = true;
+    s.sign(ANN);
+    await loaded();
+    type(MINE);
+    control('Run').click();
+    area().dispatchEvent(new Event('change'));
+    await flush();
+    expect(s.rules.calls).toEqual([`load ${ANN.id}`]);
+    s.rules.holding = false;
+    s.rules.release();
+    await flush();
+    expect(s.server.rules.get(ANN.id)).toBe('function breakLines(p) {\n  return [7];\n}\n');
+    expect(document.querySelector('.rule-account .offer')?.textContent).toContain(RULES_TEXT.offerUnsaved);
+    // A save held on the network when "Delete my data" is pressed: the delete waits for it, so the row stays deleted.
+    control('Keep my account’s rule').click();
+    type(MINE);
+    s.rules.holding = true;
+    area().dispatchEvent(new Event('change'));
+    go('#/me');
+    control('Delete my data').click();
+    control('Yes, delete my data').click();
+    await flush();
+    expect(s.server.calls).not.toContain('delete');
+    s.rules.holding = false;
+    s.rules.release();
+    for (let k = 0; k < 10; k++) await flush();
+    expect(s.server.calls).toContain('delete');
+    expect(s.server.rules.has(ANN.id)).toBe(false);
+    expect(document.body.textContent).toContain('1 saved rule');
   });
 
   it('`#/about` covers the rule in this browser, in the account, and World 4’s results', () => {
