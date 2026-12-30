@@ -363,6 +363,9 @@ for (const size of SIZES) test(`AC-4 (re-check 2) at ${size.width} px: a touch d
   test.setTimeout(900_000);
   const failed: string[] = [];
   let tried = 0;
+  // Every (radius, point) pair the sample reaches at this size (R2.F3-1): D-75's claim, checked, not inferred from the
+  // order of the cases.
+  const pairs = new Set<string>();
   {
     const context = await browser.newContext({ viewport: size, hasTouch: true, isMobile: size.width < 1000 });
     await fakeAnswers(context);
@@ -403,6 +406,7 @@ for (const size of SIZES) test(`AC-4 (re-check 2) at ${size.width} px: a touch d
       const want = JSON.stringify(breaks.map((b) => (b === from ? to : b)));
       for (const [r, [fx, fy]] of sweepGrid(RADII, ci * 4)) {
         tried++;
+        pairs.add(`r${r} (${fx},${fy})`);
         const x0 = box.x + box.width / 2 + fx * (box.width / 2 - 2);
         const y0 = box.y + box.height / 2 + fy * (box.height / 2 - 2);
         const tx = target.x + target.width / 2;
@@ -426,6 +430,7 @@ for (const size of SIZES) test(`AC-4 (re-check 2) at ${size.width} px: a touch d
   }
   expect(failed).toEqual([]);
   expect(tried).toBe(FULL_SWEEPS ? 1755 : 390); // 39 cases (31 of World 1, 8 of World 2); 5 radii at 9 points, or each radius twice
+  expect(pairs.size).toBe(RADII.length * NINE.length);
 });
 
 /**
@@ -454,6 +459,8 @@ const PER_DIRECTION = FULL_SWEEPS ? DIRECTION_RADII.length * NINE.length : DIREC
 async function directionalSweep(page: import('@playwright/test').Page, cdp: Cdp, size: { width: number }, cases: [string, number, string][]) {
   const failed: string[] = [];
   const count: Record<string, number> = { up: 0, down: 0, left: 0, right: 0 };
+  // Every (direction, radius, point) the sample reaches (R2.F3-1).
+  const covered = new Set<string>();
   // The marker's row is brought to the middle of the screen by scrolling the window (World 2's overfull rows can start
   // below the fold at 320 x 568), never with scrollIntoView, which also scrolls `.page` sideways and would hide a
   // marker the page cuts (R2.F1-2).
@@ -497,6 +504,7 @@ async function directionalSweep(page: import('@playwright/test').Page, cdp: Cdp,
       const want = JSON.stringify([t.i + 1]);
       for (const [r, [fx, fy]] of sweepGrid(DIRECTION_RADII, ci * 4 + di * 2)) {
         count[dir]++;
+        covered.add(`${dir} r${r} (${fx},${fy})`);
         const x0 = box.x + box.width / 2 + fx * (box.width / 2 - 2);
         const y0 = box.y + box.height / 2 + fy * (box.height / 2 - 2);
         await touchAt(cdp, 'touchStart', x0, y0, r);
@@ -518,7 +526,7 @@ async function directionalSweep(page: import('@playwright/test').Page, cdp: Cdp,
       }
     }
   }
-  return { failed, count };
+  return { failed, count, covered };
 }
 
 for (const size of SIZES) test(`R1b.F3-1 at ${size.width} px: a finger's drag from anywhere on the marker moves the break up, down, left and right, at contact radius 1 to 20`, async ({ browser }, info) => {
@@ -528,7 +536,7 @@ for (const size of SIZES) test(`R1b.F3-1 at ${size.width} px: a finger's drag fr
   await fakeAnswers(context);
   const page = await context.newPage();
   const cdp = await context.newCDPSession(page);
-  const { failed, count } = await directionalSweep(page, cdp, size, DIRECTION_CASES);
+  const { failed, count, covered } = await directionalSweep(page, cdp, size, DIRECTION_CASES);
   await context.close();
   expect(failed).toEqual([]);
   // every case is dragged left and right; up and down each from at least the cases that have a line there
@@ -536,6 +544,8 @@ for (const size of SIZES) test(`R1b.F3-1 at ${size.width} px: a finger's drag fr
   expect(count.right).toBe(12 * PER_DIRECTION);
   expect(count.up).toBeGreaterThanOrEqual(6 * PER_DIRECTION);
   expect(count.down).toBeGreaterThanOrEqual(6 * PER_DIRECTION);
+  // and every direction reaches every (radius, point) pair, whichever cases have a line above or below (R2.F3-1)
+  expect(covered.size).toBe(4 * DIRECTION_RADII.length * NINE.length);
 });
 
 /** R1b.F3-2: zoomed in, a sideways swipe that starts on the words pans the page, and a pinch on the words zooms it. */

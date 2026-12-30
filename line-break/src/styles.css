@@ -366,7 +366,19 @@ h2 { font-size: 1.2rem; margin: 1.75rem 0 0.5rem; }
 /* ---- milestone 3: sign-in, the account line, #/me and #/admin ---------------------------------------------------- */
 /* The sign-in controls at the right of the top bar (UpvoteMe's look; src/lib/signin-styles.ts draws them). */
 #signin { flex: none; }
-/* The panel in this page's colours, light or dark; the bar's buttons keep Google's light theme (D-66). */
+/* Google's button themes (BUILD_ROUTINE.md, "Google sign-in button"; R3.1-11): Light on the light page, Dark (#131314,
+   stroke #8E918F, text #E3E3E3, with the Dark G asset) on the dark page. "Email code", the person and "Sign out" share
+   the button's look, so no option is more prominent than another. */
+.hw-signin-google-logo.hw-g-dark { display: none; }
+@media screen {
+  :root[data-theme='dark'] .hw-signin-button { background: #131314; border-color: #8E918F; color: #E3E3E3; }
+  :root[data-theme='dark'] .hw-signin-button:hover { background: #2A2B2E; }
+  :root[data-theme='dark'] .hw-signin-button:focus-visible { outline-color: var(--focus); }
+  :root[data-theme='dark'] .hw-signin-glyph { color: #C4C7C5; }
+  :root[data-theme='dark'] .hw-signin-google-logo.hw-g-light { display: none; }
+  :root[data-theme='dark'] .hw-signin-google-logo.hw-g-dark { display: inline-flex; }
+}
+/* The panel in this page's colours, light or dark. */
 .hw-signin-panel { background: var(--paper); color: var(--ink); border-color: var(--line); }
 .hw-signin-panel input { background: var(--paper); color: var(--ink); border-color: var(--muted); }
 /* The code step's hint, error and text links in the page's colours, so they read on the panel in both themes (R3.1-3):

@@ -24,6 +24,7 @@
  */
 import type { AuthChangeEvent, Session, SupabaseClient, User } from '@supabase/supabase-js';
 import googleG from './google-g-light.svg?raw';
+import googleGDark from './google-g-dark.svg?raw';
 import { deleteAccountControl, type DeleteOptions } from './account';
 import { ensureSignInStyles } from './signin-styles';
 import { APP_SLUG, getSupabase, supabaseEnv } from './supabase';
@@ -542,9 +543,12 @@ export function turnstileSize(width: number): 'normal' | 'compact' {
 
 // ---- The panel -----------------------------------------------------------------
 
-/** Google's light G (signin-assets.zip, unmodified), shown through a 20px window on its 40px artboard. */
-export function googleLogoSvg(): string {
-  return googleG.replace(/^<svg width="40" height="40" viewBox="0 0 40 40"/, '<svg width="20" height="20" viewBox="10 10 20 20" focusable="false" aria-hidden="true"');
+/**
+ * Google's G (signin-assets.zip, unmodified), shown through a 20px window on its 40px artboard: the Light asset, or
+ * the Dark one (the same G on the dark button's #131314) for a dark page (R3.1-11, D-66 closed).
+ */
+export function googleLogoSvg(theme: 'light' | 'dark' = 'light'): string {
+  return (theme === 'dark' ? googleGDark : googleG).replace(/^<svg width="40" height="40" viewBox="0 0 40 40"/, '<svg width="20" height="20" viewBox="10 10 20 20" focusable="false" aria-hidden="true"');
 }
 
 /** The envelope on the "Email code" button, the one UpvoteMe shows (Heroicons' mail icon, MIT). */
@@ -580,16 +584,22 @@ function barButton(kind: string, icon: string, text: string, onClick: () => void
   return b;
 }
 
-/** The light Google button of the branding guidelines: G, then "Sign in with Google". */
+/**
+ * The Google button of the branding guidelines: G, then "Sign in with Google". It holds both G assets; the page's
+ * stylesheet shows the Light one with the Light button and the Dark one with the Dark button (src/styles.css).
+ */
 export function googleButton(onClick: () => void): HTMLButtonElement {
   const b = document.createElement('button');
   b.type = 'button';
   b.className = 'hw-signin-button hw-signin-icon hw-signin-google';
-  const logo = document.createElement('span');
-  logo.className = 'hw-signin-google-logo';
-  logo.setAttribute('aria-hidden', 'true');
-  logo.innerHTML = googleLogoSvg(); // a static asset bundled with the app
-  b.append(logo, label(GOOGLE_BUTTON_TEXT));
+  const logos = (['light', 'dark'] as const).map((theme) => {
+    const logo = document.createElement('span');
+    logo.className = `hw-signin-google-logo hw-g-${theme}`;
+    logo.setAttribute('aria-hidden', 'true');
+    logo.innerHTML = googleLogoSvg(theme); // a static asset bundled with the app
+    return logo;
+  });
+  b.append(...logos, label(GOOGLE_BUTTON_TEXT));
   b.addEventListener('click', onClick);
   return b;
 }

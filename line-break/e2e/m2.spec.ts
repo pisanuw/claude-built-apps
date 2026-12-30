@@ -73,29 +73,37 @@ test('AC-42 (and AC-59, World 3): the browser build of the scorer and the functi
       [level.id, answers] as const,
     );
     expect(inBrowser).toHaveLength(1000);
-    // The handler, in Node: each answer posted under its own hash to an empty store.
-    const store = new MemoryStore();
+    // Compared in plain code, with one expect a level (CI-AC42): Playwright's expect records a step for every call, and
+    // the 90,000 calls of the step-by-step form took 7 to 8 minutes; each difference is still listed with its answer.
+    const differ: string[] = [];
+    const same = (i: number, what: string, a: unknown, b: unknown) => {
+      if (JSON.stringify(a) !== JSON.stringify(b)) differ.push(`${level.id} answer ${i} ${what}: browser ${JSON.stringify(a)}, Node ${JSON.stringify(b)}`);
+    };
     for (let i = 0; i < answers.length; i++) {
+      // The handler, in Node: each answer posted under its own hash to an empty store (one store a post, so the
+      // histogram it reads back holds that answer alone).
+      const store = new MemoryStore();
       const res = await handle({ method: 'POST', path: '/api/answers', body: JSON.stringify({ key: level.key, answer: answers[i], moves: answers[i].length, hash: (li * 10000 + i + 1).toString(16).padStart(64, '0') }) }, () => store);
       const body = JSON.parse(res.body) as { recorded?: boolean; score?: number; error?: string };
       const b = inBrowser[i];
       const node = score(level.scoring, answers[i]);
       // every line's badness: the scorer the handler runs, in Node
       const nodeLines = node.ok || node.reason === 'not_allowed' ? linesOf(level.scoring, answers[i]) : [];
-      expect([i, b.badness]).toEqual([i, nodeLines.map((l) => ('badness' in l ? l.badness : -1))]);
+      same(i, 'badness', b.badness, nodeLines.map((l) => ('badness' in l ? l.badness : -1)));
       // every line's cost, World 3's terms included (Infinity, not allowed, as -1)
-      expect([i, b.costs]).toEqual([i, nodeLines.map((l) => (l.cost === Infinity ? -1 : l.cost))]);
+      same(i, 'costs', b.costs, nodeLines.map((l) => (l.cost === Infinity ? -1 : l.cost)));
       if (b.ok) {
         if (level.world === 3) allowed3++;
         else allowed++;
-        expect([i, res.status, body.score]).toEqual([i, 200, b.total]);
-        expect(node.ok && node.total).toBe(b.total);
+        same(i, 'handler', [200, b.total], [res.status, body.score]);
+        same(i, 'total', b.total, node.ok && node.total);
       } else {
-        expect([i, res.status, body.error]).toEqual([i, 400, 'not_allowed']);
-        expect(node.ok).toBe(false);
-        expect(node.ok === false && node.reason === 'not_allowed' ? node.line : null).toBe(b.line);
+        same(i, 'handler', [400, 'not_allowed'], [res.status, body.error]);
+        same(i, 'allowed', false, node.ok);
+        same(i, 'line', b.line, node.ok === false && node.reason === 'not_allowed' ? node.line : null);
       }
     }
+    expect(differ.slice(0, 20), `${level.id}: ${differ.length} differences`).toEqual([]);
   }
   expect(allowed).toBeGreaterThan(2000);
   expect(allowed3).toBeGreaterThan(2500);
