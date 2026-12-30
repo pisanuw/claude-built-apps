@@ -1774,3 +1774,36 @@ are published, so a card proves that its networks sort, not that the player
 found them.
 Live: [sorting-network-golf.hintwise.org](https://sorting-network-golf.hintwise.org).
 See its [README](./sorting-network-golf/README.md).
+
+### [`will-it-stop/`](./will-it-stop)
+
+Will It Stop?: a daily game about the halting problem, for curious players and
+for teachers of computing who want the question felt before it is proved. A
+program is a few plain sentences about jars of counters ("Start: red 13. Stop
+when red is even. Otherwise: take 4 from red."), and the player bets play chips
+on whether it ever stops. Each day brings five programs, one from each of five
+tiers of a bank of 300 generated from a fixed seed and checked by the tests, the
+same for everyone, with a bonus guess about how it ends, a run of the turns, and
+a reason the player can check turn by turn: it stopped after so many turns; the
+jars came back to a position they had held, so it goes round for ever; or a fact
+stays true every turn and rules out the stop. That verdict comes from a referee
+written for the game in plain TypeScript, which runs in the browser (in a Web
+Worker with a 10-second limit for programs a player makes or is sent). Under
+each result is how everyone else called that program, from two counts per
+program in the database with nothing about who bet. After the day's five there
+are "More programs", a link to any one program, "Why?" (Contrary, the reason no
+program can answer for every program) and "The one nobody knows" (the Collatz
+problem, for any start up to a million). "Make your own" builds a program from
+lists of the same words, asks the referee, and copies a challenge link that
+holds only the program, judged again in the friend's browser. Everything plays
+without signing in; signing in (the platform's Google or emailed-code sign-in)
+keeps the history across devices in a schema of the app's own with row level
+security, with My record, "Download my data", "Delete my history" and an admin
+panel that shows counts, not bets. The page is checked with axe in both themes,
+by keyboard alone, at 375 px, with every network call failing and offline after
+load, and with Lighthouse's mobile preset. The honest limitation: the referee
+proves only what it can say in one of its few sentences; programs it cannot
+prove are never in the daily set, and a program made on the page that it cannot
+prove cannot be sent as a challenge.
+Live: [will-it-stop.hintwise.org](https://will-it-stop.hintwise.org).
+See its [README](./will-it-stop/README.md).
