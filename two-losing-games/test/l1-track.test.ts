@@ -104,6 +104,33 @@ describe('L-1 the first draw\'s events wait for the deploy\'s tracker', () => {
 });
 
 describe('L-1 track() itself', () => {
+  it("RL1.1-2, the named case (the Reviewer's test): an event made after hw-events.js has run, before DOMContentLoaded, goes after the waiting ones", () => {
+    track({ name: 'pattern_run', props: { length: 3, verdict: 'Climbs' } }); // the module script's first draw
+    window.hintwise = { track: (n) => void sent.push(n) }; // hw-events.js runs
+    track({ name: 'why_shown' }); // a task before DOMContentLoaded
+    document.dispatchEvent(new Event('DOMContentLoaded'));
+    expect(sent).toEqual(['pattern_run', 'why_shown']);
+  });
+
+  it('RL1.1-2, another form: several waiting, two made in the window, then load: all once, in the order made', () => {
+    track({ name: 'pattern_run', props: { length: 3, verdict: 'Climbs' } });
+    track({ name: 'goal_solved', props: { goal: 'G1' } });
+    window.hintwise = { track: (n) => void sent.push(n) };
+    track({ name: 'why_shown' });
+    track({ name: 'link_copied', props: { kind: 'pattern' } });
+    parsed();
+    loaded();
+    expect(sent).toEqual(['pattern_run', 'goal_solved', 'why_shown', 'link_copied']);
+  });
+
+  it('RL1.1-2, the nearest case: nothing waiting and a tracker there: an event goes at once, alone', () => {
+    window.hintwise = { track: (n) => void sent.push(n) };
+    track({ name: 'why_shown' });
+    expect(sent).toEqual(['why_shown']);
+    parsed();
+    expect(sent).toEqual(['why_shown']);
+  });
+
   it('a tracker only by load: the waiting events go then, in order, at most 20', () => {
     for (let i = 0; i < WAITING_MAX + 5; i++) track({ name: 'link_copied', props: { kind: i % 2 ? 'challenge' : 'pattern' } });
     track({ name: 'why_shown' });

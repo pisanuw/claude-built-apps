@@ -54,7 +54,12 @@ export function track(event: GameEvent): void {
     const win = globalThis.window;
     if (!win) return;
     const send = win.hintwise?.track;
-    if (send) return deliver(send, event);
+    if (send) {
+      // Whatever still waits goes first, so an event made after the script has run, but before DOMContentLoaded,
+      // never overtakes the first draw's (RL1.1-2).
+      for (const e of waiting.splice(0)) deliver(send, e);
+      return deliver(send, event);
+    }
     if (win.document.readyState === 'complete') return;
     if (waiting.length < WAITING_MAX) waiting.push(event.props ? { ...event, props: { ...event.props } } as GameEvent : event);
     if (hooked) return;
