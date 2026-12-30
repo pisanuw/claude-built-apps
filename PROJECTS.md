@@ -1708,3 +1708,34 @@ text in other scripts is not checked by the list, and a shared deck relies on
 reports and the admins after that.
 Live: [share-a-deck.hintwise.org](https://share-a-deck.hintwise.org).
 See its [README](./share-a-deck/README.md).
+
+### [`nobody-said-that/`](./nobody-said-that)
+
+Nobody Said That: a short puzzle about how a language model can say something
+false after reading only true sentences, for anyone with a few minutes, and for
+a professor showing a class where a false sentence comes from. A tiny AI has
+read a notebook of true lines; asked to finish two words, it says something
+false that no line says. The player crosses out lines and presses Retrain, and
+the case is solved when the AI's sentence is, word for word, a line still in
+the notebook, with as few lines crossed out as possible. The AI is the smallest
+kind of language model, written out in the page: it counts which word followed
+its last two words in the notebook and takes the most common, with a fixed tie
+rule, so every answer can be traced to lines and checked by retraining; no
+model service is called. Each word of its sentence opens what it counted;
+a solved case shows which true line each piece of the false sentence came
+from, and what a longer memory would have said. The solver tries every set of
+up to four lines, so each of the 24 cases (four chapters, up to fourteen
+lines) stores the true fewest, and a test holds the book to it. A player can
+write a notebook of their own and send it as a link: the lines travel inside
+the link after the #, are checked strictly when opened, and are never sent to
+the server. Signing in (the platform's Google or emailed code) keeps progress
+in a schema of the app's own with row level security, all of it in the first
+migration; guest progress joins an account only after the person says yes. The
+page is checked with axe at phone and desktop widths in both themes, by
+keyboard, and with Lighthouse's mobile preset; its signed-in browser steps run
+against a stand-in of the sign-in service and a real Postgres. The honest
+limitation: the AI is a word counter, not a chatbot. Large chatbots are far
+bigger and built differently, so the game shows how a likely sentence can be
+false, not how any particular product works.
+Live: [nobody-said-that.hintwise.org](https://nobody-said-that.hintwise.org).
+See its [README](./nobody-said-that/README.md).
