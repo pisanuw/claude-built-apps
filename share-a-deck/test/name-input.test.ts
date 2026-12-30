@@ -32,6 +32,17 @@ describe('limitEdit', () => {
     expect(limitEdit(fox.repeat(20), `${fox.repeat(10)}a${fox.repeat(10)}`, 20)).toEqual({ value: fox.repeat(20), caret: 20 });
   });
 
+  it('R3.2-4: a paste over a selection that ends as the selection did keeps what maxlength would keep', () => {
+    // "DEF" selected, "12345F" pasted: the browser leaves the caret after the paste, at 9.
+    expect(limitEdit(FULL, 'ABC12345FGHIJKLMNOPQRST', 20, 9)).toEqual({ value: 'ABC123GHIJKLMNOPQRST', caret: 6 });
+    // The nearest case the old code got right: a paste that ends differently from the selection.
+    expect(limitEdit(FULL, 'ABC12345GHIJKLMNOPQRST', 20, 8)).toEqual({ value: 'ABC123GHIJKLMNOPQRST', caret: 6 });
+    // Another form: the paste ends with the two letters the selection ended with, and with emoji.
+    expect(limitEdit(FULL, 'ABC1234EFGHIJKLMNOPQRST', 20, 9)).toEqual({ value: 'ABC123GHIJKLMNOPQRST', caret: 6 });
+    const fox = '🦊';
+    expect(limitEdit(FULL, `ABC${fox.repeat(4)}FGHIJKLMNOPQRST`, 20, 3 + 8 + 1)).toEqual({ value: `ABC${fox.repeat(3)}GHIJKLMNOPQRST`, caret: 9 });
+  });
+
   it('R3.1-9: with the browser’s caret, a refused letter equal to its neighbour leaves the caret where it was', () => {
     const name = 'Team Mississippi 123';
     expect(name.length).toBe(20);

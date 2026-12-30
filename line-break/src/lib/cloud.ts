@@ -254,8 +254,10 @@ export class Cloud {
    * "Delete my data" (AC-53): the account's progress, rule and classes, then the device's copy and any waiting save.
    * Throws when the account could not be reached; the device's copy is then left as it was.
    */
-  async deleteData(): Promise<DeleteCounts> {
-    const person = this.current;
+  async deleteData(pressedBy: Person | null = this.current): Promise<DeleteCounts> {
+    // The person who pressed it: a caller that waits before calling (the rule's keeper, R5.1-7) passes the person of
+    // the screen, so a change of person during its wait is caught by the check below too (D-95 kept through m5).
+    const person = pressedBy;
     const account = this.deps.account;
     if (!person || !account) throw new Error('not signed in');
     // Before the await: a sync still reading must not write its rows after the delete (R3.1-1 b).

@@ -210,8 +210,9 @@ export function mountMe(main: HTMLElement, ctx: Ctx): Screen {
     confirmable('Delete my data', () => withClass(ME_TEXT.deleteWhat, classKeptAskDelete), 'Yes, delete my data', (done, busy) => {
       busy(true);
       message.textContent = 'Deleting.';
-      // The rule's keeper waits for a save already out and starts none until the delete is answered (R5.1-7).
-      ctx.rules.whileDeleting(() => cloud.deleteData()).then(
+      // The rule's keeper waits for a save already out and starts none until the delete is answered (R5.1-7). The
+      // screen's person goes with it: a change of person during that wait sends no delete (D-95).
+      ctx.rules.whileDeleting(() => cloud.deleteData(person)).then(
         async (counts) => {
           // This browser's copy of the rule goes with the account's (AC-65), whatever screen is open now.
           if (cloud.person()?.id === person.id) ctx.rules.clearDevice();

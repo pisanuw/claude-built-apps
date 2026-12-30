@@ -112,6 +112,15 @@ const signIn = (id = 'person-a') => personCb!({ id, email: `${id}@example.com` }
 const main = () => document.querySelector('main')!;
 const text = () => main().textContent ?? '';
 const buttonNamed = (name: string) => [...main().querySelectorAll('button')].find((b) => !b.hidden && !b.closest('[hidden]') && (b.getAttribute('aria-label') ?? b.textContent)?.trim() === name);
+/** "Forget my key" asks first (m6 acceptance, observation 4): presses it and confirms. */
+async function forgetKey() {
+  press('Forget my key');
+  await flush();
+  const d = main().querySelector<HTMLElement>('[role="dialog"]')!;
+  expect(d.querySelector('h2')?.textContent).toBe('Forget your key?');
+  [...d.querySelectorAll('button')].find((x) => x.textContent === 'Forget my key')!.click();
+  await flush();
+}
 const press = (name: string) => {
   const b = buttonNamed(name);
   if (!b) throw new Error(`no button "${name}" in: ${text()}`);
@@ -194,7 +203,7 @@ describe('AC-54 signed out with no key', () => {
     press('Start with an empty deck');
     expect(location.hash).toBe('#/edit/new');
     visit('#/edit/new');
-    expect(text()).toContain('0 cards');
+    expect(text()).toContain('No cards yet. Type a card below and press Add card.');
     expect(storedDraft()?.source).toBe('typed');
   });
 });
@@ -396,8 +405,7 @@ describe('AC-53 the person’s own key', () => {
     visit('#/make');
     await flush();
     expect(maker.checks).toBe(1);
-    press('Forget my key');
-    await flush();
+    await forgetKey();
     expect(keys.getItem(BYOK_KEY)).toBeNull();
     expect(text()).toContain('Your key is forgotten on this device.');
     expect(maker.checks).toBe(2);
@@ -657,7 +665,7 @@ describe('AC-47 and AC-48 the editor on the page', () => {
     }
     press('Save');
     press('Share');
-    expect(actions.save).toHaveBeenCalledWith(expect.objectContaining({ title: 'Fine', cards: words(6) }));
+    expect(actions.save).toHaveBeenCalledWith(expect.objectContaining({ title: 'Fine', cards: words(6) }), expect.objectContaining({ host: expect.anything() }));
     expect(actions.share).toHaveBeenCalledTimes(1);
     // A card typed in place is checked the same way.
     typeInto(byLabel('Card 2'), 'bastard');
@@ -668,12 +676,12 @@ describe('AC-47 and AC-48 the editor on the page', () => {
     expect(text()).toContain('Give the deck a title to save or share it.');
   });
 
-  it('without milestone 5’s actions the editor draws no Save or Share', () => {
+  it('since milestone 5 the editor draws Save and Share in every build (test/m5-page.test.ts presses them)', () => {
     pasted(words(6));
     start();
     visit('#/edit/new');
-    expect(buttonNamed('Save')).toBeUndefined();
-    expect(buttonNamed('Share')).toBeUndefined();
+    expect(buttonNamed('Save')).toBeDefined();
+    expect(buttonNamed('Share')).toBeDefined();
   });
 
   it('add, edit in place, remove and Undo (up to 10); the limits in words; below 5 cards Play is held back; Play opens #/draft/phone', () => {
@@ -899,6 +907,35 @@ describe('round 1 fixes on the page (R4.1-2, -5, -6, -7, -8, -10, CR-4)', () => 
     expect(maker.asks[0].req.messages[0].content).toContain('<topic>Farm animals</topic>');
   });
 
+  it('m6 acceptance, observation 4: "Forget my key" asks first; Cancel and Escape keep the key and give the focus back', async () => {
+    keys.setItem(BYOK_KEY, 'sk-ant-old-ABCD');
+    start({ maker: fakeMaker() });
+    visit('#/make');
+    await flush();
+    for (const how of ['Cancel', 'Escape'] as const) {
+      const opener = buttonNamed('Forget my key')!;
+      expect(opener.getAttribute('aria-haspopup')).toBe('dialog');
+      opener.focus();
+      opener.click();
+      await flush();
+      const d = main().querySelector<HTMLElement>('[role="dialog"]')!;
+      expect(d.getAttribute('aria-labelledby') && document.getElementById(d.getAttribute('aria-labelledby')!)?.textContent).toBe('Forget your key?');
+      expect(d.textContent).toContain('Anthropic shows a key only once.');
+      // A destructive question: the focus starts on Cancel.
+      expect(document.activeElement?.textContent).toBe('Cancel');
+      opener.click();
+      await flush();
+      expect(main().querySelectorAll('[role="dialog"]')).toHaveLength(1);
+      if (how === 'Cancel') [...d.querySelectorAll('button')].find((x) => x.textContent === 'Cancel')!.click();
+      else document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await flush();
+      expect(main().querySelector('[role="dialog"]')).toBeNull();
+      expect(keys.getItem(BYOK_KEY)).toBe('sk-ant-old-ABCD');
+      expect(text()).toContain('Your key ending in ABCD is saved.');
+      expect(document.activeElement).toBe(buttonNamed('Forget my key'));
+    }
+  });
+
   it('R4.1-5 (D-94): "Forget my key" on a later visit keeps the panel open, shows its sentence and puts the focus in the empty key box', async () => {
     keys.setItem(BYOK_KEY, 'sk-ant-old-ABCD');
     const maker = fakeMaker();
@@ -906,8 +943,7 @@ describe('round 1 fixes on the page (R4.1-2, -5, -6, -7, -8, -10, CR-4)', () => 
     visit('#/make');
     await flush();
     expect(text()).toContain('Your key ending in ABCD is saved.');
-    press('Forget my key');
-    await flush();
+    await forgetKey();
     const panel = main().querySelector<HTMLElement>('.own-key')!;
     expect(panel.hidden).toBe(false);
     expect(panel.querySelector('.key-msg')?.textContent).toBe('Your key is forgotten on this device.');
@@ -1048,5 +1084,32 @@ describe('round 1 fixes on the page (R4.1-2, -5, -6, -7, -8, -10, CR-4)', () => 
     const mark = document.getElementById(ratClue.getAttribute('aria-describedby')!.split(' ')[0])!;
     expect(mark.hidden).toBe(false);
     expect(mark.textContent).toBe('Not kid-safe: rude words');
+  });
+});
+
+describe('RTT-1 (D-169): the gateway’s calls carry the shown person’s token', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  it('the check on #/make goes with the token chosen for the person on the page; signed out, none is asked for', async () => {
+    vi.stubEnv('VITE_SUPABASE_URL', 'https://auth.hintwise.org');
+    const auths: (string | null)[] = [];
+    vi.stubGlobal('fetch', async (_url: string, init?: RequestInit) => {
+      auths.push(new Headers(init?.headers).get('authorization'));
+      return new Response(JSON.stringify({ ok: true, remaining: { day: 3, week: 9 } }), { status: 200, headers: { 'content-type': 'application/json' } });
+    });
+    const asked: string[] = [];
+    start({ tokenFor: async (p: Person) => (asked.push(p.id), `token-of-${p.id}`) });
+    visit('#/make');
+    await flush();
+    signIn('person-b');
+    await flush();
+    await flush();
+    expect(asked).toContain('person-b');
+    expect(asked).not.toContain('person-a');
+    expect(auths.length).toBeGreaterThan(0);
+    for (const a of auths) expect(a).toBe('Bearer token-of-person-b');
   });
 });

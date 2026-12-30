@@ -1,0 +1,1080 @@
+{
+ "made": "python3 -B scripts/make-hint-fixtures.py, from copies of spec/research/ at hintwise-workflow 2a6b9a4",
+ "engine_sha256": "db67825387258a58f05cdb6c10bd4ad4dd1237742a415512240cd5b9b6b77110",
+ "goeritz_sha256": "a2095774773cfa215bd89eecf21d6572004fadf5fddf39828142542e3d13e5ec",
+ "hints_sha256": "850e38fb671831436f3e91009c43ab0adc9b6645bc43d0a3819e01a569aa486e",
+ "summary": [
+  "positions 150 no way found 0",
+  "diagrams looked at: median 18646 95th percentile 42608 most 43213",
+  "moves in the way found: median 19 most 24"
+ ],
+ "start": {
+  "found": true,
+  "length": 18,
+  "seen": 16163
+ },
+ "small_limits": {
+  "100": {
+   "found": false,
+   "length": null,
+   "seen": 101
+  },
+  "2000": {
+   "found": false,
+   "length": null,
+   "seen": 2068
+  }
+ },
+ "positions": [
+  {
+   "line": "k3.16.0-p16-kq.s.0-ps-t9.2-tl.0-u1b-u1a-ka.13.1-p1b-kj.y.0-p18-tx.1-u19-ts.3-u1a-tr.0-u1a-k8.4.1-p1b",
+   "crossings": 11,
+   "found": true,
+   "length": 18,
+   "seen": 16369
+  },
+  {
+   "line": "t12.1-u19-kc.4.0-p18-kd.l.0-p18-kl.o.0-po-k3.w.2-p18-t0.1-u19-td.1-u19-kr.15.0-pr-kv.11.0-p18-ta.1-u19-kq.h.2-t0.1-u1h-p18-kk.13.1-pk-kg.4.0-p18",
+   "crossings": 11,
+   "found": true,
+   "length": 18,
+   "seen": 16173
+  },
+  {
+   "line": "kt.p.0-p18-ke.17.0-p18-kn.h.1-t0.2-ph-u1b-tr.3-u1a-k12.j.2-p18-k0.c.0-p18-k12.j.0-t5.3-p18-ki.16.1-pi-s5-k19.w.0-s1-p1c-ky.q.2-p1c-tn.1-s3",
+   "crossings": 13,
+   "found": true,
+   "length": 22,
+   "seen": 22038
+  },
+  {
+   "line": "t12.2-u1b-ta.2-k18.1a.1",
+   "crossings": 14,
+   "found": true,
+   "length": 20,
+   "seen": 42492
+  },
+  {
+   "line": "kx.t.0-tv.2-u1j-tz.3-u1i",
+   "crossings": 13,
+   "found": true,
+   "length": 19,
+   "seen": 23013
+  },
+  {
+   "line": "k3.h.3-p1b-to.1-u19-k11.15.1-t6.1-p1b-u19-td.0",
+   "crossings": 12,
+   "found": true,
+   "length": 19,
+   "seen": 16163
+  },
+  {
+   "line": "ky.h.0-p18-k16.y.1-p1b-kv.13.0-sr-te.3-sr-u1i-sp-sp-sr-sp-sr-so-t11.1-u1h-tq.3-p18-u1a-kr.13.0-pr-kl.14.1-p1b-k12.u.0-su",
+   "crossings": 13,
+   "found": true,
+   "length": 20,
+   "seen": 22922
+  },
+  {
+   "line": "t3.2-u1b-k0.8.0-p18-t6.1-k8.4.0-p4-u15-kr.v.1-pv-kh.k.0-p18-ta.0-u1a-k5.b.1-p1b-k3.j.0-t3.1-u1h-tn.1-p18-u19-ky.s.0-t19.2",
+   "crossings": 14,
+   "found": true,
+   "length": 20,
+   "seen": 42491
+  },
+  {
+   "line": "kl.12.0-so-sp-sr-t3.1",
+   "crossings": 14,
+   "found": true,
+   "length": 21,
+   "seen": 42712
+  },
+  {
+   "line": "tj.2-u1b-kd.j.1-pj-kw.u.0-p18-kk.y.1-p1b-kq.s.0-p18-kd.h.0-t5.3-u1i-p18-kx.11.0-px-ky.13.2-te.1-u1h-p18",
+   "crossings": 11,
+   "found": true,
+   "length": 18,
+   "seen": 16184
+  },
+  {
+   "line": "kk.x.1-px-tu.1-t1.0",
+   "crossings": 13,
+   "found": true,
+   "length": 20,
+   "seen": 23109
+  },
+  {
+   "line": "k3.y.1-p1b-t5.2-u1b-tz.3-u1a-k16.10.0-p18-tq.0-u1a-k16.10.3-p1b-k16.10.2-p18-kt.p.1-pp",
+   "crossings": 11,
+   "found": true,
+   "length": 18,
+   "seen": 16163
+  },
+  {
+   "line": "t0.1-u19",
+   "crossings": 11,
+   "found": true,
+   "length": 18,
+   "seen": 16163
+  },
+  {
+   "line": "tl.3-kr.v.0-p1c-u1a-kv.z.0-tk.0-p18-kj.l.1-pl-u16-kk.10.1-p1b-k12.17.2-p18-kx.11.0-tq.2-u1j-px-td.3-u1a-ti.3-u1a",
+   "crossings": 11,
+   "found": true,
+   "length": 18,
+   "seen": 16163
+  },
+  {
+   "line": "ko.12.1-tk.2-p1b-u1b-k2.a.0-p18-tu.0-kl.12.1-u1a-p1b-td.2",
+   "crossings": 12,
+   "found": true,
+   "length": 19,
+   "seen": 16163
+  },
+  {
+   "line": "k1.7.1-p7-k9.f.0-p18-t7.1-u19-kf.h.0-t4.0-p18-s7-sb-s2-s6-s4-s6-k1.6.1-s4-s6-u13-td.2",
+   "crossings": 14,
+   "found": true,
+   "length": 19,
+   "seen": 17257
+  },
+  {
+   "line": "kd.o.1-p1b-k10.h.0-p18-tj.2-k12.14.1-u1b-p1b-kr.13.1-t3.0-p1b-u1a-t9.3-kn.h.2-u1a",
+   "crossings": 13,
+   "found": true,
+   "length": 19,
+   "seen": 23013
+  },
+  {
+   "line": "to.3-u1a-k1.7.0-p18-ky.n.3-te.0-u1i-p1b-tu.1-su-ss-k10.h.2-su-p1c-ss-u19-t5.0-u1a-t6.0-s5-s4-s6-s7-k3.16.3",
+   "crossings": 14,
+   "found": true,
+   "length": 20,
+   "seen": 42491
+  },
+  {
+   "line": "kt.p.0-p18-t11.1-u19-kr.v.0-p18-to.0-u1a-k3.h.0-p18-kv.z.0-ti.3-u1i-p18-t2.3",
+   "crossings": 12,
+   "found": true,
+   "length": 19,
+   "seen": 16163
+  },
+  {
+   "line": "kx.t.1-pt-tq.0-u1a-k3.h.3-p1b-tx.3-u1a-k6.a.0-p18-kn.h.0-p18-kq.14.1-pq-ko.12.1-po-k0.g.1-p1b-k10.s.0-sq-u1f-sr",
+   "crossings": 12,
+   "found": true,
+   "length": 19,
+   "seen": 16221
+  },
+  {
+   "line": "t6.3-u1a-tk.0-u1a-kz.13.1-p1b",
+   "crossings": 11,
+   "found": true,
+   "length": 18,
+   "seen": 16163
+  },
+  {
+   "line": "ka.e.0-p18",
+   "crossings": 11,
+   "found": true,
+   "length": 18,
+   "seen": 16163
+  },
+  {
+   "line": "ta.2-u1b-kk.t.0-p18-t5.3-k0.g.1-s5-s1-p1f-tj.1-u1d-s3-s6",
+   "crossings": 12,
+   "found": true,
+   "length": 20,
+   "seen": 16569
+  },
+  {
+   "line": "ky.h.2-p18-tr.3-u1a-kk.t.1-t9.1-u1h-p1b-k3.10.0-te.2-s10-u1j-s12-t10.3-p18-u1a-t9.0-u1a",
+   "crossings": 11,
+   "found": true,
+   "length": 18,
+   "seen": 16163
+  },
+  {
+   "line": "k5.b.1-t1.3-u1i-pb-k3.d.0-p18-t3.2-u1b-t8.0-sb-s9-sb-s5-s2-s0-s7-s5-s1-ky.1b.1-sb-s10-s11-s5-s1-s13-u1i-uc-sx-u1b",
+   "crossings": 11,
+   "found": true,
+   "length": 12,
+   "seen": 16106
+  },
+  {
+   "line": "k12.14.0-p14-k10.n.0-p18-kt.p.0-p18-kk.x.0-p18-kr.z.0-tu.2-p18-kj.l.1-pl-t3.3-ta.0",
+   "crossings": 14,
+   "found": true,
+   "length": 21,
+   "seen": 42930
+  },
+  {
+   "line": "ky.n.3-p1b-kc.8.1-p1b-k16.y.2-p18-k6.17.1-p1b-ta.3-u1a-ky.n.0-p18-kz.13.0-p18-t12.2-u1b",
+   "crossings": 11,
+   "found": true,
+   "length": 18,
+   "seen": 16163
+  },
+  {
+   "line": "kc.8.0-p18-kr.13.0-pr-kg.4.1-p1b-tl.1-u19-kd.14.1-p1b-k12.n.2-p18-kj.l.0-p18-tv.3-u1a-t2.2-u1b-k3.n.3-p1b-tj.0-u1a-k12.u.3-t0.0-p1b-u1a-k12.w.3-ty.3-p1b",
+   "crossings": 12,
+   "found": true,
+   "length": 19,
+   "seen": 16163
+  },
+  {
+   "line": "tj.3-k2.a.1-p1f-u1a-kd.o.1-p1b-k16.h.1-p1b-k5.b.1-pb-k1.7.0-p18-tb.3-tx.3-sx-u1a",
+   "crossings": 12,
+   "found": true,
+   "length": 20,
+   "seen": 16175
+  },
+  {
+   "line": "td.0-u1a-kl.o.1-p1b-ka.e.1-p1b-ti.3-u1a-k0.4.1-p0-tm.3-u1a-ku.j.1-pj-kd.y.2-p18-kn.v.0-p18-ku.w.1-p1b-k11.15.0",
+   "crossings": 13,
+   "found": true,
+   "length": 19,
+   "seen": 23013
+  },
+  {
+   "line": "k2.17.1-tv.0-p1b-u1a-kg.8.1-p1b-tj.3-u1a-tl.1-u19-k16.h.3-t1b.0-u1i-p1b-kg.4.0-p18-k0.g.0-pg-ka.e.1-p1b-k9.f.0-p18-tn.3-u1a-kd.15.1-t16.1-u1h-p1b-ku.j.3",
+   "crossings": 13,
+   "found": true,
+   "length": 19,
+   "seen": 23034
+  },
+  {
+   "line": "kg.4.0-tg.3-u1i-p18-to.0-u1a-td.0-u1a-k2.a.0-p18-k3.y.0-p18-tv.2-u1b-kr.13.0-pr-kd.l.1-ta.1-u1h-p1b-t0.2-tq.3-u1b-u1a-kd.l.0",
+   "crossings": 13,
+   "found": true,
+   "length": 19,
+   "seen": 22917
+  },
+  {
+   "line": "ti.0-u1a-kg.8.1-tj.3-p1b-ko.12.1-u1a-p1b-t5.2-u1b-kj.14.1-tl.2-u1j-p1b-k10.n.3-p1b-kl.14.0-t2.0-p18-u1a-k3.y.0-p18-k3.h.0-p18-t12.2-u1b-te.1-u19",
+   "crossings": 11,
+   "found": true,
+   "length": 18,
+   "seen": 16163
+  },
+  {
+   "line": "kj.12.1-t9.0-u1i-tu.3-u1i-p1b-t3.3-u1a-ti.3-u1a-k10.n.2-p18-k16.10.0-p10-k3.n.3-p1b-k5.b.1-p1b-kk.x.1-ta.0-p1b-u1a-kd.l.1-sj-u1e-sg-u1b-k12.y.3-p1b",
+   "crossings": 11,
+   "found": true,
+   "length": 18,
+   "seen": 16163
+  },
+  {
+   "line": "kd.l.1-t18.1",
+   "crossings": 14,
+   "found": true,
+   "length": 20,
+   "seen": 42500
+  },
+  {
+   "line": "k16.10.1",
+   "crossings": 13,
+   "found": true,
+   "length": 19,
+   "seen": 23013
+  },
+  {
+   "line": "kk.p.0-p18-kn.h.3-p1b-kd.o.1-te.1-p1b-u19-k1.7.0-p18-tk.2-k3.19.1-p1f-tu.1-u1b",
+   "crossings": 12,
+   "found": true,
+   "length": 19,
+   "seen": 16163
+  },
+  {
+   "line": "t0.1-u19-kx.t.0-p18-to.3-u1a-k5.b.1-t9.3-s9-se-sc-se-s8-u1i-pa-k0.8.0",
+   "crossings": 13,
+   "found": true,
+   "length": 19,
+   "seen": 23026
+  },
+  {
+   "line": "tu.2-u1b-tq.3-u1a-ku.w.1-pu-t3.1-u19-kj.10.1-p1b-k2.a.1-p1b-td.0-u1a-t6.1-u19-k12.u.2-p18-k3.u.2-p18",
+   "crossings": 11,
+   "found": true,
+   "length": 18,
+   "seen": 16369
+  },
+  {
+   "line": "kx.t.0-p18-k16.h.3-s3-s0-s2-s7-s5-s0",
+   "crossings": 13,
+   "found": true,
+   "length": 19,
+   "seen": 23014
+  },
+  {
+   "line": "kl.14.1-p1b-k0.g.1-p1b-t12.2-u1b-k10.h.1-t5.1-u1h-p1b-k6.17.0-p18-ke.17.0-te.0-p18-u1a-k3.10.2-p18-to.3-u1a-k10.n.1",
+   "crossings": 13,
+   "found": true,
+   "length": 19,
+   "seen": 23014
+  },
+  {
+   "line": "tl.0-k3.10.1-u1a-p1b",
+   "crossings": 11,
+   "found": true,
+   "length": 18,
+   "seen": 16163
+  },
+  {
+   "line": "k10.n.2-p18-tk.3-u1a-tk.1-u19",
+   "crossings": 11,
+   "found": true,
+   "length": 18,
+   "seen": 16163
+  },
+  {
+   "line": "k10.n.1-sn-sm-p1b-tk.0-u1a-tl.1-u19-k2.e.1-s2-s3-s1-tj.0-s0-p1b-u1a-ti.2-u1b-k12.14.1-p1b-kx.t.0-tl.1-p18",
+   "crossings": 12,
+   "found": true,
+   "length": 19,
+   "seen": 16163
+  },
+  {
+   "line": "k0.8.0-te.0-p18-u1a-kq.s.0-p18-k3.n.3-p1b-kx.t.1-pt-ts.0-u1a-tl.0",
+   "crossings": 12,
+   "found": true,
+   "length": 19,
+   "seen": 16369
+  },
+  {
+   "line": "k6.a.1-p1b-tj.1-u19-kt.p.1-t5.2-p1b-u1b-ky.h.0-p18-kc.4.1-p1b-kv.z.0-p18-k3.n.1",
+   "crossings": 13,
+   "found": true,
+   "length": 19,
+   "seen": 23013
+  },
+  {
+   "line": "k10.n.0-sn-sl-sn-t3.1-si-u1h-sg-sl-sn-tq.0-sl-sn-u1i-sl-sn-sl-p18-kr.13.1-t13.1",
+   "crossings": 14,
+   "found": true,
+   "length": 20,
+   "seen": 42491
+  },
+  {
+   "line": "t12.2-ki.m.0-u1b-p18-kl.o.1-p1b-k3.y.1",
+   "crossings": 13,
+   "found": true,
+   "length": 19,
+   "seen": 23013
+  },
+  {
+   "line": "kc.4.0",
+   "crossings": 13,
+   "found": true,
+   "length": 19,
+   "seen": 23013
+  },
+  {
+   "line": "k6.e.0-sa-s8-p18-k5.b.0-p18-ta.3-kr.z.0-u1a-sr-sp-sr-t12.2-sq-u1j-so-ts.2-so-sq-so-sq-sp",
+   "crossings": 14,
+   "found": true,
+   "length": 20,
+   "seen": 42492
+  },
+  {
+   "line": "tj.1-u19-t0.1-u19-k16.10.3-p1b-kd.12.0-p18-kd.l.0-p18-tr.3-u1a-tv.3-u1a-k3.y.1-p1b-k3.10.1-p1b-kl.14.0-p18-kk.x.1-px-kw.16.2-p18-kg.8.0-t5.2-p18-u1b-k16.h.3",
+   "crossings": 13,
+   "found": true,
+   "length": 19,
+   "seen": 23013
+  },
+  {
+   "line": "tv.1-u19-t0.3-u1a-tl.1-u19-k10.y.0-py-kv.z.1-p1b-ta.1-u19-kr.z.0-p18-kw.16.1-p1b-ty.3-u1a-t2.0-s1-s0-s2-s3-s1-s3-u1a-k12.n.0",
+   "crossings": 13,
+   "found": true,
+   "length": 19,
+   "seen": 23013
+  },
+  {
+   "line": "tq.3-ti.1-si-u1a-sg-si-sg-u19-ka.e.0-t2.1-pe-k6.16.0-u19-sa-s8-te.3-u1i-sa-sb-p18-k2.13.0",
+   "crossings": 13,
+   "found": true,
+   "length": 19,
+   "seen": 23017
+  },
+  {
+   "line": "k3.h.0-p18-k10.h.3-p1b-kk.p.1-pk-kj.k.1-t3.1-u1h-p1b-k12.u.1-p1b-tl.3-u1a-tu.1-u19-tl.3-u1a-td.2-k3.12.2-p1c-u1b-t5.1-u19-tx.2-u1b-km.o.0-po-k0.c.0",
+   "crossings": 13,
+   "found": true,
+   "length": 19,
+   "seen": 23220
+  },
+  {
+   "line": "kr.z.0-tv.1-u1h-tj.1-u1h-t3.0-u1i-t3.2-sr-sp-p18-t0.3",
+   "crossings": 13,
+   "found": true,
+   "length": 20,
+   "seen": 23013
+  },
+  {
+   "line": "kj.l.1-pl-tv.3-u1a-tn.0-u1a-kg.8.1-tu.3-u1i-tv.0-p1b-u1a-tk.2-u1b-tx.3-t1.0-u1e-sx-sz-k12.1b.2-p1c-u1a",
+   "crossings": 11,
+   "found": true,
+   "length": 18,
+   "seen": 16163
+  },
+  {
+   "line": "tq.2-u1b",
+   "crossings": 11,
+   "found": true,
+   "length": 18,
+   "seen": 16163
+  },
+  {
+   "line": "k16.n.2-p18-to.0-u1a-k10.n.1-p1b-k3.y.0-p18-k0.g.1-p1b-t1.1-u19-k6.a.0-t11.3-p18-u1a-k3.n.1-p1b-t0.1-u19-ti.1-k3.18.3-p1f",
+   "crossings": 12,
+   "found": true,
+   "length": 19,
+   "seen": 16163
+  },
+  {
+   "line": "t0.0",
+   "crossings": 12,
+   "found": true,
+   "length": 19,
+   "seen": 16163
+  },
+  {
+   "line": "k16.h.1-p1b-k16.h.0-p18-k16.10.2-p18-kg.4.1-p1b-k16.y.0-p18-kc.4.1-p1b-k3.n.1-t5.0-p1b-u1a-k2.a.1-tu.3-u1i",
+   "crossings": 13,
+   "found": true,
+   "length": 19,
+   "seen": 23013
+  },
+  {
+   "line": "k0.4.1-p0-kd.u.2",
+   "crossings": 13,
+   "found": true,
+   "length": 19,
+   "seen": 23013
+  },
+  {
+   "line": "kr.z.1-sv-sq-so-st-tu.3-p1b-u1a-tl.0-u1a-k11.15.1-p15-kg.4.1-p1b-k3.y.3-p1b-ti.0-u1a-to.1",
+   "crossings": 12,
+   "found": true,
+   "length": 19,
+   "seen": 16163
+  },
+  {
+   "line": "ka.e.0-pe-k3.j.2-tg.2-u1j-s3-s2-s0-t0.3-s7-u1i-sb-sc-se-sc-s3-tv.3-u1i-se-s9",
+   "crossings": 13,
+   "found": true,
+   "length": 21,
+   "seen": 16384
+  },
+  {
+   "line": "k2.17.0-p18-k0.c.0-sc-sf-p18-k6.e.1-p1b-tv.3-u1a-kq.s.1-pq-tv.3-u1a-to.1-ta.3-tk.1-u19-u1d-u1a-kw.n.3-p1b-kz.17.0-p18-t9.1",
+   "crossings": 12,
+   "found": true,
+   "length": 19,
+   "seen": 16163
+  },
+  {
+   "line": "k16.h.2-p18-kc.4.0-s4-s4-u1f-s6-s4-s6-s4-s6-s1-s3-s4-s6-s7-u18-k3.10.3-p1b-tk.3-u1a-k2.a.1-p1b-t6.2-u1b",
+   "crossings": 11,
+   "found": true,
+   "length": 18,
+   "seen": 16163
+  },
+  {
+   "line": "t0.1-u19-tj.0-t0.2-u1f-u1a-kn.h.0-tq.1-u1h-p18-t0.3-u1a-kr.z.1",
+   "crossings": 13,
+   "found": true,
+   "length": 19,
+   "seen": 23013
+  },
+  {
+   "line": "k16.y.3-p1b-ka.e.1-t3.1",
+   "crossings": 14,
+   "found": true,
+   "length": 20,
+   "seen": 42491
+  },
+  {
+   "line": "k6.e.1-p1b-kg.8.0-s8",
+   "crossings": 13,
+   "found": true,
+   "length": 21,
+   "seen": 23109
+  },
+  {
+   "line": "kn.h.2-p18-t3.0-u1a-kj.14.1-p1b-k10.n.1-sn-ta.1-sm-p1b-u19-ko.14.1-p1b-t9.3-u1a-k6.a.1",
+   "crossings": 13,
+   "found": true,
+   "length": 19,
+   "seen": 23013
+  },
+  {
+   "line": "tz.0-u1a-td.0-u1a-k0.8.0-p18-tu.0-u1a-ky.h.3-p1b-k16.10.1-p1b-k16.h.3-s3",
+   "crossings": 13,
+   "found": true,
+   "length": 20,
+   "seen": 23015
+  },
+  {
+   "line": "ka.e.0-p18-k5.b.0-tz.1-u1h-p18-t12.3-kn.h.0-p1c-u1a-kj.14.0-t9.2-sd-u1j-s9-s5-th.3-sd-u1i-s1-s3-s1-s3-tc.1-s1-u1h-ug",
+   "crossings": 12,
+   "found": true,
+   "length": 18,
+   "seen": 16147
+  },
+  {
+   "line": "t6.3-u1a-k2.a.1-p1b-ky.h.2-t2.2-u1j-p18",
+   "crossings": 11,
+   "found": true,
+   "length": 18,
+   "seen": 16163
+  },
+  {
+   "line": "t12.0-s11-s13-t2.3-s11-u1e-s13-s11-s13-kz.13.0-p1c-u1a-k2.a.0-p18-k16.h.2-p18-kd.14.0-pd-kr.v.1-p1b-kt.p.0-p18-k12.j.3-p1b-kf.10.0",
+   "crossings": 13,
+   "found": true,
+   "length": 19,
+   "seen": 23018
+  },
+  {
+   "line": "k6.e.1-p1b-tl.3-u1a-kj.12.0-tv.2-u1j-to.2-p18-u1b-k16.h.1-p1b-tq.2-kr.z.0-sr-u1b",
+   "crossings": 13,
+   "found": true,
+   "length": 20,
+   "seen": 23017
+  },
+  {
+   "line": "tr.2-td.0-u1b-u1a-t9.2-u1b-kk.t.1-p1b-ki.m.1-p1b-t0.1-u19-k2.17.0-p18-k11.15.0-p11",
+   "crossings": 11,
+   "found": true,
+   "length": 18,
+   "seen": 16163
+  },
+  {
+   "line": "kv.13.0-sr-so-u1a-u19",
+   "crossings": 11,
+   "found": true,
+   "length": 18,
+   "seen": 16163
+  },
+  {
+   "line": "t5.0-u1a-kl.o.0-p18-kx.p.0-sk-si-sg-sm-t3.1-p18-t2.2-u1f-k3.16.3-p1f-k3.y.0-u19-p18-te.0-u1a-te.1-u19",
+   "crossings": 11,
+   "found": true,
+   "length": 18,
+   "seen": 16163
+  },
+  {
+   "line": "k10.h.1-p1b-kg.c.1-t6.3-u1i-p1b-kd.o.0-p18-tr.0-u1a-t1.2-u1b-t9.0-k10.n.1",
+   "crossings": 14,
+   "found": true,
+   "length": 20,
+   "seen": 42492
+  },
+  {
+   "line": "k3.16.2-p18-te.1-u19-k16.h.0-p18-td.0-u1a-tk.1-k18.n.3-u19-p1b-kt.p.0-t11.0-u1i-p18-kg.4.0-p18-k2.a.1-p1b-k8.4.1-p1b-k0.c.0-t3.1-u1h-p18",
+   "crossings": 11,
+   "found": true,
+   "length": 18,
+   "seen": 16163
+  },
+  {
+   "line": "k3.y.2-tq.0-p18-u1a-tz.3-u1a-k0.g.0-pg-k12.j.3-p1b-ku.17.3-p1b-k0.4.0-p18-kv.z.0-p18-ta.0-s9-tn.2-ti.0-u1f-s5",
+   "crossings": 13,
+   "found": true,
+   "length": 22,
+   "seen": 23130
+  },
+  {
+   "line": "ky.h.3-p1b-k2.17.0-p18-k6.a.1-p1b-k3.16.1-t11.3-p1b-s11-t6.2-s13-u1a-u1b-kq.s.1-p1b-tq.3-kk.x.0-p1c-kz.13.1-p1f-u1a-k1.7.0-t7.2",
+   "crossings": 14,
+   "found": true,
+   "length": 20,
+   "seen": 42491
+  },
+  {
+   "line": "t6.2-k16.y.0-p1c-u1b-kg.4.0-p18-tr.1-u19-kg.8.0-s8-s5-tq.0-s1-s3-s7-s5-s7-u1f-sb-u18-u1a-k9.f.1-p1b-kl.12.1-tk.0-u1i-p1b",
+   "crossings": 11,
+   "found": true,
+   "length": 18,
+   "seen": 16163
+  },
+  {
+   "line": "k10.n.0-sn-tx.0-sm-s18-p19-u1a-k0.c.0-sc-s9-s5-s7-sd-s5-s7-sf-sd",
+   "crossings": 13,
+   "found": true,
+   "length": 21,
+   "seen": 16920
+  },
+  {
+   "line": "tz.0-u1a-ka.e.0-pe-tv.2-u1b-k3.12.3-p1b-k6.13.0-tg.3-p18-t10.0",
+   "crossings": 13,
+   "found": true,
+   "length": 20,
+   "seen": 23017
+  },
+  {
+   "line": "k5.b.0-p5-k12.w.0-t6.0-s5-pw-s8-s1-ky.j.3-p1f-s3-sa-s8-s1-s3-s1-s3-sa-k2.b.1-sb-sa-p1f-s7-u1a",
+   "crossings": 11,
+   "found": true,
+   "length": 18,
+   "seen": 16163
+  },
+  {
+   "line": "k3.y.2",
+   "crossings": 13,
+   "found": true,
+   "length": 19,
+   "seen": 23013
+  },
+  {
+   "line": "te.0-u1a-k2.e.0-s2-s1-p18-ky.n.2-tu.0-p18-u1a-k10.y.2-p18",
+   "crossings": 11,
+   "found": true,
+   "length": 18,
+   "seen": 16163
+  },
+  {
+   "line": "k3.h.0-p18-ky.h.0-p18-kg.c.1-p1b-tu.0-u1a-k16.10.1-t0.0-p1b-u1a-kl.o.1-p1b-kd.14.0-ta.1-p18-kr.v.0",
+   "crossings": 14,
+   "found": true,
+   "length": 20,
+   "seen": 42491
+  },
+  {
+   "line": "kd.14.1-p1b-k16.10.3-p1b-tj.1-u19-tz.1",
+   "crossings": 12,
+   "found": true,
+   "length": 19,
+   "seen": 16163
+  },
+  {
+   "line": "kl.14.0-p18-kr.v.0-p18-tz.1-u19-t5.2-u1b-ki.m.1-pi-k0.14.0-p14-t2.1-u19-kt.p.1-p1b-ku.17.1-p1b-k3.j.0-p18-ty.1-u19-t2.1-u19-th.1-u19-k12.u.2-t12.0",
+   "crossings": 14,
+   "found": true,
+   "length": 20,
+   "seen": 42512
+  },
+  {
+   "line": "ta.3-u1a-tr.2-u1b-k10.h.3-p1b-ki.m.0-pm-kv.z.1-pz",
+   "crossings": 11,
+   "found": true,
+   "length": 18,
+   "seen": 16163
+  },
+  {
+   "line": "k2.e.1-tu.1-u1h-t18.0-s2-u1i-tl.1-s0",
+   "crossings": 14,
+   "found": true,
+   "length": 20,
+   "seen": 42492
+  },
+  {
+   "line": "k0.8.1-tu.2",
+   "crossings": 14,
+   "found": true,
+   "length": 20,
+   "seen": 42492
+  },
+  {
+   "line": "kz.13.1-t1.1-u1h-p1b-t9.0-u1a-k6.a.1-p1b-k3.10.1-t5.3",
+   "crossings": 14,
+   "found": true,
+   "length": 20,
+   "seen": 42963
+  },
+  {
+   "line": "k6.a.0-p18-k0.4.1-p0-kd.u.3-p1b-kd.j.2-p18-ty.3-u1a-t0.1-u19-k12.j.0-p18-tv.0-kr.19.0-u1a-p18-k8.4.1-p1b-tx.1-u19-kd.w.3-p1b-k9.y.0",
+   "crossings": 13,
+   "found": true,
+   "length": 19,
+   "seen": 23014
+  },
+  {
+   "line": "k16.y.3-p1b-ta.0-s9-s5-s7-k3.h.0-p1c-s5-s7-s5-s1-s3-s1-s3-s1-s3-s1-ka.e.0-p1c-s3-ky.h.1-sh",
+   "crossings": 14,
+   "found": true,
+   "length": 24,
+   "seen": 43200
+  },
+  {
+   "line": "kg.4.1-s0-s7-s5-tv.0-s2-s0",
+   "crossings": 14,
+   "found": true,
+   "length": 21,
+   "seen": 42608
+  },
+  {
+   "line": "kg.8.0-s8-t12.3-sa-u1i-s8-sb-s9-t12.1-s5-s7-s5-u1h-s7-u1f-sb-s9-k16.y.3-p1f-sb",
+   "crossings": 12,
+   "found": true,
+   "length": 19,
+   "seen": 16163
+  },
+  {
+   "line": "kg.c.1-p1b-kq.s.1-t9.0-p1b-u1a-t3.1-u19-kl.12.0-p18-kr.v.0-t9.0-u1i-p18-k10.n.0-t19.2-u1j-sn-si-sg-si-to.1-sg-sl-p18-u19",
+   "crossings": 11,
+   "found": true,
+   "length": 18,
+   "seen": 16163
+  },
+  {
+   "line": "kr.v.0-p18-ki.m.0-pm-kg.c.0-pc",
+   "crossings": 11,
+   "found": true,
+   "length": 18,
+   "seen": 16167
+  },
+  {
+   "line": "k6.e.1-p1b-k0.4.1-p0-td.2-k18.12.0-p1c",
+   "crossings": 12,
+   "found": true,
+   "length": 19,
+   "seen": 16163
+  },
+  {
+   "line": "kd.j.1-pj-kx.11.1-p1b-kk.10.0-sy-sz-sx-sw-p18-tq.2-u1b-tk.3-u1a-t3.2-u1b-k15.10.1-p1b-k12.u.1-p1b-t3.2-k3.17.0-p1c-u1b",
+   "crossings": 11,
+   "found": true,
+   "length": 18,
+   "seen": 16184
+  },
+  {
+   "line": "tu.0-u1a-k3.h.2-p18",
+   "crossings": 11,
+   "found": true,
+   "length": 18,
+   "seen": 16163
+  },
+  {
+   "line": "t3.2-ko.14.0-p1c-u1b-k3.16.2-p18-ta.3-u1a-kd.o.0-p18",
+   "crossings": 11,
+   "found": true,
+   "length": 18,
+   "seen": 16163
+  },
+  {
+   "line": "t6.0-s5-td.1-u1d-t4.0-u1e-s4-kr.v.1-pv-s6-s1-kw.n.3-s3-p1f-s1-s3-to.1-t3.1-u1h-s7-u16-u19-ke.13.1",
+   "crossings": 13,
+   "found": true,
+   "length": 19,
+   "seen": 23219
+  },
+  {
+   "line": "te.0-u1a-t6.0-u1a-td.3-u1a-k16.10.3-t16.3-p1b-u1a-k0.8.1-s0-s3-s1-s0-u19-s1-s3-s1-s3-s2-k16.10.1-p1f-s0-ki.m.1",
+   "crossings": 14,
+   "found": true,
+   "length": 22,
+   "seen": 42832
+  },
+  {
+   "line": "tl.1-u19-t9.2-k3.16.0-p1c-u1b-k2.a.0-tu.1-su-sq-s6",
+   "crossings": 14,
+   "found": true,
+   "length": 24,
+   "seen": 43213
+  },
+  {
+   "line": "k3.n.0-tq.3-p18-u1a-kn.h.3-p1b-k3.10.0-t19.0-s18-s1a-s10-s12-s18-p19-u1a-kl.12.0-p18-k16.10.0-t11.1-u1h-p10-ku.w.0-pw",
+   "crossings": 11,
+   "found": true,
+   "length": 18,
+   "seen": 16163
+  },
+  {
+   "line": "k6.17.1-t9.3-s9-p1b-sb-u1a-tv.3-u1a-t3.3-u1a-tz.3-u1a-k3.16.0-p16-k1.7.1-p1b-t0.3-t12.1-tl.0-u1d-u1e-u1a-k12.14.1-t12.0-u1i",
+   "crossings": 13,
+   "found": true,
+   "length": 19,
+   "seen": 23013
+  },
+  {
+   "line": "t12.3-u1a-k0.g.0-p18-kk.x.0-p18-k0.8.0",
+   "crossings": 13,
+   "found": true,
+   "length": 19,
+   "seen": 23013
+  },
+  {
+   "line": "k10.h.2-p18-kc.4.1-p1b-k16.n.2-p18-t6.0-u1a-k3.h.2-tl.1-p3-u19-kh.k.1-td.3-u1i-t1b.3-u1i-p1b",
+   "crossings": 11,
+   "found": true,
+   "length": 18,
+   "seen": 16163
+  },
+  {
+   "line": "k10.h.3-p1b-k0.c.0-sc-sd-s9-s5-sf-s7-tq.3-sb-sd-sf-s9-sb-sf-p18-u1a-kl.12.0-so-sp-sr-sp-p18-t9.1-u19",
+   "crossings": 11,
+   "found": true,
+   "length": 18,
+   "seen": 16163
+  },
+  {
+   "line": "to.0-kn.h.0-p1c-u1a-tl.2-kl.o.0-u1b-po-k3.12.3-p1b-t3.2-u1b-tx.0-u1a-tl.2-u1b-td.3-u1a-tl.2-to.2-u1f-u1b-k0.4.1",
+   "crossings": 13,
+   "found": true,
+   "length": 19,
+   "seen": 22917
+  },
+  {
+   "line": "k16.10.0-p18-t5.0-u1a-kj.o.0",
+   "crossings": 13,
+   "found": true,
+   "length": 19,
+   "seen": 23014
+  },
+  {
+   "line": "ta.3-u1a-tk.3-k1b.19.0",
+   "crossings": 14,
+   "found": true,
+   "length": 20,
+   "seen": 42492
+  },
+  {
+   "line": "k10.h.1-p1b-t5.3-s5",
+   "crossings": 12,
+   "found": true,
+   "length": 21,
+   "seen": 16606
+  },
+  {
+   "line": "k3.16.2-p18-t5.3-s5-ki.m.0-s6-s4-pm-s6-s4-s6-t0.2-tk.1-s2-s0-u1h-s4-s7-ti.2-u16-t5.2-u1f-u1f-u1b-k12.w.2-p18-t3.3",
+   "crossings": 12,
+   "found": true,
+   "length": 19,
+   "seen": 16163
+  },
+  {
+   "line": "td.2-u1b-tv.1-u19-k11.15.1-p1b-t12.0-ky.n.3-p1f-t9.1-u1a-u19-ti.2-ka.17.0-se-sd-u1b-t3.1",
+   "crossings": 14,
+   "found": true,
+   "length": 22,
+   "seen": 42709
+  },
+  {
+   "line": "ti.1-si-sg-u19-kq.s.1-pq-tj.0-u1a-ka.e.1-p1b-kd.l.0-p18-ki.m.1-p1b-kw.h.1-p1b-k3.12.2-p18-kk.p.0-p18-kd.10.0-p18-k12.w.1",
+   "crossings": 13,
+   "found": true,
+   "length": 19,
+   "seen": 22917
+  },
+  {
+   "line": "k16.10.1-p1b-k0.g.1",
+   "crossings": 13,
+   "found": true,
+   "length": 19,
+   "seen": 23013
+  },
+  {
+   "line": "k3.10.3-p1b-kl.o.1-p1b-te.0-u1a-tv.0-u1a-tj.1-u19-k12.14.0-p14-k14.y.2",
+   "crossings": 13,
+   "found": true,
+   "length": 19,
+   "seen": 23013
+  },
+  {
+   "line": "t6.1-u19-t6.2-u1b-ky.h.1-sh-u1e-sg-si-sg-si-t2.3-t5.0-sg-u1b-u1e-u1a-k3.y.3-p1b",
+   "crossings": 11,
+   "found": true,
+   "length": 18,
+   "seen": 16163
+  },
+  {
+   "line": "kd.14.0-pd-tk.2-u1b-ky.10.0-p10-k3.j.3-p1b-kg.t.0-p18-kf.16.0-sf-s9-tm.0-sb-si-sg-u1i-se",
+   "crossings": 13,
+   "found": true,
+   "length": 19,
+   "seen": 23018
+  },
+  {
+   "line": "k6.a.1-p1b-kd.j.0-t9.1-u1h-p18-t11.3-kv.z.0-p1c-s11-s13-u1a-t12.3-u1a-tk.1-kk.t.1-u19-p1b-t3.3-u1a-kd.14.1-p1b-td.1-u19-k1.7.1-p7-k3.w.0",
+   "crossings": 13,
+   "found": true,
+   "length": 19,
+   "seen": 23013
+  },
+  {
+   "line": "t3.3-u1a-kg.4.1-p1b-k3.16.3-p1b-kc.4.1-t3.1-p1b-u19-t3.1-kl.o.0-po",
+   "crossings": 12,
+   "found": true,
+   "length": 19,
+   "seen": 16163
+  },
+  {
+   "line": "kd.j.1-pj-ku.j.3-p1b-k0.c.0-sc-s9-ty.1-sd-sb-sf-s9-s5-s1",
+   "crossings": 14,
+   "found": true,
+   "length": 19,
+   "seen": 18469
+  },
+  {
+   "line": "kc.4.1-tr.2-p1b-sq",
+   "crossings": 12,
+   "found": true,
+   "length": 16,
+   "seen": 16042
+  },
+  {
+   "line": "ta.0",
+   "crossings": 12,
+   "found": true,
+   "length": 19,
+   "seen": 16163
+  },
+  {
+   "line": "ko.12.0-p12-t0.0-t11.3-u1a-u1a-kn.h.3-p1b-ka.e.0-pe-k0.14.0-p18-k8.4.0-p4-kb.g.1-sd-sc-pc-u16-kq.t.1-p17-tl.2-ki.r.0-p18",
+   "crossings": 11,
+   "found": true,
+   "length": 15,
+   "seen": 16141
+  },
+  {
+   "line": "k10.h.0-p18-kg.c.0-pc-k10.17.0-p18-k14.13.1-p1b-k3.d.2-tr.3-p3-u1a-ky.s.0-p18-tu.3-u1a-tz.2-u1b-k0.14.0-p14-t3.0",
+   "crossings": 12,
+   "found": true,
+   "length": 19,
+   "seen": 16167
+  },
+  {
+   "line": "tz.2-u1b-to.2-u1b-t2.2-u1b-k3.y.2-p18-t1.2-u1b-kg.8.1-p1b-tq.1-sq-so-ta.1-sq-u1d-sr-sp-sr-k9.f.0-p9-sl-sk-u15-kk.y.0-p18-kt.l.0",
+   "crossings": 13,
+   "found": true,
+   "length": 19,
+   "seen": 23026
+  },
+  {
+   "line": "ti.1-u19-t3.1-k16.h.0-p1c-t17.1-u19-u19-ka.e.1-p1b-k12.14.1-p1b-ku.w.0-t3.0-p18-tq.2-u1a-u1b-t1.3",
+   "crossings": 12,
+   "found": true,
+   "length": 19,
+   "seen": 16435
+  },
+  {
+   "line": "k6.a.1-p1b-k10.n.2-p18-t6.2-u1b-t5.2-u1b-k2.6.1-t3.2-u1j-p1b-kd.14.0-pd-k6.a.1-p1b-t6.1-u19",
+   "crossings": 11,
+   "found": true,
+   "length": 18,
+   "seen": 16167
+  },
+  {
+   "line": "tl.2-u1b-k6.e.1-p1b-kd.12.0-sd-sf",
+   "crossings": 13,
+   "found": true,
+   "length": 19,
+   "seen": 23014
+  },
+  {
+   "line": "kr.v.0-p18-tk.2-u1b-kd.j.1-p1b-k3.y.0-p18-k3.h.0-p18-k6.a.0-tz.0-u1i-t2.2-p18-u1b-tk.1-k1b.p.1-p1f-k3.n.3-p1f-t5.3-s5-s6-s4-s7-s5-t12.2-s1",
+   "crossings": 14,
+   "found": true,
+   "length": 22,
+   "seen": 18646
+  },
+  {
+   "line": "k1.7.1-p7-tk.0-th.2-u1f-u1a-tv.1-u19-k2.6.0-tg.1-s6-s5-s7-s4-p18-u19-tx.2-u1b-ky.10.0-p18-te.1-u19-tk.1-k3.12.3",
+   "crossings": 14,
+   "found": true,
+   "length": 20,
+   "seen": 42491
+  },
+  {
+   "line": "to.0-u1a-tu.3",
+   "crossings": 12,
+   "found": true,
+   "length": 19,
+   "seen": 16163
+  },
+  {
+   "line": "ko.14.0-to.3-u1i-tz.3-s12-u1f-u1e-tq.2-s13",
+   "crossings": 13,
+   "found": true,
+   "length": 20,
+   "seen": 23013
+  },
+  {
+   "line": "t11.1-u19-ky.h.2-p18-k2.17.0-p18-k10.y.2-p18-tj.0-u1a-te.1-u19-k0.4.1-p1b-kg.8.0-tr.2",
+   "crossings": 14,
+   "found": true,
+   "length": 18,
+   "seen": 36760
+  },
+  {
+   "line": "ta.3-u1a-tr.0-k16.10.2-p1c-u1a-kx.p.0-tq.3-sk-u1i-sl-sn-sl-sn-t5.0-u1i-si-sg-to.1-si-u1h-sg-sm-p18-ke.17.1",
+   "crossings": 13,
+   "found": true,
+   "length": 19,
+   "seen": 23013
+  },
+  {
+   "line": "t0.2-u1b-k10.h.1-p1b-k1.7.0-p18-k3.y.3-p1b-k3.y.2-p18-tl.1-u19-ti.1-u19-ki.m.1-ta.0-p1b-u1a-k10.y.0-py-k12.w.3-t5.0-u1i-p1b",
+   "crossings": 11,
+   "found": true,
+   "length": 18,
+   "seen": 16163
+  },
+  {
+   "line": "kt.p.1-pp-tv.2-u1b-k12.h.0-ta.3-u1i-p18-te.2-u1b-kr.z.0-p18-ky.10.0-p18-kw.u.0",
+   "crossings": 13,
+   "found": true,
+   "length": 19,
+   "seen": 22917
+  },
+  {
+   "line": "te.3-u1a-k16.h.2-p18-t3.3-u1a-kj.14.0-to.1-u1h-sd-s9-sd-s5-s7-t9.3-s5-s7-s5-s1-s3-sf-s7-sd-sf",
+   "crossings": 14,
+   "found": true,
+   "length": 21,
+   "seen": 18891
+  },
+  {
+   "line": "te.3-u1a-t3.2-u1b-ki.m.1-pi-tg.2-k1a.t.1-pt-u17-tq.3-u1a",
+   "crossings": 11,
+   "found": true,
+   "length": 18,
+   "seen": 16184
+  },
+  {
+   "line": "k10.h.2-p18-tz.0-u1a-k16.h.0-p18-k12.14.1-tz.1-u1h-p1b-k3.h.3-p1b-tq.2-u1b-kk.x.1-p1b-k11.15.0-p18-k10.y.1-p1b-k11.15.0-tj.2-p11",
+   "crossings": 12,
+   "found": true,
+   "length": 19,
+   "seen": 16163
+  },
+  {
+   "line": "kg.c.0-pc-te.0-u1a-tc.0-kk.10.1-p1f-kj.d.0-u1a-p18-k8.4.1-p1b-k12.d.0-p18-k3.w.0-p18-kh.17.0-p18-t0.2-u1b-kr.v.0-p18-t1.2-u1b",
+   "crossings": 11,
+   "found": true,
+   "length": 18,
+   "seen": 16167
+  },
+  {
+   "line": "tr.0-u1a-k3.10.1-p1b-tq.3",
+   "crossings": 12,
+   "found": true,
+   "length": 19,
+   "seen": 16163
+  },
+  {
+   "line": "k10.h.2-p18-ka.e.1",
+   "crossings": 13,
+   "found": true,
+   "length": 19,
+   "seen": 23013
+  },
+  {
+   "line": "k11.15.1-p1b-kt.p.0-t12.1-p18-u19-k16.y.1-p1b-ky.h.0-t19.2-u1j-p18-k16.h.1-p1b-kj.12.1-p1b-ko.14.1-p1b-ky.n.3-p1b-k16.10.2-p18-tu.2-u1b-t5.0-u1a-kr.z.0-p18",
+   "crossings": 11,
+   "found": true,
+   "length": 18,
+   "seen": 16163
+  },
+  {
+   "line": "tl.2-u1b-kk.p.1-p1b-t12.1-u19-k3.h.2",
+   "crossings": 13,
+   "found": true,
+   "length": 19,
+   "seen": 23013
+  }
+ ]
+}
