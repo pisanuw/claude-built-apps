@@ -40,6 +40,27 @@ describe('AC-79: the README, for a player or an instructor', () => {
     for (const w of ['In your browser:', 'Your first answer to each level', 'cannot be picked out to delete', 'without cookies', 'Signing in is optional.', 'Netlify', 'Cloudflare', 'Supabase', 'Resend', 'Google', '"Download my data"', '"Delete my data"', '"Delete my account"', '"Clear it"']) expect(stored, w).toContain(w);
   });
 
+  it('R7.1-1: its personal-data sentences are the code’s: what "Clear it" keeps, what the file holds, what deleting the account leaves', async () => {
+    const { STORED } = await import('../src/ui/about');
+    const stored = flat(section('What is stored'));
+    // "Clear it" and "Delete my data" keep the class note and the sound choice (D-155; About's classNote and sound).
+    const browser = stored.slice(stored.indexOf('In your browser:'), stored.indexOf('Your first answer'));
+    expect(browser).toContain('They keep your class and your sound choice: "Leave class" at the top of the page removes the class');
+    expect(browser).not.toMatch(/It stays until you press "Clear it"/);
+    expect(STORED.classNote).toContain('“Clear it” and “Delete my data” on Your progress leave it');
+    expect(STORED.sound).toContain('until this site’s data is cleared');
+    // The file is export_my_data's answer with the email and name: a student's class is not in it (section 5).
+    expect(stored).not.toMatch(/everything the game keeps about you/);
+    expect(stored).toContain('A class you joined as a student is left out of it');
+    expect(STORED.export).toContain('A class you joined as a student is left out of it');
+    // A membership is not tied to an account; the platform may keep the sign-in (data-deleted).
+    expect(stored).not.toMatch(/everything Line Break keeps for you/);
+    expect(stored).toContain('A class you joined as a student stays: press "Leave class" first, because the deletion signs you out, which forgets the class on this browser, and then only the instructor can remove you.');
+    expect(stored).toContain('If another app on the same sign-in service still uses that sign-in, it is kept and the page says so.');
+    expect(STORED.members).toContain('your own “Delete my data” and “Delete my account” leave it');
+    expect(STORED.record).toContain('keeps the sign-in itself, and says so');
+  });
+
   it('states one honest limitation under its own heading', () => {
     expect(readme.match(/^## One honest limitation$/gm)).toHaveLength(1);
     expect(flat(section('One honest limitation'))).toMatch(/fixed: once you have found the best setting of a level, it stays found/);

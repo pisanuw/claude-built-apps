@@ -88,8 +88,9 @@ press "Make class link": you get a link such as `https://line-break.hintwise.org
 The About page in the game says exactly what is kept, for how long, who sees it and what deletes it. In short:
 
 - **In your browser:** your progress (breaks, moves, best settings), your World 4 rule, a random device id, your sound
-  choice and, if you joined one, your class. It stays until you press "Clear it" on "Your progress" (`#/me`), use
-  "Delete my data", or clear this site's data.
+  choice and, if you joined one, your class. "Clear it" on "Your progress" (`#/me`) and "Delete my data" empty your
+  progress and your rule and give this browser a new device id. They keep your class and your sound choice: "Leave
+  class" at the top of the page removes the class (and your membership), and clearing this site's data removes both.
 - **Your first answer to each level** (and World 4 results that beat your best) is sent with no name: its break
   positions, its move count (or steps), and a one-way hash of your device id. The server scores it again from the
   breaks. It is kept with no end date, within fixed limits, and shown to everyone only grouped, as each level's
@@ -99,16 +100,26 @@ The About page in the game says exactly what is kept, for how long, who sees it 
 - **Signing in is optional.** Signed in, your best settings and your rule are also kept in your account, so they show on
   your other devices, with a sign-in record (your email address and name, and when you first and last came).
 - **A class** keeps each member as a nickname (two word numbers) and a one-way hash, with their first setting of each
-  level in the class and their best World 4 results. Students' requests for a class never carry a sign-in.
+  level in the class and their best World 4 results. A membership is not tied to an account: it stays until the member
+  presses "Leave class" or the instructor removes them or deletes the class. Students' requests for a class never
+  carry a sign-in.
 - **Who handles data:** Netlify (the pages and the function that checks answers), Cloudflare (DNS, and a sign-in
   check), Supabase in the US East region (the database and sign-in), Resend (the sign-in email) and Google (if you
   choose "Sign in with Google").
 
-**To get or delete your data:** on "Your progress" (`#/me`), signed in, "Download my data" saves a file with
-everything the game keeps about you, and "Delete my data" deletes your progress, your rule and your classes (it keeps
-your sign-in record). **To delete your account**, open "Delete my account" on the same page: it deletes your
-HintWise sign-in and, with it, everything Line Break keeps for you (and what most other HintWise apps keep; the page
-names the few that keep their own). Signed out, "Clear it" empties this browser.
+**To get or delete your data:** on "Your progress" (`#/me`), signed in:
+- "Download my data" saves a file with your progress, your saved rule, the classes you made as an instructor (with
+  their members and answers), your first and last visit, and your email address and name. A class you joined as a
+  student is left out of it: what that class recorded is in your instructor's file.
+- "Delete my data" deletes your progress, your rule and the classes you made (it keeps your sign-in record and a class
+  you joined as a student).
+- "Delete my account" deletes your progress, your rule, the classes you made and your sign-in record in Line Break
+  (and what most other HintWise apps keep; the page names the few that keep their own), then your HintWise sign-in.
+  If another app on the same sign-in service still uses that sign-in, it is kept and the page says so. A class you
+  joined as a student stays: press "Leave class" first, because the deletion signs you out, which forgets the class
+  on this browser, and then only the instructor can remove you.
+
+Signed out, "Clear it" empties this browser's progress and rule.
 
 ## One honest limitation
 
