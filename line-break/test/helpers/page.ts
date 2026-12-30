@@ -1,7 +1,7 @@
 /** Helpers for the jsdom page tests: mount the app on a fake storage, change the route, find controls by their text. */
 import { makeCtx, mountApp, type App, type Ctx, type CtxDeps } from '../../src/ui/app';
 import { localStore, STORAGE_KEY } from '../../src/lib/store';
-import type { AnswersApi, ApiResult, FirstAnswerBody, Histogram, PostAnswer } from '../../src/lib/answers-api';
+import type { AnswersApi, ApiResult, FirstAnswerBody, Histogram, PostAnswer, SetHistogram, SetPostAnswer, SetSubmissionBody } from '../../src/lib/answers-api';
 import { localDevice, type Device } from '../../src/lib/device';
 
 /**
@@ -21,12 +21,24 @@ export class FakeApi implements AnswersApi {
     this.gets.push(key);
     return this.next(this.auto?.get);
   }
+  /** World 4's calls (AC-67): kept, and settled by `autoSet` when set or by `answer`. */
+  submits: SetSubmissionBody[] = [];
+  setGets: string[] = [];
+  autoSet: { post?: ApiResult<SetPostAnswer>; get?: ApiResult<SetHistogram> } | null = null;
+  submitSet(body: SetSubmissionBody): Promise<ApiResult<SetPostAnswer>> {
+    this.submits.push(body);
+    return this.next(this.autoSet?.post);
+  }
+  getSet(key: string): Promise<ApiResult<SetHistogram>> {
+    this.setGets.push(key);
+    return this.next(this.autoSet?.get);
+  }
   private next<T>(auto: ApiResult<T> | undefined): Promise<ApiResult<T>> {
     if (auto) return Promise.resolve(auto);
     return new Promise((resolve) => this.waiting.push(resolve as (r: ApiResult<never>) => void));
   }
   /** Settles the oldest call still waiting. */
-  answer(r: ApiResult<PostAnswer> | ApiResult<Histogram>): void {
+  answer(r: ApiResult<PostAnswer> | ApiResult<Histogram> | ApiResult<SetPostAnswer> | ApiResult<SetHistogram>): void {
     const next = this.waiting.shift();
     if (!next) throw new Error('no call is waiting');
     next(r as ApiResult<never>);

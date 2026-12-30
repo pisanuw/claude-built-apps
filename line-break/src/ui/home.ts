@@ -22,7 +22,21 @@ export function renderHome(ctx: Ctx): HTMLElement {
       h('p', { class: 'blurb' }, w.blurb),
     );
     if (!w.built) item.append(h('p', { class: 'soon' }, 'Coming soon'));
-    else {
+    else if (w.number === 4) {
+      // World 4 is one screen, the rule's (AC-65), with the device's recorded best when it has one (AC-67).
+      const r = ctx.rules.anyRecorded();
+      const mine = r && r.hash === ctx.device.hashFor(r.key) ? r : null;
+      item.append(
+        h('p', {},
+          h('a', { class: 'level-link rules-link', href: '#/rules' },
+            h('span', { class: 'what' }, h('span', { class: 'title' }, 'Write the rule'), h('span', { class: 'by' }, 'Ten paragraphs, one program')),
+            mine
+              ? h('span', { class: `mark mark-${mine.optimal ? 'optimal' : 'set'}` }, h('span', { class: 'mark-icon', 'aria-hidden': 'true' }, mine.optimal ? '★' : '●'), ` ${mine.optimal ? 'Optimal' : 'Submitted'} · best ${mine.total.toLocaleString('en-US')}`)
+              : h('span', { class: 'unplayed' }, 'Not submitted yet'),
+          ),
+        ),
+      );
+    } else {
       const list = h('ol', { class: 'levels', 'aria-label': `World ${w.number} levels` });
       for (const l of w.levels) {
         const st = standingOf(l, progress.levels[l.id]);

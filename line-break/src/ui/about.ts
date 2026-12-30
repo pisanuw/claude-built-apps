@@ -2,10 +2,12 @@
  * `#/about` (AC-34, AC-35, AC-55): how the scoring works, the credits (each level's source, the font with its licence,
  * and World 3's hyphenation patterns with their authors and licence) and what is stored. The personal-data sentences follow SPEC section 5's table: visits, counted without cookies;
  * progress in this browser; and, from milestone 1b (AC-15), the anonymous first answers and the device id their hash
- * is made from; from milestone 3 (AC-53), signed-in progress, the sign-in record and the sign-in panel's two items.
+ * is made from; from milestone 3 (AC-53), signed-in progress, the sign-in record and the sign-in panel's two items;
+ * from milestone 5 (AC-65, AC-67), the rule in the browser and in the account, and World 4's results.
  * HANDOFF.md lists each claim with the code that bears it out.
  */
 import { LEVELS } from '../levels';
+import { WORLD4_SOURCES } from '../levels/world4-sources';
 import { h } from './dom';
 
 /** The fonts the app serves (test/site.test.ts pins each file). */
@@ -34,12 +36,18 @@ export const STORED = {
     'Your progress stays in this browser: the breaks you place, your move counts, your undo steps and your best setting for each level, kept in its local storage. Signed out, apart from your first answer to each level (below), it is never sent anywhere. It is kept until you clear it: “Clear it” on Your progress, “Delete my data”, or clearing this site’s data in your browser deletes it. Anyone who uses this browser can see it.',
   answers:
     'Your first answer to each level is sent, with no name and no account, so that every player can see where they land: its break positions, its move count, and a code made from this browser’s device id and the level by a one-way hash. The server scores it again and keeps it in HintWise’s database with no end date, within fixed limits on how many are kept; nothing in the game deletes it. Anyone sees them grouped, as each level’s histogram, with no code and no time; whoever administers the database can see each stored row. An answer holds nothing that points to you, so it cannot be picked out to delete.',
+  rule:
+    'Your World 4 rule is kept in this browser’s local storage too (line-break:rule), with the best World 4 result this browser has had counted (line-break:w4). Signed out, the rule never leaves this browser. Both are kept until you clear them: “Clear it” on Your progress, “Delete my data”, or clearing this site’s data deletes them; the counted result also goes when someone signs out here. Anyone who uses this browser can see them.',
+  results:
+    'In World 4, “Submit” sends the ten settings your rule made, the steps your browser counted, and a code made from this browser’s device id and World 4 by a one-way hash; your rule itself is never sent. A result is sent only when it beats the best this browser has had counted. Results are kept and seen as first answers are: with no end date, within fixed limits (at most 20 of one code), grouped in World 4’s histogram for anyone, and row by row by whoever administers the database; they cannot be picked out to delete.',
   device:
     'This browser keeps the device id that code is made from: 32 random characters in its local storage, never sent anywhere. Clearing this site’s data deletes it; your next answer then gets a new code.',
   signIn:
     'Signing in is optional, with Google or a 6-digit code sent to your email address, through HintWise’s shared sign-in (one account for every HintWise app). It keeps your progress in your account, so it shows on every device you sign in on.',
   account:
     'Signed in, your best setting for each level (its break positions, its move count, the level’s version and when it was saved) is kept in HintWise’s database until you delete it or your account. When you sign in, the best settings this browser holds are added to your account (the better score of each level wins), its other progress moves to your copy on this browser, and the browser’s signed-out copy is emptied. While you are signed in, this browser keeps its copy of your progress apart, under your account’s id, with a note of any level not yet saved to your account; signing out removes both, and the browser gets a new device id. If your session ends another way (it expires or is revoked), your copy stays in this browser, shown to no one, until you sign in here again, use “Delete my data”, or clear this site’s data. You and whoever administers the database can see it. “Delete my data” on Your progress deletes it, with this browser’s copy; “Delete my account” deletes it too.',
+  ruleAccount:
+    'Signed in, your World 4 rule is also kept in your account (its text and when it was saved) until you delete it or your account: “Delete my data” deletes it, with this browser’s copy, and “Delete my account” deletes it too. You and whoever administers the database can see it, and it is in “Download my data”. While you are signed in, this browser keeps its copy of your rule apart, under your account’s id; signing out removes it, and if your session ends another way it stays in this browser, shown to no one, until you sign in here again, use “Delete my data”, or clear this site’s data. When you sign in, a rule this browser holds moves to your copy; if your account already has a different rule, your account’s is shown and the browser’s is offered beside it, and nothing is replaced until you choose.',
   record:
     'Signing in also keeps a sign-in record: your email address and name in HintWise’s shared sign-in, and in this game when you first came and when you last came (updated at most once an hour). It is kept until you delete your account; “Delete my data” keeps it. You and HintWise’s administrators can see it (your email address, name, first and last visit). While you are signed in, this browser keeps your sign-in session in its local storage; signing out removes it.',
   panel:
@@ -47,12 +55,12 @@ export const STORED = {
   export:
     '“Download my data” on Your progress saves a file with your progress, your saved rule, your classes and your first and last visit, and, added by the page from your sign-in, the email address and name of your account (“none” when it has no name).',
   processors:
-    'Who handles data: Netlify serves the pages and runs the function that checks answers, so it receives every visitor’s IP address, as any web host does; Cloudflare runs the address’s DNS, and its Turnstile check may be asked for when one address or browser asks for many sign-in codes; Supabase (US East) holds the visit counts, the anonymous answers, the sign-in and your account’s progress; Resend sends the sign-in email, through HintWise’s sign-in service; Google signs you in when you choose “Sign in with Google”.',
+    'Who handles data: Netlify serves the pages and runs the function that checks answers, so it receives every visitor’s IP address, as any web host does; Cloudflare runs the address’s DNS, and its Turnstile check may be asked for when one address or browser asks for many sign-in codes; Supabase (US East) holds the visit counts, the anonymous answers and World 4 results, the sign-in, and your account’s progress and saved rule; Resend sends the sign-in email, through HintWise’s sign-in service; Google signs you in when you choose “Sign in with Google”.',
 } as const;
 
 export function renderAbout(): HTMLElement {
   const sources = h('ol', { class: 'sources' },
-    ...LEVELS.map((l) =>
+    ...[...LEVELS, ...WORLD4_SOURCES].map((l) =>
       h('li', {},
         h('strong', {}, l.title), ` (${l.id}): ${l.source.author}, `, h('cite', {}, l.source.work), `, first published ${l.source.published}`,
         l.source.translator ? `, translated by ${l.source.translator}` : '',
@@ -66,6 +74,7 @@ export function renderAbout(): HTMLElement {
     h('p', {}, 'The greedy setting fills each line as full as it can before starting the next, the way most word processors do. It often leaves one line very short, and squares punish that. The best setting is found by dynamic programming, the idea behind Knuth and Plass’s line breaking in TeX: for every place a line could end, it keeps the cheapest way to set the words before it, then follows the cheapest choices back from the end.'),
     h('p', {}, 'In World 2 the paragraphs are set in IBM Plex Serif, every letter at its own width (measured from the font file, in units of a thousandth of an em), and the spaces stretch and shrink so that each line but the last reaches the edge. A space may grow by its own width or shrink by half of it. A line’s ratio r is how far its spaces must stretch (or shrink, below 0) as a share of what they may; its badness is 100 × |r|³, rounded, at most 10,000. A line whose badness is over the level’s tolerance is too loose or too tight, and one that would have to shrink more than its spaces allow is overfull: neither is allowed. A line costs (10 + badness)² demerits, as in TeX; the last line may stretch freely. The lowest total of demerits wins.'),
     h('p', {}, 'In World 3 a line may also end inside a word, at a hyphenation point (a small mark between two parts of the word), found with TeX’s US English hyphenation patterns: at least 2 letters before a point and 3 after it. Such a line is drawn with a hyphen, counted in its width. A line’s demerits then add the terms of the level, with TeX’s values: 50² = 2,500 for a line that ends with a hyphen, 10,000 for the second of two hyphenated lines in a row, 5,000 for a hyphen before the last line, and 10,000 when a line’s fitness class (tight, decent, loose or very loose) is more than one away from the line before it; and, this game’s own rule, 2,500 for a last line narrower than a quarter of the column. The first five levels bring the terms in one at a time, and every level lists its numbers under “Rules of this level”. Because a line’s cost can depend on the line before it, the best setting looks further than one line ahead: the dynamic program keeps each place a line can end once for each fitness class a line ending there can have.'),
+    h('p', {}, 'In World 4 you write the program instead: a small rule, breakLines(p), in a part of JavaScript, run by this page’s own interpreter in your browser, one step for each piece of the rule it runs. It sets ten paragraphs, scored as World 3 is: paragraphs 1 to 6 with only the terms of a line on its own, 7 to 10 also with the terms between neighbouring lines. A submitted result is scored again by the server from the settings alone.'),
     h('p', {}, 'After any setting, “Show how it was found” writes out the dynamic program step by step: for each place a line can end, the lines that could end there, what each costs, and the cheapest way to get there.'),
     h('p', {}, '“Optimal” means your total equals the best possible; “Better than greedy” means it is lower than greedy’s; “Set” means it is greedy’s or higher.'),
     h('h2', {}, 'The paragraphs'),
@@ -81,10 +90,13 @@ export function renderAbout(): HTMLElement {
     h('p', {}, STORED.visitsKept),
     h('p', {}, STORED.browser),
     h('p', {}, STORED.answers),
+    h('p', {}, STORED.rule),
+    h('p', {}, STORED.results),
     h('p', {}, STORED.device),
     h('h3', {}, 'If you sign in'),
     h('p', {}, STORED.signIn),
     h('p', {}, STORED.account),
+    h('p', {}, STORED.ruleAccount),
     h('p', {}, STORED.record),
     h('p', {}, STORED.panel),
     h('p', {}, STORED.export),

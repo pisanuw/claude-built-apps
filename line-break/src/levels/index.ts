@@ -98,7 +98,8 @@ export const WORLDS: readonly World[] = [
   { number: 1, name: 'Monospace', blurb: 'Every letter is as wide as every other. A line costs the square of its empty space.', levels: WORLD1_LEVELS, built: true },
   { number: 2, name: 'Stretch and shrink', blurb: 'A real typeface, whose spaces stretch and shrink, scored by badness.', levels: WORLD2_LEVELS, built: true },
   { number: 3, name: 'Hyphens and penalties', blurb: 'Break inside words, at a price, and pay for uneven neighbours.', levels: WORLD3_LEVELS, built: true },
-  { number: 4, name: 'Write the rule', blurb: 'Write the small program that sets ten paragraphs on its own.', levels: [], built: false },
+  // World 4 is the rule's screen, `#/rules`, and its ten paragraphs (src/levels/world4.ts), loaded only there.
+  { number: 4, name: 'Write the rule', blurb: 'Write the small program that sets ten paragraphs on its own.', levels: [], built: true },
 ];
 
 const BY_ID = new Map(LEVELS.map((l) => [l.id, l]));

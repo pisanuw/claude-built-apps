@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * The level compiler (AC-39, AC-55). It reads the source texts of World 2 (scripts/levels/world2.json) and World 3
- * (scripts/levels/world3.json) and the bundled font file, measures every word from the font's glyph advance widths
+ * The level compiler (AC-39, AC-55, AC-63). It reads the source texts of World 2 (scripts/levels/world2.json), World 3
+ * (scripts/levels/world3.json) and World 4 (scripts/levels/world4.json, the rule's ten paragraphs, compiled as World 3) and the bundled font file, measures every word from the font's glyph advance widths
  * (no kerning, no ligatures: the page draws them the same way, AC-43), and writes the boxes, glue and penalties of each
  * paragraph, all widths integers in font units, to src/levels/compiled/world2.json and world3.json. World 3's words
  * are split at their hyphenation points, found with TeX's US English patterns (scripts/hyphenate.mjs), each point a
@@ -28,6 +28,9 @@ export const SOURCES = 'scripts/levels/world2.json';
 export const OUTPUT = 'src/levels/compiled/world2.json';
 export const SOURCES3 = 'scripts/levels/world3.json';
 export const OUTPUT3 = 'src/levels/compiled/world3.json';
+/** World 4's ten paragraphs for the rule (AC-63), compiled as World 3. */
+export const SOURCES4 = 'scripts/levels/world4.json';
+export const OUTPUT4 = 'src/levels/compiled/world4.json';
 
 /** AC-12's dates. */
 export const LAST_PUBLISHED = 1930;
@@ -172,8 +175,11 @@ export function compileLevel3(font, glue, hyphenWidth, dict, level) {
   return { ...rest, terms: Object.fromEntries(TERM_NAMES.map((t) => [t, terms[t]])), items };
 }
 
-/** World 3's sources with the font file's and the pattern file's bytes. Pure apart from its arguments. */
-export function compileWorld3(sources, fontBytes, patternBytes) {
+/**
+ * World 3's sources with the font file's and the pattern file's bytes. Pure apart from its arguments. World 4's
+ * paragraphs are compiled the same way (`world` 4: ids w4-01 to w4-99).
+ */
+export function compileWorld3(sources, fontBytes, patternBytes, world = 3) {
   const digest = sha256(fontBytes);
   if (digest !== sources.font.sha256) throw new CompileError(`The font file ${sources.font.file} is not the pinned one (SHA-256 ${digest}, pinned ${sources.font.sha256}).`);
   const patternDigest = sha256(patternBytes);
@@ -185,12 +191,13 @@ export function compileWorld3(sources, fontBytes, patternBytes) {
   const dict = parsePatterns(Buffer.from(patternBytes).toString('utf8'));
   const ids = new Set();
   const levels = sources.levels.map((level) => {
-    if (typeof level.id !== 'string' || !/^w3-(0[1-9]|[1-9][0-9])$/u.test(level.id) || ids.has(level.id)) throw new CompileError(`${name(level)}: the id must be a new w3-01 to w3-99.`);
+    if (typeof level.id !== 'string' || !new RegExp(`^w${world}-(0[1-9]|[1-9][0-9])$`, 'u').test(level.id) || ids.has(level.id))
+      throw new CompileError(`${name(level)}: the id must be a new w${world}-01 to w${world}-99.`);
     ids.add(level.id);
     return compileLevel3(font, glue, hyphenWidth, dict, level);
   });
   return {
-    note: 'Written by scripts/compile-levels.mjs from scripts/levels/world3.json. Do not edit by hand.',
+    note: `Written by scripts/compile-levels.mjs from scripts/levels/world${world}.json. Do not edit by hand.`,
     font: { file: sources.font.file, sha256: digest, family: font.familyName, unitsPerEm: font.unitsPerEm },
     patterns: { file: sources.patterns.file, sha256: patternDigest },
     glue,
@@ -207,12 +214,21 @@ export function compileRepository3(root = ROOT) {
   return serialise(compileWorld3(sources, fontBytes, patternBytes));
 }
 
+/** Compiles World 4's paragraphs from the repository's files; returns the text that belongs in OUTPUT4. */
+export function compileRepository4(root = ROOT) {
+  const sources = JSON.parse(readFileSync(resolve(root, SOURCES4), 'utf8'));
+  const fontBytes = readFileSync(resolve(root, sources.font.file));
+  const patternBytes = readFileSync(resolve(root, sources.patterns.file));
+  return serialise(compileWorld3(sources, fontBytes, patternBytes, 4));
+}
+
 function main(argv) {
   let texts;
   try {
     texts = [
       [OUTPUT, compileRepository()],
       [OUTPUT3, compileRepository3()],
+      [OUTPUT4, compileRepository4()],
     ];
   } catch (e) {
     if (e instanceof CompileError) {

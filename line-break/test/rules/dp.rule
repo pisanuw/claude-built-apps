@@ -1,0 +1,54 @@
+// The dynamic program. For every place j a line can end, and every fitness class c of the line ending there,
+// keep the cheapest setting of the words before it (best), where its last line starts (from) and that line (last).
+// The class matters because p.join, the price between two lines, depends on the line before.
+function breakLines(p) {
+  const best = [];
+  const from = [];
+  const last = [];
+  for (let k = 0; k < (p.n + 1) * 4; k++) {
+    best.push(Infinity);
+    from.push(-1);
+    last.push(false);
+  }
+  // The start: after the line before the first, which is decent (class 2).
+  best[2] = 0;
+  last[2] = p.line(0, 0);
+  for (let j = 1; j <= p.n; j++) {
+    for (let i = j - 1; i >= 0; i--) {
+      const line = p.line(i, j);
+      if (!line.allowed) {
+        if (line.width > p.width) {
+          break;
+        }
+        continue;
+      }
+      for (let c = 0; c < 4; c++) {
+        const here = i * 4 + c;
+        if (best[here] === Infinity) {
+          continue;
+        }
+        const total = best[here] + line.demerits + p.join(last[here], line);
+        const there = j * 4 + line.fitness;
+        if (total < best[there]) {
+          best[there] = total;
+          from[there] = here;
+          last[there] = line;
+        }
+      }
+    }
+  }
+  // The cheapest class at the end, then the starts followed back.
+  let at = p.n * 4;
+  for (let c = 1; c < 4; c++) {
+    if (best[p.n * 4 + c] < best[at]) {
+      at = p.n * 4 + c;
+    }
+  }
+  const breaks = [];
+  at = from[at];
+  while (at >= 4) {
+    breaks.push(Math.floor(at / 4));
+    at = from[at];
+  }
+  return breaks.reverse();
+}

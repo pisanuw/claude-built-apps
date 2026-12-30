@@ -60,6 +60,11 @@ export function betterThan(score: number, scores: readonly ScoreCount[]): number
 
 /** The bin's range in words: "85", "86 to 97", "over 181". */
 export function rangeText(bin: Bin): string {
-  if (bin.to === null) return `over ${bin.from - 1}`;
-  return bin.from === bin.to ? String(bin.from) : `${bin.from} to ${bin.to}`;
+  return rangeTextWith(bin, String);
+}
+
+/** A bin's range with its numbers written by `fmt` (World 4 groups their digits). */
+export function rangeTextWith(bin: Bin, fmt: (n: number) => string): string {
+  if (bin.to === null) return `over ${fmt(bin.from - 1)}`;
+  return bin.from === bin.to ? fmt(bin.from) : `${fmt(bin.from)} to ${fmt(bin.to)}`;
 }

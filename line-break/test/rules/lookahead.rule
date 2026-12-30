@@ -1,0 +1,47 @@
+// One line of lookahead: each line is chosen so that it and the best line after it cost the least together.
+function breakLines(p) {
+  const breaks = [];
+  let start = 0;
+  let before = p.line(0, 0);
+  while (start < p.n) {
+    let bestEnd = -1;
+    let bestCost = Infinity;
+    for (let j = start + 1; j <= p.n; j++) {
+      const line = p.line(start, j);
+      if (!line.allowed) {
+        if (line.width > p.width) {
+          break;
+        }
+        continue;
+      }
+      let cost = line.demerits + p.join(before, line);
+      if (j < p.n) {
+        let next = Infinity;
+        for (let k = j + 1; k <= p.n; k++) {
+          const after = p.line(j, k);
+          if (!after.allowed) {
+            if (after.width > p.width) {
+              break;
+            }
+            continue;
+          }
+          next = Math.min(next, after.demerits + p.join(line, after));
+        }
+        cost += next;
+      }
+      if (cost < bestCost) {
+        bestCost = cost;
+        bestEnd = j;
+      }
+    }
+    if (bestEnd < 0) {
+      return breaks;
+    }
+    before = p.line(start, bestEnd);
+    if (bestEnd < p.n) {
+      breaks.push(bestEnd);
+    }
+    start = bestEnd;
+  }
+  return breaks;
+}
