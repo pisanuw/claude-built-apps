@@ -57,14 +57,15 @@ export function screenDrawn(win: Win | null = typeof window === 'undefined' ? nu
   } else go();
 }
 
-/** Whether the first screen has been painted (or the wait ran out). */
+/** Whether the first screen has been painted, or a held request's wait ran out. */
 export const firstScreenPainted = (): boolean => opened;
 
 /** `fetch` for the Supabase client: a Data API request waits for the first screen's paint, once. */
 export function afterFirstScreen(f: typeof fetch, waitMs = FIRST_SCREEN_WAIT_MS): typeof fetch {
   return async (input, init) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-    if (!opened && url.includes('/rest/v1/')) await Promise.race([painted, new Promise<void>((r) => setTimeout(r, waitMs))]);
+    // The wait running out opens the gate too, so the requests after it are not held again (review).
+    if (!opened && url.includes('/rest/v1/')) await Promise.race([painted, new Promise<void>((r) => setTimeout(r, waitMs))]).then(() => open());
     return f(input, init);
   };
 }

@@ -66,7 +66,7 @@ export interface Ctx {
   readonly random: () => number;
   /**
    * The user id of a sign-in session this browser keeps, read from storage, or null. While the page shows nobody, a
-   * kept session means that person's sign-in could not be checked at this load (R6.3-1, M3-D2).
+   * kept session means that person's sign-in could not be checked at this load (M3-D2, R6.3-1).
    */
   readonly storedSignIn: () => string | null;
 }
@@ -105,7 +105,7 @@ export function makeCtx(store: Store, deps: CtxDeps = {}): Ctx {
   // Made before the app listens to the cloud, so a change of person reaches the rule's copies before any screen draws.
   const rules = new RuleKeeper(storage, cloud, deps.rules ?? null);
   const signedInHere = deps.storedSignIn ?? storedSignIn(storage);
-  const classes = new ClassKeeper(storage, cloud, () => void device.renew(), signedInHere);
+  const classes = new ClassKeeper(storage, cloud, () => void device.renew());
   const ctx: Ctx = {
     storedSignIn: signedInHere,
     rules,

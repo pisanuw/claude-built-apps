@@ -648,7 +648,19 @@ export function mountRules(main: HTMLElement, ctx: Ctx): Screen {
         const classPart = classView(classHist, classRecorded ? mine : null, classNote);
         // A result not recorded for everyone leaves everyone's histogram showing this device's recorded best.
         const youAll = allRecorded ? mine : rec ? { total: rec.total, steps: rec.steps } : null;
-        submitView.replaceChildren(histView(b, youAll, allNote), ...(classPart ? [classPart] : []), renderShare(() => shareFacts(mine, canon, youAll && youAll.total === mine.total ? b : null)));
+        const share = renderShare(() => shareFacts(mine, canon, youAll && youAll.total === mine.total ? b : null));
+        if (!youAll || youAll.total === b.score || youAll.total === b.optimum) {
+          submitView.replaceChildren(histView(b, youAll, allNote), ...(classPart ? [classPart] : []), share);
+          return;
+        }
+        // The answer holds the bests at the total just sent, not at the recorded best's: that one's place and count are
+        // read again with its total (R5.1-11). Should the read fail, the histogram is drawn without a place.
+        const slot = h('div', { class: 'set-hist-slot' }, h('p', { class: 'hist-state' }, "Loading other players' results"));
+        submitView.replaceChildren(slot, ...(classPart ? [classPart] : []), share);
+        void ctx.api.getSet(SET_KEY, undefined, youAll.total).then((g) => {
+          if (closed || !slot.isConnected) return;
+          slot.replaceChildren(g.kind === 'ok' ? histView(g.body, youAll, allNote) : histView(b, null, allNote));
+        });
       });
     };
     send();

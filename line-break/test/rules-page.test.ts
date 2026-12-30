@@ -658,6 +658,42 @@ describe('AC-67: Submit', () => {
     expect(api.submits.length).toBe(before + 1);
   });
 
+  it('R5.1-11 (review): a better result not counted shows the recorded best’s place from a read naming its total, not from the trimmed answer', async () => {
+    const api = new FakeApi();
+    page = mount('#/rules', new FakeStorage(), api);
+    await loaded();
+    // A greedy result recorded first: the device's recorded best is SET_GREEDY in 30 steps.
+    await runAll((i) => okResult(i, false, 3));
+    api.autoSet = { post: { kind: 'ok', body: posted(histogram(), { score: SET_GREEDY, steps: 30 }) } };
+    control('Submit').click();
+    await flush();
+    // The optimum now, not counted ("busy"): the answer holds only the bests at the optimum (trimmed to its total).
+    await runAll((i) => okResult(i, true, 1000));
+    const trimmed = histogram({ results: [{ total: SET_OPTIMUM, steps: 500, count: 1 }, { total: SET_OPTIMUM, steps: 20_000, count: 1 }] });
+    // Everyone's read at the recorded best's total: two of the three greedy players took fewer steps than 30.
+    const read = histogram({ results: [{ total: SET_OPTIMUM, steps: 500, count: 1 }, { total: SET_OPTIMUM, steps: 20_000, count: 1 }, { total: SET_GREEDY, steps: 10, count: 2 }, { total: SET_GREEDY, steps: 30, count: 1 }] });
+    api.autoSet = null;
+    control('Submit').click();
+    await flush();
+    api.answer({ kind: 'ok', body: posted(trimmed, { recorded: false, code: 'busy', place: null }) });
+    await flush();
+    expect(document.querySelector('.set-hist-slot')?.textContent).toBe("Loading other players' results");
+    expect(api.setGetBests).toEqual([SET_GREEDY]);
+    api.answer({ kind: 'ok', body: read });
+    await flush();
+    // Place 5 of 5: two optimal players, then two greedy ones with fewer steps; never 6 counted (the trimmed answer lacked it).
+    expect(document.querySelector('.set-histogram .hist-facts')?.textContent).toBe('Your place: 5 of 5 (by total demerits, then steps) · Better than 0% of players · 5 players counted');
+    expect(document.querySelector('.set-histogram .hist-note')?.textContent).toBe(SET_TEXT.busy);
+    // The read failing: the answer's histogram, with no place.
+    control('Submit').click();
+    await flush();
+    api.answer({ kind: 'ok', body: posted(trimmed, { recorded: false, code: 'busy', place: null }) });
+    await flush();
+    api.answer({ kind: 'unavailable' });
+    await flush();
+    expect(document.querySelector('.set-histogram .hist-facts')?.textContent).toBe('5 players counted');
+  });
+
   it('not available (with Try again, which sends it again), a changed World 4 and a refusal are said; no server text', async () => {
     const api = new FakeApi();
     page = mount('#/rules', new FakeStorage(), api);

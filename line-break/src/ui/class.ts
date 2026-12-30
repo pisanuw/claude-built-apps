@@ -15,6 +15,7 @@ import { CLASS_CODE } from '../server/classes';
 import { memberHash, type ClassNote } from '../lib/class-store';
 import type { Ctx, Screen } from './app';
 import { h } from './dom';
+import { io as pageIo } from './me';
 
 export const CLASS_TEXT = {
   loading: 'Loading',
@@ -33,6 +34,9 @@ export const CLASS_TEXT = {
   leaveAsk: 'Your nickname and your answers in this class are removed.',
   left: 'You left the class.',
   gone: 'You are no longer in this class.',
+  /** Shown instead of Join while this browser keeps a sign-in session the page could not check (R6.3-1). */
+  unchecked:
+    'Your sign-in could not be checked just now (the connection may be down), so you cannot join yet: a join now could not tell whose class it is. Try again once you are back online.',
 } as const;
 
 /** How many taken nicknames are swapped for others before the page asks to press Join again. */
@@ -45,6 +49,8 @@ export function mountClass(main: HTMLElement, code: string, ctx: Ctx): Screen {
   let name: string | null = null;
   let pair: Pair = randomPair(ctx.random);
   let joining = false;
+  /** The device id is renewed at most once on this screen, so "Try again" after a lost reply joins with the same hash. */
+  let renewed = false;
   const section = h('section', { class: 'screen class-join', 'aria-labelledby': 'class-title' });
   main.replaceChildren(section);
 
@@ -62,6 +68,8 @@ export function mountClass(main: HTMLElement, code: string, ctx: Ctx): Screen {
     return h('div', { class: 'class-error' }, h('p', { role: 'status' }, CLASS_TEXT.unreachable), again);
   }
 
+  const unchecked = () => ctx.cloud.person() === null && ctx.storedSignIn() !== null;
+
   function draw() {
     if (closed || name === null) return;
     const hadFocus = keepFocus();
@@ -76,6 +84,12 @@ export function mountClass(main: HTMLElement, code: string, ctx: Ctx): Screen {
       );
     } else if (note) {
       section.replaceChildren(title(`Class: ${name}`), h('p', { role: 'note' }, CLASS_TEXT.other), back());
+    } else if (unchecked()) {
+      // Nobody on the page, but a kept session it could not read: the person at the screen may be its owner, whose own
+      // member a join should keep, or someone else, who must not get it. So no join until the sign-in is checked.
+      const again = h('button', { type: 'button', class: 'button' }, 'Try again');
+      again.addEventListener('click', () => pageIo.reload());
+      section.replaceChildren(title(`Join the class ${name}`), h('div', { class: 'note unchecked', role: 'status' }, h('p', {}, CLASS_TEXT.unchecked), again), back());
     } else {
       const another = h('button', { type: 'button', class: 'button' }, 'Another name');
       const join = h('button', { type: 'button', class: 'button primary', 'aria-disabled': String(joining) }, joining ? 'Joining' : 'Join');
@@ -104,12 +118,20 @@ export function mountClass(main: HTMLElement, code: string, ctx: Ctx): Screen {
 
   async function doJoin(button: HTMLElement, status: HTMLElement) {
     if (joining || name === null) return;
+    if (unchecked()) {
+      draw();
+      return;
+    }
     joining = true;
     button.setAttribute('aria-disabled', 'true');
     button.textContent = 'Joining';
     status.replaceChildren();
-    // Another person's class note on this browser: a new device id first, so this member is not theirs (R6.2-1).
-    ctx.classes.renewBeforeJoin();
+    // Another person's class note on this browser: a new device id first, so this member is not theirs (R6.2-1). Once
+    // for this screen: a retry after a lost reply joins with the same hash, so the server answers the member it made.
+    if (!renewed) {
+      renewed = true;
+      ctx.classes.renewBeforeJoin();
+    }
     const hash = memberHash(ctx.device.id(), code);
     const tried: Pair[] = [];
     let done = false;

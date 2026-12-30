@@ -114,6 +114,11 @@ describe('the first screen and the account’s requests', () => {
     vi.advanceTimersByTime(1);
     await flush();
     expect(sent).toHaveLength(1);
+    // The wait ran out: the gate is open, so a later request is not held for another wait (review).
+    expect(m.firstScreenPainted()).toBe(true);
+    void f('https://auth.hintwise.org/rest/v1/progress?select=*');
+    await flush();
+    expect(sent).toHaveLength(2);
   });
 
   it('opens at once with no frames to wait for, and a second screenDrawn changes nothing', async () => {

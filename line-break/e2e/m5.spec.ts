@@ -152,7 +152,7 @@ test('AC-61, AC-66: a run stops at the step limit with its message, at the same 
   await expect(page.locator('.run-status')).toHaveText('Done: 9 of 10 paragraphs allowed.', { timeout: 30_000 });
   const row = page.locator('table.results tbody tr').nth(LONGEST);
   await expect(row.locator('td.result')).toHaveText(`Stopped after ${STEP_LIMIT.toLocaleString('en-US')} steps, the limit for one paragraph.`);
-  await expect(row.locator('td').nth(2)).toHaveText((STEP_LIMIT + 1).toLocaleString('en-US'));
+  await expect(row.locator('td').nth(3)).toHaveText((STEP_LIMIT + 1).toLocaleString('en-US'));
 });
 
 test('AC-61 (R5.1-3): calls 1,000 deep run in the worker at the deepest nesting, and the 1,001st stops with the limit’s message', async ({ page }) => {

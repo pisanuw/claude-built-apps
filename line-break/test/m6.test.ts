@@ -63,6 +63,8 @@ class FakeClasses implements ClassApi {
   full = false;
   down = false;
   preview = false;
+  /** Joins whose reply is lost: the member is made, and the page hears "unavailable". */
+  lostReplies = 0;
   calls: string[] = [];
   async info(code: string): Promise<ClassCall<{ name: string }>> {
     this.calls.push(`info ${code}`);
@@ -79,6 +81,10 @@ class FakeClasses implements ClassApi {
     if (this.full) return { kind: 'error', code: 'full' };
     if (this.taken.has(`${adjective}:${noun}`)) return { kind: 'error', code: 'name_taken' };
     this.members.set(hash, { adjective, noun });
+    if (this.lostReplies > 0) {
+      this.lostReplies--;
+      return { kind: 'unavailable' };
+    }
     return { kind: 'ok', value: { adjective, noun } };
   }
   async leave(code: string, hash: string): Promise<ClassCall<Record<string, never>>> {
@@ -464,7 +470,7 @@ describe('AC-70: the reveal in a class', () => {
     expect(STORED.browser).toContain('“Clear it” and “Delete my data” leave it');
     expect(STORED.classNote).toContain('“Clear it” and “Delete my data” on Your progress leave it, and you stay in the class');
     expect(STORED.classNote).toContain('someone else signs in here (then it is forgotten, and this browser gets a new device id)');
-    expect(STORED.classNote).toContain('a class joined here while nobody is signed in meanwhile gets a new device id first, unless this browser still keeps that person’s own sign-in');
+    expect(STORED.classNote).toContain('a class joined here while nobody is signed in meanwhile gets a new device id first. While this browser keeps a sign-in the game could not check just then (for example offline), the class link offers no Join until it can.');
     // The nearest case: no class, and the words name none.
     page?.app.destroy();
     page = mount('#/me');
@@ -691,7 +697,7 @@ describe('AC-70: the reveal in a class', () => {
     const keepSession = (b: ReturnType<typeof browser>, who: typeof ANN) =>
       b.storage.map.set('sb-auth-auth-token', JSON.stringify({ access_token: 'expired', refresh_token: 'r', expires_at: 1, user: { id: who.id, email: who.email } }));
 
-    it('R6.3-1: a member shown as nobody (their kept session unread) who joins their own class stays one member, with the same device id', async () => {
+    it('R6.3-1: a member shown as nobody (their kept session unread) is offered no Join, so no second member; their class is back with the session', async () => {
       const b = browser();
       b.open(ANN);
       await b.join();
@@ -701,25 +707,68 @@ describe('AC-70: the reveal in a class', () => {
       keepSession(b, ANN);
       const p2 = b.open(null);
       const id = p2.ctx.device.id();
-      await b.join();
+      await settle();
+      expect(document.querySelector('.class-join .note.unchecked')?.textContent).toContain(JOIN_TEXT.unchecked);
+      expect([...document.querySelectorAll('.class-join button')].map((x) => x.textContent)).toEqual(['Try again']);
+      const reload = vi.spyOn(meIo, 'reload').mockImplementation(() => undefined);
+      try {
+        control('Try again').click();
+        expect(reload).toHaveBeenCalledTimes(1);
+      } finally {
+        reload.mockRestore();
+      }
       expect(p2.ctx.device.id()).toBe(id);
+      expect(b.classes.members.size).toBe(1);
+      // The refresh works: Ann's class is shown, with her one member.
+      p2.ctx.cloud.setPerson(ANN);
+      await settle();
+      expect(document.body.textContent).toContain('You are in this class as');
       expect(b.classes.members.size).toBe(1);
     });
 
-    it('R6.3-1, the nearest cases: no kept session, or another person\'s kept session, still renews the device id before the join', async () => {
-      for (const kept of [null, BOB] as const) {
+    it('R6.3-1 (review): another person at the screen while that session is kept cannot join as its owner’s member; with no kept session the id is renewed', async () => {
+      for (const kept of [ANN, BOB] as const) {
         const b = browser();
         b.open(ANN);
         await b.join();
         page?.app.destroy();
-        if (kept) keepSession(b, kept);
-        const p2 = b.open(null);
-        const id = p2.ctx.device.id();
-        await b.join();
-        expect(p2.ctx.device.id()).not.toBe(id);
-        expect(b.classes.members.size).toBe(2);
+        keepSession(b, kept);
+        b.open(null);
+        await settle();
+        expect(document.body.textContent).toContain(JOIN_TEXT.unchecked);
+        expect(document.querySelector('.class-join button.primary')).toBeNull();
+        expect(b.classes.calls.filter((c) => c.startsWith('join'))).toHaveLength(1);
         page?.app.destroy();
       }
+      const b = browser();
+      b.open(ANN);
+      await b.join();
+      page?.app.destroy();
+      const p2 = b.open(null);
+      const id = p2.ctx.device.id();
+      await b.join();
+      expect(p2.ctx.device.id()).not.toBe(id);
+      expect(b.classes.members.size).toBe(2);
+    });
+
+    it('review: "Try again" after a join whose reply was lost joins with the same hash, so the server answers the one member it made', async () => {
+      const b = browser();
+      b.open(ANN);
+      await b.join();
+      page?.app.destroy();
+      const p2 = b.open(null);
+      b.classes.lostReplies = 1;
+      await b.join();
+      expect(document.body.textContent).toContain(JOIN_TEXT.unreachable);
+      const renewedId = p2.ctx.device.id();
+      expect(b.classes.members.size).toBe(2);
+      control('Try again').click();
+      await settle();
+      expect(p2.ctx.device.id()).toBe(renewedId);
+      expect(b.classes.members.size).toBe(2);
+      const joins = b.classes.calls.filter((c) => c.startsWith('join'));
+      expect(joins[1].split(' ')[2]).toBe(joins[2].split(' ')[2]);
+      expect(document.body.textContent).toContain('You are in this class as');
     });
 
     it('R6.2-1: a signed-out visitor after a real unseen end joins with a hash that is not the stale one; the note stays', async () => {
