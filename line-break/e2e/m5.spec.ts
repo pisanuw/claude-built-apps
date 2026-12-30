@@ -16,6 +16,9 @@ const isPhone = (name: string) => name === 'phone';
 const LOOKAHEAD_RULE = fs.readFileSync('test/rules/lookahead.rule', 'utf8');
 const LEVELS = RULE_PARAGRAPHS.map((p) => p.scoring);
 
+/** `k` declarations, each a name with a starting value. */
+const lets = (k: number) => Array.from({ length: k }, (_, i) => `let v${i} = 0;`).join(' ');
+
 /** Writes a rule into the editor (as a paste would). */
 async function writeRule(page: Page, source: string) {
   const area = page.getByLabel('Your rule');
@@ -55,6 +58,11 @@ test('AC-65: #/rules shows the editor with the starter and line numbers, the ref
   await page.keyboard.press('Control+Home');
   await page.keyboard.press('Tab');
   await expect(area).toBeFocused();
+  expect((await area.inputValue()).startsWith('  // Greedy')).toBe(true);
+  // R5.1-10: the indent is typed as the browser types, so undo takes it back; then Tab again.
+  await page.keyboard.press('Control+z');
+  await expect(area).toHaveValue(STARTER_RULE);
+  await page.keyboard.press('Tab');
   expect((await area.inputValue()).startsWith('  // Greedy')).toBe(true);
   // Escape, then Tab, leaves the editor for the next control.
   await page.keyboard.press('Escape');
@@ -140,6 +148,20 @@ test('AC-61, AC-66: a run stops at the step limit with its message, at the same 
   await expect(row.locator('td').nth(2)).toHaveText((STEP_LIMIT + 1).toLocaleString('en-US'));
 });
 
+test('AC-61 (R5.1-3): calls 1,000 deep run in the worker at the deepest nesting, and the 1,001st stops with the limit’s message', async ({ page }) => {
+  await page.goto('/#/rules');
+  // Each call inside 45 nested ifs; breakLines counts as the first call.
+  const rec = (k: number) =>
+    onLongest(`  return down(${k}, p);\n  function down(k, p) {\n${'    if (true) {\n'.repeat(45)}    if (k === 0) { return [${RULE_PARAGRAPHS[LONGEST].optimalAnswer.join(', ')}]; }\n    return down(k - 1, p);\n${'    }\n'.repeat(45)}  }`);
+  await writeRule(page, rec(998));
+  await page.getByRole('button', { name: 'Run' }).click();
+  await expect(page.locator('.run-status')).toHaveText('Done: 10 of 10 paragraphs allowed.', { timeout: 30_000 });
+  await writeRule(page, rec(999));
+  await page.getByRole('button', { name: 'Run' }).click();
+  await expect(page.locator('.run-status')).toHaveText('Done: 9 of 10 paragraphs allowed.', { timeout: 30_000 });
+  await expect(page.locator('table.results tbody tr').nth(LONGEST).locator('td.result')).toHaveText(/^Stopped: calls nested more than 1,000 deep \(line \d+\)\.$/);
+});
+
 test('AC-64: the interpreter’s steps per second in the worker and the reference rule’s time (printed, not asserted)', async ({ page }, info) => {
   test.skip(isPhone(info.project.name), 'measured once, on the desktop project');
   test.setTimeout(180_000);
@@ -178,12 +200,19 @@ test('AC-64: the interpreter’s steps per second in the worker and the referenc
     ['arrays', '  const a = [0, 1, 2, 3];\n  let k = 0;\n  while (true) {\n    a[k % 4] = a[(k + 1) % 4] + 1;\n    k++;\n  }'],
     ['p.line', '  let k = 0;\n  while (true) {\n    const l = p.line(k % p.n, p.n);\n    k = k + 1 + l.fitness * 0;\n  }'],
     ['calls', '  let k = 0;\n  while (true) {\n    k = next(k);\n  }\n  function next(v) {\n    return v + 1;\n  }'],
+    // R5.1-1's two kinds of heavy step: a block that clears 900 names at each entry, and a call that makes room for
+    // 900 local names; and a call of a function with 300 functions inside it (they cost nothing at a call).
+    ['block names', `  while (true) { continue; ${lets(900)} }`],
+    ['call locals', `  while (true) { f(); }\n  function f() {\n    if (false) { ${lets(900)} }\n    return 0;\n  }`],
+    ['inner functions', `  while (true) { f(); }\n  function f() {\n${Array.from({ length: 300 }, (_, i) => `    function g${i}() { return 0; }`).join('\n')}\n    return 0;\n  }`],
   ];
   const rates: number[] = [];
   for (const [name, body] of kinds) {
     const done = await runAndRead(onLongest(body));
     const m = done[longest];
-    expect(m.result.steps).toBe(STEP_LIMIT + 1);
+    // A block's or a call's names count together, so the stop can come a few hundred steps past the limit.
+    expect(m.result.steps).toBeGreaterThan(STEP_LIMIT);
+    expect(m.result.steps).toBeLessThanOrEqual(STEP_LIMIT + 1000);
     rates.push(m.result.steps / (m.ms / 1000));
     lines.push(`${name} loop: ${m.result.steps} steps in ${m.ms.toFixed(0)} ms on the longest paragraph (${(m.result.steps / m.ms / 1000).toFixed(1)} M steps/s)`);
   }

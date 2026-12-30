@@ -5,8 +5,8 @@
  * a call depth over 1,000, arrays over 200,000 elements in all, or a run-time error with its line.
  */
 import { describe, expect, it } from 'vitest';
-import { compileRule, RuleSyntaxError } from '../src/rules/language';
-import { runParagraph, runRule } from '../src/rules/run';
+import { compileRule, RuleStop, RuleSyntaxError, type CompiledRule } from '../src/rules/language';
+import { MAX_MESSAGE, runParagraph, runRule } from '../src/rules/run';
 import { MAX_ARRAY_ELEMENTS, MAX_CALL_DEPTH, STEP_LIMIT } from '../src/rules/limits';
 import { RULE_PARAGRAPHS } from '../src/levels/world4';
 import { STARTER_RULE } from '../src/rules/starter';
@@ -201,6 +201,28 @@ function fact(n) { if (n <= 1) { return 1; } return n * fact(n - 1); }`;
     expect(returns(body)).toEqual([]);
   });
 
+  it('array elements with compound assignment, ++ and --, and their stops (D-132: the write checks the index again)', () => {
+    const body = `  const a = [3, 1];
+  a[0] += 4;
+  a[1] *= 5;
+  const before = a[0]++;
+  const after = ++a[1];
+  a[1]--;
+  --a[0];
+  if (a[0] !== 7 || a[1] !== 5 || before !== 7 || after !== 6) { return [1]; }
+  return [];`;
+    expect(returns(body)).toEqual([]);
+    const at = (line: string) => runRule(`function breakLines(p) {\n  const a = [1, 2];\n  ${line}\n  return [];\n}`, [ONE_LINE], BIG)[0];
+    expect(at('a[a.length] += 1;')).toMatchObject({ kind: 'error', line: 3, message: 'Line 3: this has no value yet.' });
+    expect(at('a[a.length]++;')).toMatchObject({ kind: 'error', line: 3, message: 'Line 3: this has no value yet.' });
+    expect(at('const b = [[1]]; b[0]++;')).toMatchObject({ kind: 'error', line: 3, message: 'Line 3: ++ needs a number.' });
+    expect(at('a[0] -= [1];')).toMatchObject({ kind: 'error', line: 3, message: 'Line 3: - needs a number.' });
+    // The index was the length when checked; the value's own pop then shortened the array: no hole is made.
+    expect(at('a[2] = a.pop();')).toMatchObject({ kind: 'error', line: 3, message: 'Line 3: index 2 is outside the array (its length is 1).' });
+    expect(at('const x = a.width;')).toMatchObject({ kind: 'error', line: 3, message: 'Line 3: .width is only for p or a line.' });
+    expect(at('const x = a.n;')).toMatchObject({ kind: 'error', line: 3, message: 'Line 3: .n is only for p.' });
+  });
+
   it('the members of p and the fields of a line', () => {
     const body = `  const l = p.line(0, 5);
   const z = p.line(0, 0);
@@ -230,6 +252,110 @@ describe('AC-61: run-time stops, each with a plain message', () => {
     // breakLines, then f(k) down to f(0): k + 2 calls deep.
     expect(runRule(rec(MAX_CALL_DEPTH - 2), [ONE_LINE], BIG)[0]).toMatchObject({ ok: true });
     expect(runRule(rec(MAX_CALL_DEPTH - 1), [ONE_LINE], BIG)[0]).toMatchObject({ ok: false, kind: 'depth', line: 3, message: 'Stopped: calls nested more than 1,000 deep (line 3).' });
+  });
+
+  it('R5.1-3: the depth of 1,000 holds at the deepest nesting, on the interpreter’s own stack, not the browser’s', () => {
+    // Each call sits inside 45 nested ifs (MAX_NESTING allows about 100 levels of nesting in all).
+    const ifs = 45;
+    const rec = (k: number) =>
+      `function down(k, p) {\n${'  if (true) {\n'.repeat(ifs)}  if (k === 0) { return []; }\n  return down(k - 1, p);\n${'  }\n'.repeat(ifs)}}\nfunction breakLines(p) { return down(${k}, p); }`;
+    expect(runRule(rec(MAX_CALL_DEPTH - 2), [ONE_LINE], BIG)[0]).toMatchObject({ ok: true, answer: [] });
+    expect(runRule(rec(MAX_CALL_DEPTH - 1), [ONE_LINE], BIG)[0]).toMatchObject({ ok: false, kind: 'depth', message: `Stopped: calls nested more than 1,000 deep (line ${ifs + 3}).` });
+    // A memoized top-down program (hint 2 written as recursion) runs at every position of the longest paragraph.
+    const memo = `function best(p, memo, j) {
+  if (j === 0) { return 0; }
+  if (memo[j] !== -1) { return memo[j]; }
+  let b = Infinity;
+  for (let i = Math.max(0, j - 30); i < j; i++) {
+    const l = p.line(i, j);
+    if (l.allowed) { b = Math.min(b, best(p, memo, i) + l.demerits); }
+  }
+  memo[j] = b;
+  return b;
+}
+function breakLines(p) {
+  const memo = [];
+  for (let j = 0; j <= p.n; j++) { memo.push(-1); }
+  best(p, memo, p.n);
+  return [];
+}`;
+    const longest = RULE_PARAGRAPHS.reduce((a, b) => (b.scoring.words.length > a.scoring.words.length ? b : a)).scoring;
+    expect(runRule(memo, [{ ...longest, width: 10_000_000 }], BIG)[0]).toMatchObject({ ok: true });
+  });
+
+  it('R5.1-3: any other failure of the browser during a run (a RangeError) stops it with a plain message', () => {
+    class Failing extends RuleParagraph {
+      override line(): never {
+        throw new RangeError('Invalid array length');
+      }
+    }
+    const rule = compileRule('function breakLines(p) {\n  return p.line(0, 1);\n}');
+    let caught: unknown;
+    try {
+      rule.run(new Failing(ONE_LINE), BIG);
+    } catch (e) {
+      caught = e;
+    }
+    expect(caught).toBeInstanceOf(RuleStop);
+    expect(caught).toMatchObject({ kind: 'memory', message: 'Stopped: this browser ran out of room for the run.', steps: 4 });
+    // Anything else is not the rule's doing and is not hidden.
+    class Broken extends RuleParagraph {
+      override line(): never {
+        throw new TypeError('broken');
+      }
+    }
+    expect(() => rule.run(new Broken(ONE_LINE), BIG)).toThrow(TypeError);
+  });
+
+  it('R5.1-2: a stop’s message is cut to 300 characters on its way to the page, whatever made it', () => {
+    const long: CompiledRule = {
+      run: () => {
+        throw Object.assign(new RuleStop('error', 2, `Line 2: ${'x'.repeat(10_000)}`), { steps: 7 });
+      },
+    };
+    const r = runParagraph(long, LEVEL, BIG);
+    expect(r).toMatchObject({ ok: false, kind: 'error', line: 2, steps: 7 });
+    expect(r.ok ? '' : r.message).toHaveLength(MAX_MESSAGE);
+    expect(r.ok ? '' : r.message).toMatch(/^Line 2: x+…$/);
+  });
+
+  it('R5.1-1: a call counts one step for each local name it makes room for, and entering a block one for each name it declares', () => {
+    const lets = (k: number) => Array.from({ length: k }, (_, i) => `let v${i} = 0;`).join(' ');
+    const steps = (src: string) => runRule(src, [ONE_LINE], BIG)[0].steps;
+    // A function with 900 local names, called once, against one with 9; the lets sit in a block that never runs.
+    const call = (k: number) => `function f() {\n  if (false) { ${lets(k)} }\n  return 0;\n}\nfunction breakLines(p) { f(); return []; }`;
+    expect(steps(call(900)) - steps(call(9))).toBe(891);
+    // A loop body with 900 names, entered 10 times, against one with 9: the body leaves at once (continue). The
+    // names count at each entry, and once more at breakLines's call (they are its local names too).
+    const block = (k: number) => `function breakLines(p) {\n  for (let i = 0; i < 10; i++) { continue; ${lets(k)} }\n  return [];\n}`;
+    expect(steps(block(900)) - steps(block(9))).toBe(10 * 891 + 891);
+    // Functions declared inside a function cost nothing at a call: no closure is made for them (D-132).
+    const inner = (k: number) => `function f() {\n${Array.from({ length: k }, (_, i) => `  function g${i}() { return 0; }`).join('\n')}\n  return 0;\n}\nfunction breakLines(p) { f(); return []; }`;
+    expect(steps(inner(900))).toBe(steps(inner(9)));
+    // breakLines's own names count too.
+    expect(steps(`function breakLines(p) {\n  if (false) { ${lets(50)} }\n  return [];\n}`) - steps('function breakLines(p) {\n  if (false) { }\n  return [];\n}')).toBe(50);
+  });
+
+  it('R5.1-2: a message describes a rule’s value and never turns it into text, at once and short', () => {
+    // An array doubled 40 times: as text it would hold 2^40 zeros.
+    const doubled = (use: string) => `function breakLines(p) {\n  let a = [0];\n  for (let k = 0; k < 40; k++) { a = [a, a]; }\n  const b = [1];\n  ${use}\n  return [];\n}`;
+    const cases: [string, string][] = [
+      ['return p.line(a, 1);', 'Line 5: p.line(a list of 2, 1) needs whole numbers with 0 ≤ i < j ≤ p.n (p.n is 84), or p.line(0, 0).'],
+      ['const x = b[a];', 'Line 5: index a list of 2 is outside the array (its length is 1).'],
+      ['b[a] = 1;', 'Line 5: index a list of 2 is outside the array (its length is 1).'],
+      ['b[a] += 1;', 'Line 5: index a list of 2 is outside the array (its length is 1).'],
+      ['const x = b[p.line(0, 1)];', 'Line 5: index a line is outside the array (its length is 1).'],
+      ['const x = b[p];', 'Line 5: index p is outside the array (its length is 1).'],
+      ['const x = b[1 / 0 - 1 / 0];', 'Line 5: index not a number is outside the array (its length is 1).'],
+      ['const x = b[-1 / 0];', 'Line 5: index -Infinity is outside the array (its length is 1).'],
+      ['const x = p.line(1 / 0, 2);', 'Line 5: p.line(Infinity, 2) needs whole numbers with 0 ≤ i < j ≤ p.n (p.n is 84), or p.line(0, 0).'],
+      ['const x = p.line(true, 2);', 'Line 5: p.line(true, 2) needs whole numbers with 0 ≤ i < j ≤ p.n (p.n is 84), or p.line(0, 0).'],
+    ];
+    for (const [use, message] of cases) {
+      const r = runRule(doubled(use), [ONE_LINE], BIG)[0];
+      expect(r, use).toMatchObject({ ok: false, kind: 'error', line: 5, message });
+      expect(r.ok ? 0 : r.message.length, use).toBeLessThan(200);
+    }
   });
 
   it('stops at more than 200,000 array elements in all, and not at 200,000; pop gives one back', () => {
@@ -281,8 +407,9 @@ describe('AC-61: run-time stops, each with a plain message', () => {
   it('counts one step per syntax node evaluated, and the same program gives the same answer and steps every time', () => {
     // The return statement (1), the array literal (1) and its two numbers (2).
     expect(runRule('function breakLines(p) { return [5, 9]; }', [ONE_LINE], BIG)[0]).toMatchObject({ steps: 4 });
-    // let (1) and its 0 (1); the expression statement (1), the assignment (1), the binary + (1), x (1) and 1 (1).
-    expect(runRule('function breakLines(p) { let x = 0; x = x + 1; return [5, 9]; }', [ONE_LINE], BIG)[0].steps).toBe(4 + 2 + 5);
+    // let (1) and its 0 (1); the expression statement (1), the assignment (1), the binary + (1), x (1) and 1 (1); and
+    // the call's room for its one local name, x (1, R5.1-1).
+    expect(runRule('function breakLines(p) { let x = 0; x = x + 1; return [5, 9]; }', [ONE_LINE], BIG)[0].steps).toBe(4 + 2 + 5 + 1);
     const once = runRule(STARTER_RULE, RULE_PARAGRAPHS.map((p) => p.scoring), STEP_LIMIT);
     const again = runRule(STARTER_RULE, RULE_PARAGRAPHS.map((p) => p.scoring), STEP_LIMIT);
     expect(again).toEqual(once);

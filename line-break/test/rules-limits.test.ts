@@ -21,7 +21,7 @@ describe('AC-64: the step limit', () => {
       expect(STEP_LIMIT, RULE_PARAGRAPHS[i].id).toBeGreaterThanOrEqual(5 * x.steps);
     }
     // The steps the reference rule takes, pinned (they change only with the language or the paragraphs).
-    expect(r.map((x) => x.steps)).toEqual([41121, 35193, 37147, 53300, 61337, 77318, 108261, 83287, 103521, 104990]);
+    expect(r.map((x) => x.steps)).toEqual([43838, 37584, 39590, 56825, 65266, 82455, 114972, 88611, 110133, 111646]);
   });
 
   it('10 times the limit is at most 1,000,000,000, record_answer’s steps; the limit is never above 100,000,000 and is rounded down to 100,000', () => {

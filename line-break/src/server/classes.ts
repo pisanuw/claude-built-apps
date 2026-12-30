@@ -8,7 +8,7 @@
  *
  * A class answer is pending on the page until it is recorded or refused for good (S3-2): `class_recorded` is true for
  * `ok` (also with `added` false, an answer already stored), and false with `class_code` for `busy`, `full`, `limit` or
- * `not_member` (the member was removed, or the class deleted).
+ * `not_member` (the member was removed, or the class deleted). For World 4, `added` false is `same` (D-154).
  */
 
 /** The code of section 5: 8 characters from the 31-letter alphabet (no 0, 1, i, l or o). */
@@ -26,7 +26,7 @@ export interface ClassPart {
   readonly only: boolean;
 }
 
-export type ClassCode = 'busy' | 'full' | 'limit' | 'not_member';
+export type ClassCode = 'busy' | 'full' | 'limit' | 'not_member' | 'same';
 
 /** What a class store answers to a class answer: `record_class_answer`'s contract. */
 export type RecordClassResult = { readonly ok: true; readonly added: boolean } | { readonly ok: false; readonly error: string };
@@ -50,9 +50,13 @@ export function classPartOf(raw: Record<string, unknown>, fields: readonly strin
   return { part: { code, member, only: raw[CLASS_ONLY] === true }, rest };
 }
 
-/** `class_recorded` and `class_code` from the class store's answer; null for `bad_input` (the function's 400). */
-export function classOutcome(rec: RecordClassResult): { recorded: boolean; code?: ClassCode } | null | 'unknown' {
-  if (rec.ok) return { recorded: true };
+/**
+ * `class_recorded` and `class_code` from the class store's answer; null for `bad_input` (the function's 400). For a
+ * World 4 submission (`set`), an answer the class already holds is `same`, not recorded: the database keeps the steps
+ * first sent, so the new steps are not stored (D-135 and D-154). A level's first answer stays S3-2's: recorded.
+ */
+export function classOutcome(rec: RecordClassResult, set = false): { recorded: boolean; code?: ClassCode } | null | 'unknown' {
+  if (rec.ok) return set && !rec.added ? { recorded: false, code: 'same' } : { recorded: true };
   if (rec.error === 'busy' || rec.error === 'full' || rec.error === 'limit' || rec.error === 'not_member') return { recorded: false, code: rec.error };
   if (rec.error === 'bad_input') return null;
   return 'unknown';

@@ -62,6 +62,23 @@ describe('AC-66: the run in a worker', () => {
     expect(clock.pending).toBe(0);
   });
 
+  it('R5.1-12: the backstop runs from the worker’s start and between paragraphs: a worker that says nothing is ended too', () => {
+    const silent = setup();
+    expect(silent.clock.pending).toBe(1);
+    silent.clock.advance(BACKSTOP_MS - 1);
+    expect(silent.worker.terminated).toBe(false);
+    silent.clock.advance(1);
+    expect(silent.worker.terminated).toBe(true);
+    expect(silent.log).toEqual(['stopped null backstop']);
+    // After a paragraph's result, the next must start within the time as well.
+    const between = setup();
+    between.worker.say({ type: 'start', index: 0 });
+    between.worker.say(done(0));
+    between.clock.advance(BACKSTOP_MS);
+    expect(between.worker.terminated).toBe(true);
+    expect(between.log).toEqual(['start 0', 'result 0 7', 'stopped null backstop']);
+  });
+
   it('a shortened backstop works the same way (the page’s own setting)', () => {
     const { worker, clock, log } = setup(50);
     worker.say({ type: 'start', index: 4 });

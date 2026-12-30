@@ -214,8 +214,8 @@ export async function postAnswer(body: string, store: AnswerStore): Promise<Answ
 }
 
 /** Records a class member's answer; 'bad' for the database's `bad_input` (a 400). */
-async function recordForClass(store: AnswerStore, cls: ClassPart, key: string, answer: unknown, moves: number | null, steps: number | null): Promise<{ class_recorded: boolean; class_code?: ClassCode } | 'bad'> {
-  const r = classOutcome(await store.recordClass(cls.code, cls.member, key, answer, moves, steps));
+async function recordForClass(store: AnswerStore, cls: ClassPart, key: string, answer: unknown, moves: number | null, steps: number | null, set = false): Promise<{ class_recorded: boolean; class_code?: ClassCode } | 'bad'> {
+  const r = classOutcome(await store.recordClass(cls.code, cls.member, key, answer, moves, steps), set);
   if (r === null) return 'bad';
   if (r === 'unknown') throw new StoreUnavailable('record_class_answer: not the contract');
   return { class_recorded: r.recorded, ...(r.code ? { class_code: r.code } : {}) };
@@ -251,12 +251,16 @@ async function postSet(raw: Record<string, unknown>, fields: string[], cls: Clas
   let code: SetPostAnswer['code'];
   if (!cls?.only) {
     const rec = await store.recordSet(key as string, hash, answer as number[][], steps);
-    if (rec.ok) recorded = true;
+    // The database answers `added: false` for answers this hash already holds, and keeps the steps first sent: the new
+    // steps are not stored, so they are not called recorded (R5.1-4).
+    if (rec.ok && rec.added) recorded = true;
+    else if (rec.ok) code = 'same';
     else if (rec.error === 'busy' || rec.error === 'full' || rec.error === 'limit') code = rec.error;
     else if (rec.error === 'bad_input') return bad('bad_input');
     else throw new StoreUnavailable(`record_answer: ${rec.error}`);
   }
-  const forClass = cls ? await recordForClass(store, cls, key as string, answer, null, steps) : null;
+  // The class keeps one row for each (member, key, answer) too: the same ten settings it holds are `same` (D-154).
+  const forClass = cls ? await recordForClass(store, cls, key as string, answer, null, steps, true) : null;
   if (forClass === 'bad') return bad('bad_input');
   const h = await setHistogram(store, key as string);
   const mine = { total, steps };
@@ -267,7 +271,7 @@ async function postSet(raw: Record<string, unknown>, fields: string[], cls: Clas
     score: total,
     steps,
     betterThan: betterThan(total, h.scores),
-    place: placeOf(mine, h.results),
+    place: recorded ? placeOf(mine, h.results) : null,
     ...(cls && forClass ? { ...forClass, class: forClass.class_code === 'not_member' ? null : await classSetHistogram(store, cls.code, key as string) } : {}),
   };
   return { status: 200, body: out };

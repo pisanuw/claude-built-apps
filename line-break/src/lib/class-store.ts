@@ -38,6 +38,9 @@ export interface ClassBest {
   readonly key: string;
   readonly total: number;
   readonly steps: number;
+  /** The ten settings as sent (without p.n), and the variant they went as (D-135, D-154). */
+  readonly canon?: string;
+  readonly variant?: number;
 }
 
 export interface ClassNote {
@@ -82,7 +85,10 @@ export function parseNote(text: string | null): ClassNote | null {
       if (f) levels[k] = f;
     }
   const b = r.best as Record<string, unknown> | undefined;
-  const best = b && typeof b.key === 'string' && isInt(b.total, 0, Number.MAX_SAFE_INTEGER) && isInt(b.steps, 0, 1_000_000_000) ? { key: b.key, total: b.total, steps: b.steps } : undefined;
+  const best =
+    b && typeof b.key === 'string' && isInt(b.total, 0, Number.MAX_SAFE_INTEGER) && isInt(b.steps, 0, 1_000_000_000)
+      ? { key: b.key, total: b.total, steps: b.steps, ...(typeof b.canon === 'string' && isInt(b.variant, 0, 1023) ? { canon: b.canon, variant: b.variant } : {}) }
+      : undefined;
   return { code: r.code, name: r.name.slice(0, 60), adjective: r.adjective, noun: r.noun, hash: r.hash, levels, ...(best ? { best } : {}) };
 }
 

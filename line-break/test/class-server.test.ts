@@ -203,6 +203,28 @@ describe('AC-70: POST /api/answers for a class member, with a fake store', () =>
   });
 });
 
+describe('D-154: the same ten settings in the class with fewer steps (D-135 for the class)', () => {
+  it('the class says same for ten settings it holds, with the steps first sent kept; the variant ending a list with p.n is recorded', async () => {
+    const store = new MemoryStore();
+    store.addClass(CODE);
+    store.join(CODE, hash(50));
+    const body = { key: SET_KEY, answer: SET_OPT, steps: 700_000, hash: hash(1), class_code: CODE, member_hash: hash(50) };
+    expect(parse<SetPostAnswer>(await post(body, store))).toMatchObject({ recorded: true, class_recorded: true });
+    const again = parse<SetPostAnswer>(await post({ ...body, steps: 500_000, class_only: true }, store));
+    expect(again).toMatchObject({ recorded: false, class_recorded: false, class_code: 'same', class: { results: [{ steps: 700_000 }] } });
+    const variant = SET_OPT.map((a, i) => (i === 0 ? [...a, RULE_PARAGRAPHS[0].scoring.words.length] : a));
+    const next = parse<SetPostAnswer>(await post({ ...body, answer: variant, steps: 500_000, class_only: true }, store));
+    expect(next).toMatchObject({ class_recorded: true, class: { count: 1, results: [{ total: next.score, steps: 500_000 }] } });
+    expect(next.class_code).toBeUndefined();
+  });
+
+  it('a level’s first answer sent again stays S3-2’s: recorded, with no code', () => {
+    expect(classOutcome({ ok: true, added: false })).toEqual({ recorded: true });
+    expect(classOutcome({ ok: true, added: false }, true)).toEqual({ recorded: false, code: 'same' });
+    expect(classOutcome({ ok: true, added: true }, true)).toEqual({ recorded: true });
+  });
+});
+
 describe('AC-70: GET /api/answers with class=', () => {
   it('adds the class histogram, or class null with not_found; refuses a bad code and a second class', async () => {
     const store = new MemoryStore();
@@ -279,5 +301,9 @@ describe('AC-70: the handler with its live store against PGlite with 0001', () =
     expect(b).toMatchObject({ recorded: true, class_recorded: true, class: { kind: 'set', count: 1, results: [{ steps: 700_000, count: 1 }] } });
     const rows = await rest.d.su<{ steps: string; moves: number | null }>(`select steps, moves from ${S}.class_answers`);
     expect(rows.map((r) => [Number(r.steps), r.moves])).toEqual([[700_000, null]]);
+    // D-154: the same ten settings again are `same` in the class; their variant is stored with the fewer steps.
+    expect(parse<SetPostAnswer>(await post({ ...body, steps: 500_000, class_only: true }, live()))).toMatchObject({ class_recorded: false, class_code: 'same' });
+    const variant = SET_OPT.map((a, i) => (i === 0 ? [...a, RULE_PARAGRAPHS[0].scoring.words.length] : a));
+    expect(parse<SetPostAnswer>(await post({ ...body, answer: variant, steps: 500_000, class_only: true }, live()))).toMatchObject({ class_recorded: true, class: { count: 1, results: [{ steps: 500_000, count: 1 }] } });
   });
 });

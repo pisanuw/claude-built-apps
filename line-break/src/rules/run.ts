@@ -22,6 +22,10 @@ export type ParagraphResult =
 
 const numText = (n: number) => n.toLocaleString('en-US');
 
+/** The longest message a paragraph's result carries to the page; a longer one is cut (R5.1-2's second guard). */
+export const MAX_MESSAGE = 300;
+const clipped = (m: string) => (m.length > MAX_MESSAGE ? `${m.slice(0, MAX_MESSAGE - 1)}…` : m);
+
 /** A short description of a value a rule returned, for the message. */
 function shape(v: unknown): string {
   if (Array.isArray(v)) return `a list of ${v.length}`;
@@ -45,7 +49,7 @@ export function runParagraph(rule: CompiledRule, level: PenaltyLevel, limit: num
   try {
     ({ value, steps } = rule.run(p, limit));
   } catch (e) {
-    if (e instanceof RuleStop) return { ok: false, kind: e.kind, message: e.message, steps: (e as RuleStop & { steps?: number }).steps ?? 0, line: e.line };
+    if (e instanceof RuleStop) return { ok: false, kind: e.kind, message: clipped(e.message), steps: (e as RuleStop & { steps?: number }).steps ?? 0, line: e.line };
     throw e;
   }
   const bad = (): ParagraphResult => ({

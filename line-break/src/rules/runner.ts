@@ -60,6 +60,9 @@ export class RuleRun {
     this.backstopMs = opts.backstopMs ?? BACKSTOP_MS;
     const w = (opts.worker ?? makeWorker)();
     this.worker = w;
+    // The backstop runs from the start and between paragraphs too: a worker that never says it started, or stops
+    // answering after a paragraph, is ended as well (R5.1-12).
+    this.arm();
     w.addEventListener('message', (e: MessageEvent<WorkerMessage>) => this.onMessage(e.data));
     w.addEventListener('error', () => this.end('fault'));
     w.postMessage({ type: 'run', source, paragraphs, limit: opts.limit ?? STEP_LIMIT });
@@ -68,6 +71,12 @@ export class RuleRun {
   /** Whether the run is still going. */
   get running(): boolean {
     return !this.over;
+  }
+
+  /** (Re)starts the backstop's time. */
+  private arm(): void {
+    this.clearTimer();
+    this.timer = this.clock.setTimeout(() => this.end('backstop'), this.backstopMs);
   }
 
   private clearTimer(): void {
@@ -87,13 +96,12 @@ export class RuleRun {
         return;
       case 'start':
         this.current = m.index;
-        this.clearTimer();
-        this.timer = this.clock.setTimeout(() => this.end('backstop'), this.backstopMs);
+        this.arm();
         this.events.start(m.index);
         return;
       case 'done':
-        this.clearTimer();
         this.current = null;
+        this.arm();
         this.events.result(m.index, m.result);
         return;
       case 'end':

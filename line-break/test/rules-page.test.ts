@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { all, control, FakeApi, FakeStorage, flush, go, key, mount, type Page } from './helpers/page';
 import { FakeServer } from './helpers/account';
 import { FakeClock, FakeWorker } from './helpers/rules';
-import { indent, RULES_TEXT, runDeps } from '../src/ui/rules';
+import { indent, RULES_TEXT, runDeps, withVariant } from '../src/ui/rules';
 import { mountLazyRules } from '../src/ui/app';
 import { STARTER_RULE } from '../src/rules/starter';
 import { STEP_LIMIT } from '../src/rules/limits';
@@ -22,7 +22,7 @@ import type { SetHistogram, SetPostAnswer } from '../src/lib/answers-api';
 import { greedy } from '../src/core/penalties';
 import { binsOf } from '../src/core/histogram';
 import { STORED } from '../src/ui/about';
-import { SET_TEXT } from '../src/ui/set-histogram';
+import { CLASS_SET_TEXT, SET_TEXT } from '../src/ui/set-histogram';
 
 const ANN = { id: '00000000-0000-4000-8000-0000000000aa', email: 'ann@example.com', name: 'Ann' };
 const BOB = { id: '00000000-0000-4000-8000-0000000000bb', email: 'bob@example.com', name: 'Bob' };
@@ -163,7 +163,7 @@ describe('AC-29 and AC-65: the screen', () => {
     expect(label?.textContent).toBe('Your rule');
     expect(area().value).toBe(STARTER_RULE);
     expect(area().getAttribute('aria-describedby')).toBe('rule-keys');
-    expect(document.getElementById('rule-keys')?.textContent).toBe('Tab indents. To leave the editor, press Escape, then Tab.');
+    expect(document.getElementById('rule-keys')?.textContent).toBe('Tab indents, and Enter keeps the line’s indentation. To leave the editor, press Escape, then Tab.');
     expect(document.querySelector('.gutter')?.textContent).toBe(Array.from({ length: STARTER_RULE.split('\n').length }, (_, i) => i + 1).join('\n'));
     expect(document.querySelector('.gutter')?.getAttribute('aria-hidden')).toBe('true');
     const hints = all('details.hint');
@@ -378,6 +378,107 @@ describe('AC-66: Run, the table, Stop and the backstop', () => {
   });
 });
 
+describe('Fix round 1: the editor, the end of a run, Reset and Submit (R5.1-10, R5.1-12, Manager’s observations 1, 5, 6, 7)', () => {
+  it('R5.1-10: Tab and Shift+Tab insert as typing does (execCommand, which keeps undo), and fall back where it is missing', async () => {
+    page = mount('#/rules');
+    await loaded();
+    type('ab\n  cd');
+    const typed: string[] = [];
+    const doc = document as unknown as { execCommand: (cmd: string, ui: boolean, text: string) => boolean };
+    const before = doc.execCommand;
+    doc.execCommand = (cmd, _ui, text) => {
+      typed.push(`${cmd}:${JSON.stringify(text)}`);
+      area().setRangeText(text, area().selectionStart, area().selectionEnd, 'end');
+      return true;
+    };
+    try {
+      area().setSelectionRange(0, 0);
+      indent(area(), false);
+      expect(area().value).toBe('  ab\n  cd');
+      area().setSelectionRange(area().value.length, area().value.length);
+      indent(area(), true);
+      expect(area().value).toBe('  ab\ncd');
+      // Nothing to take back: nothing is typed.
+      indent(area(), true);
+      expect(typed).toEqual(['insertText:"  "', 'insertText:"cd"']);
+    } finally {
+      doc.execCommand = before;
+    }
+  });
+
+  it('observation 7: Enter keeps the line’s indentation; with Shift or another key it is the browser’s own', async () => {
+    page = mount('#/rules');
+    await loaded();
+    type('function f() {\n    return 1;');
+    area().setSelectionRange(area().value.length, area().value.length);
+    const enter = (opts: KeyboardEventInit = {}) => {
+      const e = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...opts });
+      area().dispatchEvent(e);
+      return e.defaultPrevented;
+    };
+    expect(enter()).toBe(true);
+    expect(area().value).toBe('function f() {\n    return 1;\n    ');
+    expect(page.storage.map.get(RULE_KEY)).toContain('return 1;\\n    ');
+    expect(document.querySelector('.gutter')?.textContent).toBe('1\n2\n3');
+    expect(enter({ shiftKey: true })).toBe(false);
+    expect(enter({ ctrlKey: true })).toBe(false);
+  });
+
+  it('observation 1: when a run ends with the focus on Stop, the focus goes to Run; observation 5: Reset does nothing during a run', async () => {
+    page = mount('#/rules');
+    await loaded();
+    control('Run').click();
+    expect(document.activeElement).toBe(control('Stop'));
+    control('Reset to the starter').click();
+    expect(document.querySelector('.world4 .confirm')?.hasAttribute('hidden')).toBe(true);
+    const w = workers[0];
+    for (let i = 0; i < 10; i++) {
+      w.say({ type: 'start', index: i });
+      w.say({ type: 'done', index: i, result: okResult(i, true), ms: 1 });
+    }
+    w.say({ type: 'end' });
+    expect(document.activeElement).toBe(control('Run'));
+    // Focus elsewhere is left alone.
+    control('Run').click();
+    area().focus();
+    workers[1].fail();
+    expect(document.activeElement).toBe(area());
+    control('Reset to the starter').click();
+    expect(document.querySelector('.world4 .confirm')?.hasAttribute('hidden')).toBe(false);
+  });
+
+  it('observation 6: an edit after a run holds Submit until the rule is run again, and says so', async () => {
+    page = mount('#/rules', new FakeStorage(), new FakeApi());
+    await loaded();
+    await runAll((i) => okResult(i, true));
+    expect(control('Submit').getAttribute('aria-disabled')).toBe('false');
+    type(`${area().value}// changed\n`);
+    expect(control('Submit').getAttribute('aria-disabled')).toBe('true');
+    expect(document.querySelector('.submit-note')?.textContent).toBe(RULES_TEXT.submitStale);
+    control('Submit').click();
+    expect((page.api as FakeApi).submits).toHaveLength(0);
+    // Back to the rule that ran: Submit is offered again; a new run of the new rule too.
+    type(area().value.replace('// changed\n', ''));
+    expect(control('Submit').getAttribute('aria-disabled')).toBe('false');
+    type(`${area().value}// changed\n`);
+    await runAll((i) => okResult(i, true));
+    expect(control('Submit').getAttribute('aria-disabled')).toBe('false');
+    control('Reset to the starter').click();
+    control('Yes, use the starter').click();
+    expect(document.querySelector('.submit-note')?.textContent).toBe(RULES_TEXT.submitStale);
+  });
+
+  it('R5.1-12: a worker that never starts is ended after 10 seconds, with words that say so', async () => {
+    page = mount('#/rules');
+    await loaded();
+    control('Run').click();
+    clock.advance(10_000);
+    expect(workers[0].terminated).toBe(true);
+    expect(document.querySelector('.run-status')?.textContent).toBe(RULES_TEXT.noStart);
+    expect(all('table.results tbody td.result').map((c) => c.textContent)).toEqual(Array(10).fill('Not run'));
+  });
+});
+
 describe('AC-67: Submit', () => {
   const histogram = (over: Partial<SetHistogram> = {}): SetHistogram => {
     const scores = [{ score: SET_OPTIMUM, count: 2 }, { score: SET_GREEDY, count: 3 }];
@@ -403,7 +504,8 @@ describe('AC-67: Submit', () => {
     expect(box.querySelector('.hist-facts')?.textContent).toBe('Your place: 2 of 6 (by total demerits, then steps) · Better than 50% of players · 6 players counted');
     expect(box.textContent).toContain(SET_TEXT.stepsNote);
     expect(box.querySelectorAll('.score-bars li.you')).toHaveLength(1);
-    expect(JSON.parse(page.storage.map.get(RECORDED_KEY) ?? 'null')).toEqual({ key: SET_KEY, hash: page.ctx.device.hashFor(SET_KEY), total: SET_OPTIMUM, steps: 10_000, optimal: true });
+    const OPT_TEXT = JSON.stringify(RULE_PARAGRAPHS.map((p) => [...p.optimalAnswer]));
+    expect(JSON.parse(page.storage.map.get(RECORDED_KEY) ?? 'null')).toEqual({ key: SET_KEY, hash: page.ctx.device.hashFor(SET_KEY), total: SET_OPTIMUM, steps: 10_000, optimal: true, canon: OPT_TEXT, variant: 0 });
     // The same result again: not posted; the recorded best's place is read and shown.
     api.autoSet = { get: { kind: 'ok', body: histogram({ omitted: 3, drawn: 5 }) } };
     control('Submit').click();
@@ -417,13 +519,63 @@ describe('AC-67: Submit', () => {
     control('Submit').click();
     await flush();
     expect(api.submits).toHaveLength(1);
-    // Equal demerits with fewer steps is better: posted.
+    // Equal demerits with fewer steps is better: posted, as the next variant of the same settings (R5.1-4): the first
+    // paragraph's list ends with p.n, which the server drops before scoring.
     await runAll((i) => okResult(i, true, 999));
     api.autoSet = { post: { kind: 'ok', body: posted(histogram(), { steps: 9_990 }) } };
     control('Submit').click();
     await flush();
     expect(api.submits).toHaveLength(2);
     expect(api.submits[1].steps).toBe(9_990);
+    expect(api.submits[1].answer).toEqual(withVariant(RULE_PARAGRAPHS.map((p) => p.optimalAnswer), 1));
+    expect(api.submits[1].answer[0].at(-1)).toBe(RULE_PARAGRAPHS[0].scoring.words.length);
+    expect(JSON.parse(page.storage.map.get(RECORDED_KEY) ?? 'null')).toMatchObject({ steps: 9_990, canon: OPT_TEXT, variant: 1 });
+  });
+
+  it('R5.1-4: an answer the hash already holds is not kept as the best; the page sends the next variant, and says so if none is taken', async () => {
+    const api = new FakeApi();
+    page = mount('#/rules', new FakeStorage(), api);
+    await loaded();
+    await runAll((i) => okResult(i, true, 1000));
+    // The server holds variants 0 and 1 already (another session of this browser sent them): two answers "same".
+    api.autoSet = null;
+    control('Submit').click();
+    await flush();
+    api.answer({ kind: 'ok', body: posted(histogram(), { recorded: false, code: 'same', place: null }) });
+    await flush();
+    api.answer({ kind: 'ok', body: posted(histogram(), { recorded: false, code: 'same', place: null }) });
+    await flush();
+    expect(page.storage.map.get(RECORDED_KEY)).toBeUndefined();
+    expect(document.querySelector('.set-histogram')).toBeNull();
+    api.answer({ kind: 'ok', body: posted(histogram(), { steps: 10_000 }) });
+    await flush();
+    expect(api.submits.map((b) => b.answer)).toEqual([0, 1, 2].map((v) => withVariant(RULE_PARAGRAPHS.map((p) => p.optimalAnswer), v)));
+    expect(JSON.parse(page.storage.map.get(RECORDED_KEY) ?? 'null')).toMatchObject({ steps: 10_000, variant: 2 });
+    expect(document.querySelector('.set-histogram .hist-facts')?.textContent).toContain('Your place');
+    // Every variant taken (the server says "same" 21 times): no best kept, and the words say why.
+    page.storage.map.delete(RECORDED_KEY);
+    api.autoSet = { post: { kind: 'ok', body: posted(histogram(), { recorded: false, code: 'same', place: null }) } };
+    control('Submit').click();
+    for (let k = 0; k < 30; k++) await flush();
+    expect(api.submits).toHaveLength(3 + 22);
+    expect(page.storage.map.get(RECORDED_KEY)).toBeUndefined();
+    expect(document.querySelector('.set-histogram .hist-note')?.textContent).toBe(SET_TEXT.same);
+    expect(document.querySelector('.set-histogram .hist-facts')?.textContent).not.toContain('Your place');
+  });
+
+  it('observation 3: World 4’s histogram groups its digits, in the bars, the table and the steps chart', async () => {
+    const api = new FakeApi();
+    page = mount('#/rules', new FakeStorage(), api);
+    await loaded();
+    await runAll((i) => okResult(i, true, 100_000));
+    api.autoSet = { post: { kind: 'ok', body: posted(histogram(), { steps: 1_000_000 }) } };
+    control('Submit').click();
+    await flush();
+    const labels = all('.set-histogram .score-bars .range').map((e) => e.textContent);
+    expect(labels[0]).toBe(SET_OPTIMUM.toLocaleString('en-US'));
+    expect(labels.every((l) => !/\d{4}/.test(l ?? ''))).toBe(true);
+    expect(all('.set-histogram .bins-table th[scope="row"]').every((e) => !/\d{4}/.test(e.textContent ?? ''))).toBe(true);
+    expect(all('.set-histogram .move-bars .range').map((e) => e.textContent)).toContain('1,000,000');
   });
 
   it('“limit”, “full” and “busy” are said with the criterion’s words; after “busy”, Submit sends it again', async () => {
@@ -546,7 +698,7 @@ describe('AC-65 and S3-3: the rule in the account, and a change of person', () =
     expect(document.querySelector('.rule-account .offer')?.textContent).toContain(RULES_TEXT.offer);
     // The signed-out copy moved to Ann's copy (with the offer), and the account was not written.
     expect(storage.map.has(RULE_KEY)).toBe(false);
-    expect(JSON.parse(storage.map.get(ruleKey(ANN.id)) ?? 'null')).toEqual({ source: 'function breakLines(p) {\n  return [1];\n}\n', offer: MINE });
+    expect(JSON.parse(storage.map.get(ruleKey(ANN.id)) ?? 'null')).toEqual({ source: 'function breakLines(p) {\n  return [1];\n}\n', held: 'function breakLines(p) {\n  return [1];\n}\n', offer: MINE, offerWhy: 'before' });
     expect(s.rules.calls).toEqual([`load ${ANN.id}`]);
     control('Use this browser’s rule').click();
     await flush();
@@ -675,6 +827,41 @@ describe('AC-65 and S3-3: the rule in the account, and a change of person', () =
     expect(s.server.rules.has(ANN.id)).toBe(false);
   });
 
+  it('R5.1-6: Run while the account’s rule is loading saves nothing; R5.1-7: "Delete my data" waits for a save already out', async () => {
+    const s = signedPage('#/rules');
+    s.server.rules.set(ANN.id, 'function breakLines(p) {\n  return [7];\n}\n');
+    page = s.p;
+    s.rules.holding = true;
+    s.sign(ANN);
+    await loaded();
+    type(MINE);
+    control('Run').click();
+    area().dispatchEvent(new Event('change'));
+    await flush();
+    expect(s.rules.calls).toEqual([`load ${ANN.id}`]);
+    s.rules.holding = false;
+    s.rules.release();
+    await flush();
+    expect(s.server.rules.get(ANN.id)).toBe('function breakLines(p) {\n  return [7];\n}\n');
+    expect(document.querySelector('.rule-account .offer')?.textContent).toContain(RULES_TEXT.offerUnsaved);
+    // A save held on the network when "Delete my data" is pressed: the delete waits for it, so the row stays deleted.
+    control('Keep my account’s rule').click();
+    type(MINE);
+    s.rules.holding = true;
+    area().dispatchEvent(new Event('change'));
+    go('#/me');
+    control('Delete my data').click();
+    control('Yes, delete my data').click();
+    await flush();
+    expect(s.server.calls).not.toContain('delete');
+    s.rules.holding = false;
+    s.rules.release();
+    for (let k = 0; k < 10; k++) await flush();
+    expect(s.server.calls).toContain('delete');
+    expect(s.server.rules.has(ANN.id)).toBe(false);
+    expect(document.body.textContent).toContain('1 saved rule');
+  });
+
   it('`#/about` covers the rule in this browser, in the account, and World 4’s results', () => {
     page = mount('#/about');
     const text = document.body.textContent ?? '';
@@ -689,14 +876,15 @@ describe('AC-65 and S3-3: the rule in the account, and a change of person', () =
 
 describe('AC-70: a World 4 result in a class', () => {
   const CODE = 'abcdefgh';
+  const OPT_CANON = JSON.stringify(RULE_PARAGRAPHS.map((p) => [...p.optimalAnswer]));
   const NOTE = { code: CODE, name: 'Period 3', adjective: 1, noun: 2, hash: 'e'.repeat(64), levels: {} };
   const histogram = (over: Partial<SetHistogram> = {}): SetHistogram => {
     const scores = [{ score: SET_OPTIMUM, count: 1 }, { score: SET_GREEDY, count: 2 }];
     return { kind: 'set', optimum: SET_OPTIMUM, greedy: SET_GREEDY, bins: binsOf(SET_OPTIMUM, SET_GREEDY, scores), scores, results: [{ total: SET_OPTIMUM, steps: 500, count: 1 }, { total: SET_GREEDY, steps: 30, count: 2 }], count: 3, optimalSteps: [], omitted: 0, drawn: 3, ...over };
   };
   const posted = (over: Partial<SetPostAnswer> = {}): SetPostAnswer => ({ ...histogram(), recorded: true, score: SET_OPTIMUM, steps: 10_000, betterThan: 60, place: 2, class_recorded: true, class: histogram({ count: 1, scores: [{ score: SET_OPTIMUM, count: 1 }], results: [{ total: SET_OPTIMUM, steps: 10_000, count: 1 }] }), ...over });
-  async function inClass(storage = new FakeStorage()) {
-    storage.map.set('line-break:class', JSON.stringify(NOTE));
+  async function inClass(storage = new FakeStorage(), note: object = NOTE) {
+    storage.map.set('line-break:class', JSON.stringify(note));
     const api = new FakeApi();
     page = mount('#/rules', storage, api);
     await loaded();
@@ -711,9 +899,35 @@ describe('AC-70: a World 4 result in a class', () => {
     await flush();
     expect(api.submitClasses).toEqual([{ code: CODE, member: NOTE.hash, only: false }]);
     expect(document.querySelector('.class-histogram h3')?.textContent).toBe('Your class');
-    expect(JSON.parse(storage.map.get('line-break:class') ?? 'null').best).toEqual({ key: SET_KEY, total: SET_OPTIMUM, steps: 10_000 });
+    expect(JSON.parse(storage.map.get('line-break:class') ?? 'null').best).toEqual({ key: SET_KEY, total: SET_OPTIMUM, steps: 10_000, canon: OPT_CANON, variant: 0 });
     expect(control('Share')).toBeTruthy();
     expect(control('Save picture')).toBeTruthy();
+  });
+
+  it('D-154: the same ten settings with fewer steps go to the class as the next variant; a class "same" sends the next one for the class alone', async () => {
+    const storage = new FakeStorage();
+    const { api } = await inClass(storage, { ...NOTE, best: { key: SET_KEY, total: SET_OPTIMUM, steps: 10_000, canon: OPT_CANON, variant: 0 } });
+    await runAll((i) => okResult(i, true, 999));
+    api.autoSet = null;
+    control('Submit').click();
+    await flush();
+    // Everyone records variant 1; the class already holds it (another session): "same".
+    api.answer({ kind: 'ok', body: posted({ steps: 9_990, class_recorded: false, class_code: 'same' }) });
+    await flush();
+    api.answer({ kind: 'ok', body: posted({ steps: 9_990, recorded: false }) });
+    await flush();
+    const opt = RULE_PARAGRAPHS.map((p) => p.optimalAnswer);
+    expect(api.submits.map((b) => b.answer)).toEqual([withVariant(opt, 1), withVariant(opt, 2)]);
+    expect(api.submitClasses).toEqual([{ code: CODE, member: NOTE.hash, only: false }, { code: CODE, member: NOTE.hash, only: true }]);
+    expect(JSON.parse(storage.map.get('line-break:class') ?? 'null').best).toEqual({ key: SET_KEY, total: SET_OPTIMUM, steps: 9_990, canon: OPT_CANON, variant: 2 });
+    expect(JSON.parse(storage.map.get(RECORDED_KEY) ?? 'null')).toMatchObject({ steps: 9_990, variant: 1 });
+    // Every variant held in the class: the class's words say so, and its best is not changed.
+    api.autoSet = { post: { kind: 'ok', body: posted({ steps: 9_000, recorded: false, class_recorded: false, class_code: 'same' }) } };
+    await runAll((i) => okResult(i, true, 900));
+    control('Submit').click();
+    for (let k = 0; k < 30; k++) await flush();
+    expect(document.querySelector('.class-histogram')?.textContent).toContain(CLASS_SET_TEXT.same);
+    expect(JSON.parse(storage.map.get('line-break:class') ?? 'null').best).toMatchObject({ steps: 9_990, variant: 2 });
   });
 
   it('a result that beats only the class’s best goes to the class alone (class_only); one that beats neither is not posted', async () => {

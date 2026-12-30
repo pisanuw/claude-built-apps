@@ -3,7 +3,7 @@
  * submissions), binned as AC-16 with the ten optima and the ten greedy totals summed; the player's place, ordered by
  * demerits and then steps; and, among optimal totals, the steps. Only these words are shown, never the server's.
  */
-import { binsOf, rangeText } from '../core/histogram';
+import { binsOf, rangeTextWith } from '../core/histogram';
 import type { SetHistogram } from '../server/sets';
 import { placeOf } from '../server/sets';
 import { bars, moveBuckets } from './histogram';
@@ -15,6 +15,7 @@ export const SET_TEXT = {
   busy: 'Your setting is not counted yet; it will be sent again.',
   full: 'World 4 has as many results as it can hold. Your result still counts for you.',
   limit: 'World 4 has counted 20 of your results; this one is not counted.',
+  same: 'These ten settings are already counted for this browser, with the steps first sent; this run’s steps are not counted.',
 } as const;
 
 /** The class's World 4 histogram beside everyone's (AC-70): its own words. */
@@ -24,9 +25,10 @@ export const CLASS_SET_TEXT = {
   busy: 'Your result is not counted in your class yet; Submit sends it again.',
   full: 'Your class has as many results as it can hold. Your result still counts for you.',
   limit: 'Your class has counted 20 of your results; this one is not counted.',
+  same: 'These ten settings are already counted in your class, with the steps first sent; this run’s steps are not counted there.',
 } as const;
 
-export type SetNote = 'busy' | 'full' | 'limit';
+export type SetNote = 'busy' | 'full' | 'limit' | 'same';
 
 const num = (n: number) => n.toLocaleString('en-US');
 const plural = (n: number, one: string, many = `${one}s`) => `${num(n)} ${n === 1 ? one : many}`;
@@ -71,21 +73,21 @@ export function renderSetHistogram(hist: SetHistogram, you: { total: number; ste
     facts,
     h('figure', { class: 'hist-chart' },
       h('figcaption', {}, 'Total demerits of each player’s best result, lowest (best) first'),
-      bars(bins.map((b) => ({ label: rangeText(b), count: b.count, you: b.index === youBin })), 'score-bars'),
-      h('ul', { class: 'sr-only' }, ...bins.map((b) => h('li', {}, `Total ${rangeText(b)}: ${plural(b.count, 'player')}${b.index === youBin ? ', you' : ''}`))),
+      bars(bins.map((b) => ({ label: rangeTextWith(b, num), count: b.count, you: b.index === youBin })), 'score-bars'),
+      h('ul', { class: 'sr-only' }, ...bins.map((b) => h('li', {}, `Total ${rangeTextWith(b, num)}: ${plural(b.count, 'player')}${b.index === youBin ? ', you' : ''}`))),
     ),
     h('details', { class: 'hist-table' },
       h('summary', {}, 'The same numbers as a table'),
       h('table', { class: 'bins-table' },
         h('caption', {}, 'Total demerits of each player’s best result'),
         h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Total'), h('th', { scope: 'col' }, 'Players'), h('th', { scope: 'col' }, 'Yours'))),
-        h('tbody', {}, ...bins.map((b) => h('tr', { class: b.index === youBin ? 'you' : '' }, h('th', { scope: 'row' }, rangeText(b)), h('td', {}, String(b.count)), h('td', {}, b.index === youBin ? 'You' : '')))),
+        h('tbody', {}, ...bins.map((b) => h('tr', { class: b.index === youBin ? 'you' : '' }, h('th', { scope: 'row' }, rangeTextWith(b, num)), h('td', {}, num(b.count)), h('td', {}, b.index === youBin ? 'You' : '')))),
       ),
     ),
   );
   const steps = results.filter((r) => r.total === hist.optimum).map((r) => ({ moves: r.steps, count: r.count }));
   if (steps.length) {
-    const buckets = moveBuckets(steps);
+    const buckets = moveBuckets(steps, num);
     box.append(
       h('figure', { class: 'moves-chart' },
         h('figcaption', {}, 'Steps of the optimal results, fewest first.'),

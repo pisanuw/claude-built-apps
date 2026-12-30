@@ -65,13 +65,25 @@ export interface SetPostAnswer extends SetHistogram {
   /** A class member's submission (AC-70): whether the class recorded it (S3-2). */
   readonly class_recorded?: boolean;
   readonly recorded: boolean;
-  readonly code?: 'busy' | 'full' | 'limit';
+  /**
+   * Why it was not recorded: the database's `busy`, `full` or `limit`, or `same` when this hash already holds these
+   * very answers (with the steps first sent): the database keeps one row for an answer (R5.1-4).
+   */
+  readonly code?: 'busy' | 'full' | 'limit' | 'same';
   /** The total the server computed, and the steps sent. */
   readonly score: number;
   readonly steps: number;
   readonly betterThan: number;
-  /** 1 + the players whose best is better (lower total, or the same total with fewer steps). */
-  readonly place: number;
+  /** 1 + the players whose best is better (lower total, or the same total with fewer steps); null when not recorded. */
+  readonly place: number | null;
+}
+
+/**
+ * A paragraph's answer without a last `p.n` (AC-62: an answer may end with it or not). The page ends some of the ten
+ * with `p.n` to send the same settings again as a different answer, so that fewer steps can be recorded (R5.1-4).
+ */
+export function withoutEnd(answer: unknown, n: number): unknown {
+  return Array.isArray(answer) && answer.length > 0 && answer[answer.length - 1] === n ? answer.slice(0, -1) : answer;
 }
 
 /** The ten answers' total, or null when they are not ten allowed answers to the ten paragraphs. */
@@ -79,7 +91,8 @@ export function setTotal(answer: unknown): number | null {
   if (!Array.isArray(answer) || answer.length !== RULE_PARAGRAPHS.length) return null;
   let total = 0;
   for (let i = 0; i < RULE_PARAGRAPHS.length; i++) {
-    const s = score(RULE_PARAGRAPHS[i].scoring, answer[i]);
+    const level = RULE_PARAGRAPHS[i].scoring;
+    const s = score(level, withoutEnd(answer[i], level.words.length));
     if (!s.ok) return null;
     total += s.total;
   }

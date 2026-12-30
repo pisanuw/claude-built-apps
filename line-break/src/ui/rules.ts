@@ -29,11 +29,12 @@ const num = (n: number) => n.toLocaleString('en-US');
 
 export const RULES_TEXT = {
   intro: 'Write a small program, breakLines(p), that sets ten paragraphs on its own. It starts as greedy filling; make it find the best setting, with as few steps as you can.',
-  keys: 'Tab indents. To leave the editor, press Escape, then Tab.',
+  keys: 'Tab indents, and Enter keeps the line’s indentation. To leave the editor, press Escape, then Tab.',
   loading: 'Loading your saved rule from your account.',
-  unloaded: 'Your saved rule could not be loaded from your account.',
+  unloaded: 'Your saved rule could not be loaded from your account. Your rule is kept in this browser, and nothing is saved to your account until it loads.',
   unsaved: 'Your rule is not saved to your account yet.',
   offer: 'This browser has a rule written before you signed in. Your account’s rule is shown.',
+  offerUnsaved: 'This browser has a version of your rule that is not saved in your account. Your account’s rule is shown.',
   resetWhat: 'Replace your rule with the greedy starter? Your rule is not kept anywhere else.',
   notRun: 'Not run',
   stoppedHere: 'The run was stopped on this device: this paragraph took more than 10 seconds. No score.',
@@ -41,6 +42,8 @@ export const RULES_TEXT = {
   fault: 'The run failed in this browser. No score.',
   empty: 'Press Run to set the ten paragraphs with your rule.',
   submitNeeds: 'Submit needs a run with all ten paragraphs allowed.',
+  submitStale: 'Your rule has changed since this run. Run it again to submit it.',
+  noStart: 'The run was stopped on this device: it did not start within 10 seconds. No score.',
   notBetter: 'This run does not beat your recorded best, so it is not sent.',
   unavailable: "Other players' results are not available right now.",
   changed: 'World 4 has changed. Reload the page to get the new one.',
@@ -64,14 +67,57 @@ const PARAGRAPH_LEVELS: readonly Level[] = RULE_PARAGRAPHS.map((p) => ({
   key: SET_KEY,
 }));
 
+/** A recorded best: its total and steps, and the ten settings it was sent with when this device kept them. */
+interface Best {
+  readonly total: number;
+  readonly steps: number;
+  readonly canon?: string;
+}
+
+/** The ten settings kept with a recorded best (`canon`), or null when they are not kept or not ten lists of numbers. */
+export function answersOf(canon: string | undefined): number[][] | null {
+  if (canon === undefined) return null;
+  try {
+    const a: unknown = JSON.parse(canon);
+    return Array.isArray(a) && a.length === RULE_PARAGRAPHS.length && a.every((x) => Array.isArray(x) && x.every((n) => Number.isInteger(n))) ? (a as number[][]) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The variants of one set of ten settings: one bit for each paragraph, set when its answer ends with p.n. */
+const MAX_VARIANT = 2 ** RULE_PARAGRAPHS.length - 1;
+/** A hash holds at most 20 rows, so 21 variants include one it does not hold. */
+const MAX_VARIANT_TRIES = 21;
+
+/** The ten answers with p.n added to those whose bit is set in `variant` (the same settings, AC-62). */
+export function withVariant(answers: readonly (readonly number[])[], variant: number): number[][] {
+  return answers.map((a, k) => ((variant >> k) & 1 ? [...a, RULE_PARAGRAPHS[k].scoring.words.length] : [...a]));
+}
+
 /** Tests replace the worker and the clock. */
 export const runDeps: { options: RunOptions } = { options: {} };
+
+/**
+ * Puts `text` in place of the area's characters from `start` to `end` as typing would, so the browser's undo keeps it
+ * (R5.1-10); where the browser cannot (jsdom), the text is set directly.
+ */
+function insert(area: HTMLTextAreaElement, text: string, start: number, end: number): void {
+  area.setSelectionRange(start, end);
+  let typed = false;
+  try {
+    typed = area.ownerDocument.execCommand('insertText', false, text);
+  } catch {
+    typed = false;
+  }
+  if (!typed) area.setRangeText(text, start, end, 'end');
+}
 
 /** Inserts two spaces at the caret (Tab), or takes up to two from the start of each selected line (Shift+Tab). */
 export function indent(area: HTMLTextAreaElement, out: boolean): void {
   const { value, selectionStart: a, selectionEnd: b } = area;
   if (!out) {
-    area.setRangeText('  ', a, b, 'end');
+    insert(area, '  ', a, b);
     return;
   }
   const lineStart = value.lastIndexOf('\n', a - 1) + 1;
@@ -87,9 +133,18 @@ export function indent(area: HTMLTextAreaElement, out: boolean): void {
       return l.slice(k);
     })
     .join('\n');
-  area.setRangeText(next, lineStart, b, 'preserve');
+  if (removed === 0) return;
+  insert(area, next, lineStart, b);
   area.selectionStart = Math.max(lineStart, a - removedFirst);
   area.selectionEnd = Math.max(area.selectionStart, b - removed);
+}
+
+/** Enter: a new line with the same indentation as the line the caret is on (Manager's observation 7). */
+export function newLine(area: HTMLTextAreaElement): void {
+  const { value, selectionStart: a, selectionEnd: b } = area;
+  const lineStart = value.lastIndexOf('\n', a - 1) + 1;
+  const lead = /^ */.exec(value.slice(lineStart, a))?.[0] ?? '';
+  insert(area, `\n${lead}`, a, b);
 }
 
 export function mountRules(main: HTMLElement, ctx: Ctx): Screen {
@@ -97,6 +152,8 @@ export function mountRules(main: HTMLElement, ctx: Ctx): Screen {
   let run: RuleRun | null = null;
   let outcomes: (Outcome | null)[] = RULE_PARAGRAPHS.map(() => null);
   let selected: number | null = null;
+  /** The rule the table's run was of. */
+  let ranSource: string | null = null;
   let closed = false;
 
   // ---- the editor (AC-65) ----------------------------------------------------------------------------------------
@@ -137,11 +194,19 @@ export function mountRules(main: HTMLElement, ctx: Ctx): Screen {
       drawGutter();
       return;
     }
+    if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && !e.isComposing) {
+      e.preventDefault();
+      newLine(area);
+      keeper.set(area.value);
+      drawGutter();
+    }
     if (e.key !== 'Shift') leaving = false;
   });
   area.addEventListener('input', () => {
     keeper.set(area.value);
     drawGutter();
+    // An edit after a run: the table is that run's, and Submit waits for a new run (observation 6).
+    drawSubmit();
   });
   area.addEventListener('scroll', () => {
     gutter.scrollTop = area.scrollTop;
@@ -166,7 +231,7 @@ export function mountRules(main: HTMLElement, ctx: Ctx): Screen {
       const keep = h('button', { type: 'button', class: 'button small' }, 'Keep my account’s rule');
       use.addEventListener('click', () => keeper.useOffer());
       keep.addEventListener('click', () => keeper.dropOffer());
-      accountLine.append(h('div', { class: 'note offer' }, h('p', {}, RULES_TEXT.offer), h('div', { class: 'buttons' }, use, keep)));
+      accountLine.append(h('div', { class: 'note offer' }, h('p', {}, keeper.offerWhy() === 'unsaved' ? RULES_TEXT.offerUnsaved : RULES_TEXT.offer), h('div', { class: 'buttons' }, use, keep)));
     }
   };
   drawAccount();
@@ -191,6 +256,8 @@ export function mountRules(main: HTMLElement, ctx: Ctx): Screen {
   const resetNo = h('button', { type: 'button', class: 'button' }, 'Keep my rule');
   resetBox.append(h('p', {}, RULES_TEXT.resetWhat), h('div', { class: 'buttons' }, resetYes, resetNo));
   resetBtn.addEventListener('click', () => {
+    // Marked unavailable while a run goes (observation 5).
+    if (run) return;
     resetBox.hidden = false;
     resetNo.focus();
   });
@@ -204,6 +271,7 @@ export function mountRules(main: HTMLElement, ctx: Ctx): Screen {
     keeper.set(STARTER_RULE);
     void keeper.save();
     drawGutter();
+    drawSubmit();
     area.focus();
   });
   const runStatus = h('p', { class: 'run-status', role: 'status' });
@@ -324,8 +392,11 @@ export function mountRules(main: HTMLElement, ctx: Ctx): Screen {
   };
 
   const setRunning = (on: boolean) => {
+    // When a run ends with the focus on Stop, which hides, the focus goes back to Run (observation 1).
+    const onStop = !on && stopBtn === main.ownerDocument.activeElement;
     runBtn.hidden = on;
     stopBtn.hidden = !on;
+    if (onStop) runBtn.focus();
     resetBtn.setAttribute('aria-disabled', String(on));
     drawSubmit();
   };
@@ -347,6 +418,7 @@ export function mountRules(main: HTMLElement, ctx: Ctx): Screen {
       return;
     }
     outcomes = RULE_PARAGRAPHS.map(() => null);
+    ranSource = source;
     selected = null;
     drawView();
     runStatus.textContent = 'Running.';
@@ -375,7 +447,14 @@ export function mountRules(main: HTMLElement, ctx: Ctx): Screen {
       stopped: (index, why) => {
         run = null;
         outcomes = outcomes.map((o, k) => o ?? (k === index && why === 'backstop' ? { ok: false, kind: 'stopped', message: RULES_TEXT.stoppedHere, steps: null } : k === index && why === 'fault' ? { ok: false, kind: 'fault', message: RULES_TEXT.fault, steps: null } : { ok: false, kind: 'not_run', message: RULES_TEXT.notRun, steps: null }));
-        runStatus.textContent = why === 'backstop' ? `The run was stopped on this device: paragraph ${(index ?? 0) + 1} took more than ${BACKSTOP_MS / 1000} seconds.` : why === 'fault' ? RULES_TEXT.fault : RULES_TEXT.stopped;
+        runStatus.textContent =
+          why === 'backstop'
+            ? index === null
+              ? RULES_TEXT.noStart
+              : `The run was stopped on this device: paragraph ${index + 1} took more than ${BACKSTOP_MS / 1000} seconds.`
+            : why === 'fault'
+              ? RULES_TEXT.fault
+              : RULES_TEXT.stopped;
         setRunning(false);
         drawTable();
       },
@@ -396,9 +475,10 @@ export function mountRules(main: HTMLElement, ctx: Ctx): Screen {
   const submitView = h('div', { class: 'submit-view', 'aria-live': 'polite' });
   let sending = false;
   function drawSubmit() {
-    const can = !run && allOk() && !sending;
+    const stale = ranSource !== null && area.value !== ranSource;
+    const can = !run && allOk() && !sending && !stale;
     submitBtn.setAttribute('aria-disabled', String(!can));
-    submitNote.textContent = can ? RULES_TEXT.neverSent : RULES_TEXT.submitNeeds;
+    submitNote.textContent = can ? RULES_TEXT.neverSent : !run && allOk() && stale ? RULES_TEXT.submitStale : RULES_TEXT.submitNeeds;
   }
   const histView = (hist: SetHistogram, you: { total: number; steps: number } | null, note: SetNote | null) => renderSetHistogram(hist, you, note);
   const showFailure = (r: ApiResult<unknown>, retry: () => void) => {
@@ -413,7 +493,7 @@ export function mountRules(main: HTMLElement, ctx: Ctx): Screen {
   const better = (a: { total: number; steps: number }, b: { total: number; steps: number }) => a.total < b.total || (a.total === b.total && a.steps < b.steps);
 
   /** The facts "Share" and "Save picture" use for a submitted result (AC-72, AC-73): no break position, no word. */
-  const shareFacts = (mine: { total: number; steps: number }, hist: SetHistogram | null): ShareFacts => {
+  const shareFacts = (mine: { total: number; steps: number }, answers: readonly (readonly number[])[] | null, hist: SetHistogram | null): ShareFacts => {
     const counted = hist && hist.count >= 2 ? hist : null;
     const higher = counted ? counted.scores.reduce((s, x) => s + (x.score > mine.total ? x.count : 0), 0) : 0;
     return {
@@ -423,7 +503,8 @@ export function mountRules(main: HTMLElement, ctx: Ctx): Screen {
       optimum: SET_OPTIMUM,
       unit: 'demerits',
       steps: mine.steps,
-      fullness: outcomes.map((o, i) => (o && o.ok ? fullnessOf(linesOf(RULE_PARAGRAPHS[i].scoring, o.answer), RULE_PARAGRAPHS[i].scoring.width) : [])),
+      // The bars of the settings that made this score (R6.1-3): none when they are not known on this device.
+      fullness: answers ? answers.map((a, i) => fullnessOf(linesOf(RULE_PARAGRAPHS[i].scoring, a), RULE_PARAGRAPHS[i].scoring.width)) : [],
       histogram: counted ? { optimum: counted.optimum, greedy: counted.greedy, scores: counted.scores, you: mine.total, betterThan: Math.floor((100 * higher) / counted.count) } : null,
     };
   };
@@ -436,7 +517,7 @@ export function mountRules(main: HTMLElement, ctx: Ctx): Screen {
   };
 
   /** The recorded best's place (this device's, and in a class the class's), without posting. */
-  const showRecorded = (rec: { total: number; steps: number } | null, inClass: { code: string; best: { total: number; steps: number } | null } | null) => {
+  const showRecorded = (rec: Best | null, inClass: { code: string; best: Best | null } | null) => {
     const said = rec ? h('p', {}, RULES_TEXT.notBetter, ` Your recorded best: ${num(rec.total)} demerits in ${num(rec.steps)} steps.`) : h('p', {}, RULES_TEXT.notBetter);
     submitView.replaceChildren(said, h('p', { class: 'hist-state' }, "Loading other players' results"));
     void ctx.api.getSet(SET_KEY, inClass?.code).then((r) => {
@@ -448,7 +529,8 @@ export function mountRules(main: HTMLElement, ctx: Ctx): Screen {
       if (inClass && r.body.class_code === 'not_found') ctx.classes.forget(inClass.code);
       const cls = inClass ? classView(r.body.class ?? null, inClass.best, null) : null;
       const mine = rec ?? inClass?.best ?? null;
-      submitView.replaceChildren(said, histView(r.body, rec, null), ...(cls ? [cls] : []), ...(mine ? [renderShare(() => shareFacts(mine, rec ? r.body : null))] : []));
+      // The picture draws the recorded result's own settings, never this run's (R6.1-3).
+      submitView.replaceChildren(said, histView(r.body, rec, null), ...(cls ? [cls] : []), ...(mine ? [renderShare(() => shareFacts(mine, answersOf(mine.canon), rec ? r.body : null))] : []));
     });
   };
 
@@ -468,33 +550,92 @@ export function mountRules(main: HTMLElement, ctx: Ctx): Screen {
       showRecorded(rec, note ? { code: note.code, best: classBest } : null);
       return;
     }
-    const cls: ClassFields | undefined = note && forClass ? { code: note.code, member: note.hash, only: !forAll } : undefined;
-    const answer = outcomes.map((o) => (o && o.ok ? o.answer : []));
+    const canon = outcomes.map((o) => (o && o.ok ? o.answer : []));
+    const canonText = JSON.stringify(canon);
+    // The same ten settings again (fewer steps) go as a new variant: the database keeps one row for an answer, for
+    // everyone and in the class alike (R5.1-4, D-135, D-154). One variant serves both: the first that neither holds.
+    const after = (b: { canon?: string; variant?: number } | null) => (b && b.canon === canonText ? (b.variant ?? 0) + 1 : 0);
+    let variant = Math.max(forAll ? after(rec) : 0, forClass ? after(classBest) : 0);
+    let tries = 0;
+    // What is still to be recorded, for everyone and for the class; a `same` answer sends the next variant to that side.
+    let needAll = forAll;
+    let needClass = forClass;
+    let allRecorded = false;
+    let allNote: SetNote | null = null;
+    let classHist: SetHistogram | null | undefined;
+    let classRecorded = false;
+    let classNote: SetNote | null = null;
     sending = true;
     drawSubmit();
     submitView.replaceChildren(h('p', { class: 'hist-state' }, 'Sending your result.'));
-    void ctx.api.submitSet({ key: SET_KEY, answer, steps, hash }, cls).then((r: ApiResult<SetPostAnswer>) => {
-      sending = false;
-      if (closed) return;
-      drawSubmit();
-      if (r.kind !== 'ok') {
-        showFailure(r, submit);
-        return;
-      }
-      const b = r.body;
-      if (b.recorded) keeper.setRecorded({ key: SET_KEY, hash, total: b.score, steps: b.steps, optimal: b.score === SET_OPTIMUM });
-      let classPart: HTMLElement | null = null;
-      if (cls && note) {
-        if (b.class_recorded) ctx.classes.setBest(note.code, { key: SET_KEY, total: b.score, steps: b.steps });
-        if (b.class_code === 'not_member' || b.class === null) ctx.classes.forget(note.code);
-        const cnote = b.class_code === 'busy' || b.class_code === 'full' || b.class_code === 'limit' ? b.class_code : null;
-        classPart = classView(b.class_code === 'not_member' ? null : b.class, b.class_recorded ? mine : null, cnote);
-      }
-      // A result posted for the class alone leaves everyone's histogram showing this device's recorded best.
-      const youAll = cls?.only ? (rec ? { total: rec.total, steps: rec.steps } : null) : b.recorded ? { total: b.score, steps: b.steps } : null;
-      const noteAll: SetNote | null = cls?.only ? null : b.recorded ? null : (b.code ?? 'busy');
-      submitView.replaceChildren(histView(b, youAll, noteAll), ...(classPart ? [classPart] : []), renderShare(() => shareFacts(mine, youAll && youAll.total === mine.total ? b : null)));
-    });
+    const send = () => {
+      const cls: ClassFields | undefined = note && needClass ? { code: note.code, member: note.hash, only: !needAll } : undefined;
+      const sent = variant;
+      void ctx.api.submitSet({ key: SET_KEY, answer: withVariant(canon, sent), steps, hash }, cls).then((r: ApiResult<SetPostAnswer>) => {
+        if (closed) {
+          sending = false;
+          return;
+        }
+        if (r.kind !== 'ok') {
+          sending = false;
+          drawSubmit();
+          showFailure(r, submit);
+          return;
+        }
+        const b = r.body;
+        let again = false;
+        if (needAll) {
+          if (b.recorded) {
+            keeper.setRecorded({ key: SET_KEY, hash, total: b.score, steps: b.steps, optimal: b.score === SET_OPTIMUM, canon: canonText, variant: sent });
+            allRecorded = true;
+            allNote = null;
+            needAll = false;
+          } else if (b.code === 'same') {
+            allNote = 'same';
+            again = true;
+          } else {
+            allNote = b.code ?? 'busy';
+            needAll = false;
+          }
+        }
+        if (cls && note) {
+          if (b.class_code === 'not_member' || b.class === null) {
+            ctx.classes.forget(note.code);
+            classHist = null;
+            needClass = false;
+          } else {
+            classHist = b.class;
+            if (b.class_recorded) {
+              ctx.classes.setBest(note.code, { key: SET_KEY, total: b.score, steps: b.steps, canon: canonText, variant: sent });
+              classRecorded = true;
+              classNote = null;
+              needClass = false;
+            } else if (b.class_code === 'same') {
+              classNote = 'same';
+              again = true;
+            } else {
+              classNote = b.class_code === 'busy' || b.class_code === 'full' || b.class_code === 'limit' ? b.class_code : null;
+              needClass = false;
+            }
+          }
+        }
+        // That variant is held already (for example from another session of this browser): the next one, a bounded
+        // number of times (a hash, and a member, holds at most 20 rows a key).
+        if (again && tries < MAX_VARIANT_TRIES && variant < MAX_VARIANT) {
+          tries++;
+          variant++;
+          send();
+          return;
+        }
+        sending = false;
+        drawSubmit();
+        const classPart = classView(classHist, classRecorded ? mine : null, classNote);
+        // A result not recorded for everyone leaves everyone's histogram showing this device's recorded best.
+        const youAll = allRecorded ? mine : rec ? { total: rec.total, steps: rec.steps } : null;
+        submitView.replaceChildren(histView(b, youAll, allNote), ...(classPart ? [classPart] : []), renderShare(() => shareFacts(mine, canon, youAll && youAll.total === mine.total ? b : null)));
+      });
+    };
+    send();
   };
   submitBtn.addEventListener('click', submit);
 
@@ -512,8 +653,8 @@ export function mountRules(main: HTMLElement, ctx: Ctx): Screen {
   );
   const langRef = h('details', { class: 'reference' },
     h('summary', {}, 'What the language allows'),
-    h('p', {}, 'A small part of JavaScript: ', h('code', {}, 'function'), ' (declared at the top level or directly inside another function), ', h('code', {}, 'let'), ' and ', h('code', {}, 'const'), ' with a starting value, ', h('code', {}, 'if'), ', ', h('code', {}, 'else'), ', ', h('code', {}, 'for (…; …; …)'), ', ', h('code', {}, 'while'), ', ', h('code', {}, 'break'), ', ', h('code', {}, 'continue'), ', ', h('code', {}, 'return'), '; numbers, ', h('code', {}, 'true'), ', ', h('code', {}, 'false'), ', ', h('code', {}, 'Infinity'), '; ', h('code', {}, '+ - * / %'), ', ', h('code', {}, '< <= > >= === !=='), ', ', h('code', {}, '&& || !'), ', ', h('code', {}, '= += -= *= /= ++ --'), '; arrays with ', h('code', {}, '[ ]'), ', ', h('code', {}, 'length'), ', ', h('code', {}, 'push'), ', ', h('code', {}, 'pop'), ' and ', h('code', {}, 'reverse'), '; ', h('code', {}, 'Math.min'), ', ', h('code', {}, 'Math.max'), ', ', h('code', {}, 'Math.abs'), ', ', h('code', {}, 'Math.floor'), '. Anything else is refused with its line and column.'),
-    h('p', {}, `Every piece of your rule that runs counts as a step. Each paragraph may take ${num(STEP_LIMIT)} steps, calls nested at most 1,000 deep and 200,000 array elements in all; your rule runs in this browser only.`),
+    h('p', {}, 'A small part of JavaScript: ', h('code', {}, 'function'), ' (declared at the top level or directly inside another function), ', h('code', {}, 'let'), ' and ', h('code', {}, 'const'), ' with a starting value, ', h('code', {}, 'if'), ', ', h('code', {}, 'else'), ', ', h('code', {}, 'for (…; …; …)'), ', ', h('code', {}, 'while'), ', ', h('code', {}, 'break'), ', ', h('code', {}, 'continue'), ', ', h('code', {}, 'return'), '; numbers, ', h('code', {}, 'true'), ', ', h('code', {}, 'false'), ', ', h('code', {}, 'Infinity'), '; ', h('code', {}, '+ - * / %'), ', ', h('code', {}, '< <= > >= === !== == !='), ' (', h('code', {}, '=='), ' and ', h('code', {}, '!='), ' only between values of one kind), ', h('code', {}, '&& || !'), ', ', h('code', {}, '= += -= *= /= %= ++ --'), '; arrays with ', h('code', {}, '[ ]'), ', ', h('code', {}, 'length'), ', ', h('code', {}, 'push'), ', ', h('code', {}, 'pop'), ' and ', h('code', {}, 'reverse'), '; ', h('code', {}, 'Math.min'), ', ', h('code', {}, 'Math.max'), ', ', h('code', {}, 'Math.abs'), ', ', h('code', {}, 'Math.floor'), '. Anything else is refused with its line and column.'),
+    h('p', {}, `Every piece of your rule that runs counts as a step; a call also counts one for each name its function declares, entering a block one for each name the block declares, and reverse one for each element. Each paragraph may take ${num(STEP_LIMIT)} steps, calls nested at most 1,000 deep and 200,000 array elements in all; your rule runs in this browser only.`),
   );
   const hints = [
     ['Hint 1: look one line ahead', 'Greedy looks only at the line it is filling. Choose each line by what it costs together with the best line after it, and the totals already drop.'],

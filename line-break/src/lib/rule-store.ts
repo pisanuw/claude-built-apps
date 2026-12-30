@@ -4,11 +4,23 @@
  * - Signed out, the rule is kept under `line-break:rule`. Signed in, this browser keeps the person's copy apart, under
  *   `line-break:rule:u:<user id>`, and their account keeps it in `rules`; a change of person removes the copy of the
  *   person before (AC-50), as src/lib/cloud.ts does with progress.
- * - At sign-in the account's rule is shown. A rule this browser held that differs from it (and is not the starter)
- *   is offered beside it, never written over it without the player's choice (S3-3); with no rule in the account, the
- *   browser's is taken and saved there.
+ * - At sign-in the signed-out rule moves to the person's copy, and the account's rule is read. Nothing is written to
+ *   the account until that read has succeeded (R5.1-6): Run, leaving the editor and Reset keep the rule on the device
+ *   only while the read is out or has failed.
+ * - The person's copy notes the text the account is known to hold (`held`, set by a successful read or save, as D-81
+ *   does for progress). After the read:
+ *   - the account has a rule: it is shown. A rule this browser held from before the sign-in, or newer work not yet
+ *     saved while the account changed elsewhere, is offered beside it, with words that say which; nothing replaces the
+ *     account's rule until the player chooses (S3-3). Newer work on a copy whose `held` is still the account's rule is
+ *     kept and saved (R5.1-8).
+ *   - the account has none: a copy marked as held was deleted from the account elsewhere ("Delete my data" on another
+ *     device), so it is dropped and never saved back (R5.1-7); an unmarked copy (the signed-out rule, or work never
+ *     saved) is taken and saved there.
+ * - "Delete my data" runs through `whileDeleting`, which waits for a save already out and starts none until the
+ *   delete is answered (R5.1-7).
  * - The device's best recorded World 4 result (AC-67) is kept under `line-break:w4`, with the hash it was posted
- *   under, so it counts only for this device's id.
+ *   under, so it counts only for this device's id. It goes where the device id is renewed: a change away from a
+ *   person, "Clear it" and "Delete my data" (R5.1-5).
  */
 import type { Cloud } from './cloud';
 import type { RuleApi } from './rule-api';
@@ -20,10 +32,18 @@ export const RULE_PERSON_PREFIX = 'line-break:rule:u:';
 export const ruleKey = (userId: string | null): string => (userId ? `${RULE_PERSON_PREFIX}${userId}` : RULE_KEY);
 export const RECORDED_KEY = 'line-break:w4';
 
+/** Why a rule is offered beside the account's: written before the sign-in, or newer work the account did not get. */
+export type OfferWhy = 'before' | 'unsaved';
+
 interface Kept {
   readonly source: string;
-  /** The rule this browser held at sign-in, offered beside the account's. */
+  /** A rule offered beside the account's, and why. */
   readonly offer?: string;
+  readonly offerWhy?: OfferWhy;
+  /** The text the account is known to hold, from a successful read or save. */
+  readonly held?: string;
+  /** The signed-out rule, moved here at sign-in and not yet compared with the account's. */
+  readonly anon?: true;
 }
 
 /** The best result this device has had recorded for a set key. */
@@ -33,6 +53,9 @@ export interface Recorded {
   readonly total: number;
   readonly steps: number;
   readonly optimal: boolean;
+  /** The ten settings as sent (without p.n), and the variant they were sent as (R5.1-4). */
+  readonly canon?: string;
+  readonly variant?: number;
 }
 
 /** idle; loading: the account's rule is being read; unloaded: it could not be read; saving; unsaved: a save failed. */
@@ -44,7 +67,11 @@ export class RuleKeeper {
   private person: string | null = null;
   private gen = 0;
   private state: RuleStatus = 'idle';
-  private memory = new Map<string, string>();
+  /** Whether the account's rule has been read for this person (nothing is saved before, R5.1-6). */
+  private loaded = false;
+  private deleting = false;
+  private saving: Promise<void> | null = null;
+  private memory = new Map<string, string | null>();
   private readonly listeners = new Set<() => void>();
 
   constructor(
@@ -59,31 +86,25 @@ export class RuleKeeper {
     if (now) this.onPerson(now);
   }
 
-  // ---- storage, with the page's own copy while storage cannot be used ---------------------------------------------
+  // ---- storage, with the page's own copy of what storage refused --------------------------------------------------
+  /** The page's copy comes first: it holds only what storage refused, which is newer than what storage has (R5.1-9). */
   private read(key: string): string | null {
+    if (this.memory.has(key)) return this.memory.get(key) ?? null;
     try {
-      const s = this.storage();
-      if (s) {
-        const v = s.getItem(key);
-        if (v !== null || !this.memory.has(key)) return v;
-      }
+      return this.storage()?.getItem(key) ?? null;
     } catch {
-      // blocked: the page's copy
+      return null;
     }
-    return this.memory.get(key) ?? null;
   }
 
   private write(key: string, value: string | null): void {
-    if (value === null) this.memory.delete(key);
-    else this.memory.set(key, value);
+    this.memory.set(key, value);
     try {
       const s = this.storage();
       if (!s) return;
       if (value === null) s.removeItem(key);
-      else {
-        s.setItem(key, value);
-        this.memory.delete(key);
-      }
+      else s.setItem(key, value);
+      this.memory.delete(key);
     } catch {
       // blocked or full: kept for this page
     }
@@ -92,7 +113,13 @@ export class RuleKeeper {
   private kept(userId: string | null): Kept | null {
     try {
       const raw = JSON.parse(this.read(ruleKey(userId)) ?? 'null') as Partial<Kept> | null;
-      if (raw && typeof raw.source === 'string') return { source: clip(raw.source), ...(typeof raw.offer === 'string' ? { offer: clip(raw.offer) } : {}) };
+      if (raw && typeof raw.source === 'string')
+        return {
+          source: clip(raw.source),
+          ...(typeof raw.offer === 'string' ? { offer: clip(raw.offer), offerWhy: raw.offerWhy === 'unsaved' ? 'unsaved' : 'before' } : {}),
+          ...(typeof raw.held === 'string' ? { held: raw.held } : {}),
+          ...(raw.anon === true ? { anon: true as const } : {}),
+        };
     } catch {
       // unreadable: none
     }
@@ -126,15 +153,19 @@ export class RuleKeeper {
     return this.kept(this.person)?.source ?? STARTER_RULE;
   }
 
-  /** The browser's rule offered beside the account's, or null. */
+  /** The rule offered beside the account's, or null. */
   offer(): string | null {
     return this.kept(this.person)?.offer ?? null;
+  }
+
+  offerWhy(): OfferWhy {
+    return this.kept(this.person)?.offerWhy ?? 'before';
   }
 
   /** The editor changed: kept on the device at once. */
   set(source: string): void {
     const k = this.kept(this.person);
-    this.keep(this.person, { ...(k?.offer !== undefined ? { offer: k.offer } : {}), source: clip(source) });
+    this.keep(this.person, { ...k, source: clip(source) });
   }
 
   // ---- the person --------------------------------------------------------------------------------------------------
@@ -142,24 +173,27 @@ export class RuleKeeper {
     const prev = this.person;
     if (prev === next) return;
     this.gen++;
-    if (prev) this.keep(prev, null);
-    // The recorded best goes with the device id it was posted under, which a change of person renews.
-    this.write(RECORDED_KEY, null);
+    if (prev) {
+      this.keep(prev, null);
+      // The device id is renewed when a person leaves (src/lib/cloud.ts), and the recorded best goes with it. At a
+      // sign-in from nobody the id stays, and so does the best (R5.1-5).
+      this.write(RECORDED_KEY, null);
+    }
     this.person = next;
     this.state = 'idle';
+    this.loaded = false;
     if (next) {
       // The signed-out rule moves to the person's copy (and the signed-out copy is emptied), as progress does.
       const anon = prev ? null : this.kept(null);
       if (!prev) this.keep(null, null);
       const mine = this.kept(next);
-      const here = anon?.source ?? mine?.source;
-      if (here !== undefined) this.keep(next, { source: here, ...(mine?.offer !== undefined ? { offer: mine.offer } : {}) });
+      if (anon) this.keep(next, { source: anon.source, anon: true, ...(mine?.held !== undefined ? { held: mine.held } : {}) });
       void this.load();
     }
     this.emit();
   }
 
-  /** Reads the account's rule; a rule on the device that differs is offered beside it (S3-3). */
+  /** Reads the account's rule and settles the person's copy against it (S3-3, R5.1-7, R5.1-8). */
   async load(): Promise<void> {
     const person = this.person;
     const api = this.api;
@@ -174,41 +208,74 @@ export class RuleKeeper {
       return;
     }
     if (gen !== this.gen) return;
+    this.loaded = true;
+    this.state = 'idle';
     const k = this.kept(person);
-    const here = k?.source;
     if (theirs === null) {
-      this.state = 'idle';
-      // Nothing in the account: this browser's rule is taken, and saved there.
-      if (here !== undefined && here !== STARTER_RULE) void this.save();
-      else this.emit();
+      if (k?.anon) {
+        // The signed-out rule is new to this account: taken, and saved there.
+        this.keep(person, { source: k.source });
+        if (k.source !== STARTER_RULE) return this.save();
+      } else if (k?.held !== undefined) {
+        // The account held a rule and holds none now: deleted elsewhere. Not saved back (R5.1-7).
+        this.keep(person, null);
+      } else if (k && k.source !== STARTER_RULE) return this.save();
+      this.emit();
       return;
     }
-    const offer = here !== undefined && here !== theirs && here !== STARTER_RULE ? here : k?.offer !== undefined && k.offer !== theirs ? k.offer : undefined;
-    this.keep(person, { source: clip(theirs), ...(offer !== undefined ? { offer } : {}) });
-    this.setStatus('idle');
+    const shown = clip(theirs);
+    const base = { source: shown, held: theirs };
+    const offer = (text: string, why: OfferWhy) => this.keep(person, { ...base, offer: text, offerWhy: why });
+    if (!k) this.keep(person, base);
+    else if (k.anon) {
+      if (k.source !== theirs && k.source !== STARTER_RULE) offer(k.source, 'before');
+      else this.keep(person, base);
+    } else if (k.held !== undefined && k.source !== k.held && k.source !== theirs) {
+      // Work newer than the account's last known text.
+      if (theirs === k.held) {
+        // The account did not change meanwhile: the work stays shown and is saved (R5.1-8).
+        this.keep(person, { source: k.source, held: theirs, ...(k.offer !== undefined && k.offer !== theirs ? { offer: k.offer, offerWhy: k.offerWhy } : {}) });
+        return this.save();
+      }
+      offer(k.source, 'unsaved');
+    } else if (k.held === undefined && k.source !== theirs && k.source !== STARTER_RULE) offer(k.source, 'unsaved');
+    else if (k.offer !== undefined && k.offer !== theirs) offer(k.offer, k.offerWhy ?? 'before');
+    else this.keep(person, base);
+    this.emit();
   }
 
-  /** Saves the shown rule to the account (signed in only). */
-  async save(): Promise<void> {
+  /** Saves the shown rule to the account: signed in, after the account's rule was read, and not while it is deleted. */
+  save(): Promise<void> {
     const person = this.person;
     const api = this.api;
-    if (!person || !api) return;
+    if (!person || !api || !this.loaded || this.deleting) return Promise.resolve();
     const gen = this.gen;
     const source = this.source();
     this.setStatus('saving');
-    try {
-      await api.save(person, source);
-      if (gen === this.gen && this.person === person) this.setStatus('idle');
-    } catch {
-      if (gen === this.gen && this.person === person) this.setStatus('unsaved');
-    }
+    const done = (async () => {
+      try {
+        await api.save(person, source);
+        if (gen !== this.gen || this.person !== person) return;
+        // The account holds this text now.
+        const k = this.kept(person);
+        if (k) this.keep(person, { ...k, held: source });
+        this.setStatus('idle');
+      } catch {
+        if (gen === this.gen && this.person === person) this.setStatus('unsaved');
+      }
+    })();
+    this.saving = done;
+    void done.then(() => {
+      if (this.saving === done) this.saving = null;
+    });
+    return done;
   }
 
   /** "Use this browser's rule": the offered rule replaces the shown one, and is saved. */
   useOffer(): void {
     const k = this.kept(this.person);
     if (!k?.offer) return;
-    this.keep(this.person, { source: k.offer });
+    this.keep(this.person, { source: k.offer, ...(k.held !== undefined ? { held: k.held } : {}) });
     this.emit();
     void this.save();
   }
@@ -217,8 +284,22 @@ export class RuleKeeper {
   dropOffer(): void {
     const k = this.kept(this.person);
     if (!k) return;
-    this.keep(this.person, { source: k.source });
+    this.keep(this.person, { source: k.source, ...(k.held !== undefined ? { held: k.held } : {}) });
     this.emit();
+  }
+
+  /**
+   * "Delete my data": waits for a save already out, and starts none until the delete is answered, so no save lands
+   * after the account's rule is deleted (R5.1-7).
+   */
+  async whileDeleting<T>(remove: () => Promise<T>): Promise<T> {
+    this.deleting = true;
+    try {
+      await this.saving;
+      return await remove();
+    } finally {
+      this.deleting = false;
+    }
   }
 
   /** "Clear it" (signed out) and "Delete my data": this browser's rule and recorded best go. */
@@ -235,7 +316,8 @@ export class RuleKeeper {
   recorded(key: string, hash: string): Recorded | null {
     try {
       const r = JSON.parse(this.read(RECORDED_KEY) ?? 'null') as Partial<Recorded> | null;
-      if (r && r.key === key && r.hash === hash && typeof r.total === 'number' && typeof r.steps === 'number') return { key, hash, total: r.total, steps: r.steps, optimal: r.optimal === true };
+      if (r && r.key === key && r.hash === hash && typeof r.total === 'number' && typeof r.steps === 'number')
+        return { key, hash, total: r.total, steps: r.steps, optimal: r.optimal === true, ...(typeof r.canon === 'string' && Number.isInteger(r.variant) ? { canon: r.canon, variant: r.variant } : {}) };
     } catch {
       // unreadable: none
     }
