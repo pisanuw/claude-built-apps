@@ -62,29 +62,38 @@ export function createTiltSource(env: TiltEnv, cb: TiltCallbacks): TiltSource {
     }
     cb.sample({ t: env.now(), beta, gamma });
   };
-  // A hidden page gets no readings: when the 2 seconds end while it is hidden, they start again once it is shown.
-  const onShown = () => {
-    if (env.doc.visibilityState === 'hidden') return;
-    env.doc.removeEventListener('visibilitychange', onShown);
-    waitingToBeShown = false;
-    startWatchdog();
+  // A hidden page gets no readings, so the 2 seconds count only while it is shown (R2.1-5, R2.2-2): while the check
+  // runs, hiding the page stops its timer and showing it again starts a fresh 2 seconds.
+  let watching = false;
+  const onVisibility = () => {
+    if (status !== 'on' || heard) return;
+    if (env.doc.visibilityState === 'hidden') stopTimer();
+    else if (watchdog === null) startTimer();
   };
-  let waitingToBeShown = false;
-  const clearWatchdog = () => {
+  const stopTimer = () => {
     if (watchdog !== null) env.clearTimeout(watchdog);
     watchdog = null;
-    if (waitingToBeShown) env.doc.removeEventListener('visibilitychange', onShown);
-    waitingToBeShown = false;
   };
-  const startWatchdog = () => {
+  const clearWatchdog = () => {
+    stopTimer();
+    if (watching) env.doc.removeEventListener('visibilitychange', onVisibility);
+    watching = false;
+  };
+  const startTimer = () => {
     watchdog = env.setTimeout(() => {
       watchdog = null;
       if (status !== 'on' || heard) return;
-      if (env.doc.visibilityState === 'hidden') {
-        waitingToBeShown = true;
-        env.doc.addEventListener('visibilitychange', onShown);
-      } else api.turnOff(TILT_WORDS.silent);
+      // Hidden without its event yet (a browser that runs a hidden page's late timer first): the event starts it again.
+      if (env.doc.visibilityState === 'hidden') return;
+      api.turnOff(TILT_WORDS.silent);
     }, NO_READING_MS);
+  };
+  const startWatchdog = () => {
+    if (!watching) {
+      watching = true;
+      env.doc.addEventListener('visibilitychange', onVisibility);
+    }
+    if (env.doc.visibilityState !== 'hidden') startTimer();
   };
   const listen = () => {
     if (listening) return;

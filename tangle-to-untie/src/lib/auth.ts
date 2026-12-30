@@ -19,11 +19,17 @@
  * "Sign in with Google" and "Email code", or, signed in, the person and
  * "Sign out" (round icon buttons below 640 px; signin-styles.ts).
  *
+ * Tangle to Untie's copy differs from the template's in two places (D-50):
+ * the Google button carries Google's dark G too, which the page's dark theme
+ * shows (src/styles.css, AC-38), and the signed-in person's panel takes the
+ * app's own entries (`panelExtras`: "My solves", AC-40).
+ *
  * Every function takes its client, fetch, storage or loader as an optional
  * last argument so tests pass fakes; the defaults are the real ones.
  */
 import type { AuthChangeEvent, Session, SupabaseClient, User } from '@supabase/supabase-js';
 import googleG from './google-g-light.svg?raw';
+import googleGDark from './google-g-dark.svg?raw';
 import { deleteAccountControl, type DeleteOptions } from './account';
 import { ensureSignInStyles } from './signin-styles';
 import { APP_SLUG, getSupabase, supabaseEnv } from './supabase';
@@ -542,9 +548,12 @@ export function turnstileSize(width: number): 'normal' | 'compact' {
 
 // ---- The panel -----------------------------------------------------------------
 
-/** Google's light G (signin-assets.zip, unmodified), shown through a 20px window on its 40px artboard. */
-export function googleLogoSvg(): string {
-  return googleG.replace(/^<svg width="40" height="40" viewBox="0 0 40 40"/, '<svg width="20" height="20" viewBox="10 10 20 20" focusable="false" aria-hidden="true"');
+/**
+ * Google's G (signin-assets.zip, unmodified: the light asset, or the dark one for a dark page), shown through a 20px
+ * window on its 40px artboard.
+ */
+export function googleLogoSvg(theme: 'light' | 'dark' = 'light'): string {
+  return (theme === 'dark' ? googleGDark : googleG).replace(/^<svg width="40" height="40" viewBox="0 0 40 40"/, '<svg width="20" height="20" viewBox="10 10 20 20" focusable="false" aria-hidden="true"');
 }
 
 /** The envelope on the "Email code" button, the one UpvoteMe shows (Heroicons' mail icon, MIT). */
@@ -580,7 +589,10 @@ function barButton(kind: string, icon: string, text: string, onClick: () => void
   return b;
 }
 
-/** The light Google button of the branding guidelines: G, then "Sign in with Google". */
+/**
+ * The Google button of the branding guidelines: G, then "Sign in with Google". Light, and on a dark page Google's dark
+ * theme: src/styles.css shows the dark asset and the dark fill, stroke and text (AC-38).
+ */
 export function googleButton(onClick: () => void): HTMLButtonElement {
   const b = document.createElement('button');
   b.type = 'button';
@@ -588,7 +600,7 @@ export function googleButton(onClick: () => void): HTMLButtonElement {
   const logo = document.createElement('span');
   logo.className = 'hw-signin-google-logo';
   logo.setAttribute('aria-hidden', 'true');
-  logo.innerHTML = googleLogoSvg(); // a static asset bundled with the app
+  logo.innerHTML = `<span class="hw-g-light">${googleLogoSvg()}</span><span class="hw-g-dark">${googleLogoSvg('dark')}</span>`; // static assets bundled with the app
   b.append(logo, label(GOOGLE_BUTTON_TEXT));
   b.addEventListener('click', onClick);
   return b;
@@ -674,6 +686,11 @@ export interface SignInOptions {
   /** Finish a sign-in link found in the page URL (default true). */
   completeFromUrl?: boolean;
   window?: UrlWindow;
+  /**
+   * The app's own entries in the signed-in person's panel, after "Signed in as ..." (Tangle to Untie: "My solves").
+   * `close` closes the panel, for an entry that opens something elsewhere on the page.
+   */
+  panelExtras?: (user: User, close: () => void) => Node[];
   /**
    * The panel is laid out in place (in a card, as udebt does), not dropped
    * down from a top bar: a click elsewhere, or the focus moving to another
@@ -1039,6 +1056,7 @@ export function mountSignIn(el: HTMLElement, opts: SignInOptions = {}): () => vo
       who.className = 'hw-signin-user';
       who.textContent = `Signed in as ${user.email ?? user.id}`;
       panel.append(who);
+      if (opts.panelExtras) panel.append(...opts.panelExtras(user, () => setOpen(false)));
       if (pendingSwitch) {
         const offer = pendingSwitch;
         if (offer.note) {

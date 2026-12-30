@@ -1,0 +1,863 @@
+/*
+ * Worst Case Workshop's styles. Colours are tokens: light on :root, dark twice with the same values, for the switch
+ * and for the device setting (platform/src/theme/README.md); both dark blocks are for screens only, so print uses the
+ * light set. test/theme.test.ts checks the contrast of each pair in both themes.
+ */
+:root {
+  color-scheme: light;
+  --bg: #f6f4ee;
+  --surface: #ffffff;
+  --text: #1b1a26;
+  --muted: #4a4858;
+  --field-border: #6b6979;
+  --accent: #3a2f98;
+  --on-accent: #ffffff;
+  --card-bg: #ffffff;
+  --card-border: #6b6979;
+  --card-text: #1b1a26;
+  --bar: #3a2f98;
+  --picked: #b3361b;
+  --focus: #3a2f98;
+  /* The size page's four series (validated as a set: 3:1 on both surfaces, apart for colour-blind readers). */
+  --series-1: #1f6fd1;
+  --series-2: #c95a1f;
+  --series-3: #008a6f;
+  --series-4: #7a3fc8;
+  --grid: #dcd9cf;
+  /* The sign-in controls (milestone 5, AC-10): the template's light values, so the light theme is unchanged. */
+  --signin-bg: #ffffff;
+  --signin-border: #747775;
+  --signin-text: #1f1f1f;
+  --signin-hover: #f8f9fa;
+  --signin-glyph: #64748b;
+  --signin-panel-bg: #ffffff;
+  --signin-panel-text: #1f1f1f;
+  --signin-panel-border: #c4c7c5;
+  --signin-hint: #444746;
+  --signin-error: #b3261e;
+  --signin-link: #0b57d0;
+  --g-light: block;
+  --g-dark: none;
+}
+@media screen {
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #13121b;
+    --surface: #1d1c28;
+    --text: #edebf5;
+    --muted: #b7b5c7;
+    --field-border: #8c89a4;
+    --accent: #b3acff;
+    --on-accent: #13121b;
+    --card-bg: #1d1c28;
+    --card-border: #8c89a4;
+    --card-text: #edebf5;
+    --bar: #b3acff;
+    --picked: #ff9f80;
+    --focus: #b3acff;
+    --series-1: #338ced;
+    --series-2: #e76624;
+    --series-3: #00a888;
+    --series-4: #9887ef;
+    --grid: #34323f;
+    /* Google's dark theme for its button (fill #131314, stroke #8E918F, text #E3E3E3), the dark G, and the panel in
+       the page's dark surface and text. */
+    --signin-bg: #131314;
+    --signin-border: #8e918f;
+    --signin-text: #e3e3e3;
+    --signin-hover: #1f1f21;
+    --signin-glyph: #e3e3e3;
+    --signin-panel-bg: #1d1c28;
+    --signin-panel-text: #edebf5;
+    --signin-panel-border: #8c89a4;
+    --signin-hint: #b7b5c7;
+    --signin-error: #ff9b91;
+    --signin-link: #8db4ff;
+    --g-light: none;
+    --g-dark: block;
+  }
+}
+@media screen and (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #13121b;
+    --surface: #1d1c28;
+    --text: #edebf5;
+    --muted: #b7b5c7;
+    --field-border: #8c89a4;
+    --accent: #b3acff;
+    --on-accent: #13121b;
+    --card-bg: #1d1c28;
+    --card-border: #8c89a4;
+    --card-text: #edebf5;
+    --bar: #b3acff;
+    --picked: #ff9f80;
+    --focus: #b3acff;
+    --series-1: #338ced;
+    --series-2: #e76624;
+    --series-3: #00a888;
+    --series-4: #9887ef;
+    --grid: #34323f;
+    /* Google's dark theme for its button (fill #131314, stroke #8E918F, text #E3E3E3), the dark G, and the panel in
+       the page's dark surface and text. */
+    --signin-bg: #131314;
+    --signin-border: #8e918f;
+    --signin-text: #e3e3e3;
+    --signin-hover: #1f1f21;
+    --signin-glyph: #e3e3e3;
+    --signin-panel-bg: #1d1c28;
+    --signin-panel-text: #edebf5;
+    --signin-panel-border: #8c89a4;
+    --signin-hint: #b7b5c7;
+    --signin-error: #ff9b91;
+    --signin-link: #8db4ff;
+    --g-light: none;
+    --g-dark: block;
+  }
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 16px/1.5 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+}
+
+a {
+  color: var(--accent);
+}
+
+.top-bar .brand {
+  color: var(--text);
+  text-decoration: none;
+}
+.top-bar .brand:hover,
+.top-bar .brand:focus-visible {
+  text-decoration: underline;
+}
+
+main {
+  display: block;
+  max-width: 64rem;
+  margin: 0 auto;
+  padding: 0 1rem 2rem;
+  box-sizing: border-box;
+}
+main:focus {
+  outline: none;
+}
+
+:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ---- The workshop ---------------------------------------------------------------------------------------- */
+
+.lede {
+  margin: 0.25rem 0 0.5rem;
+  font-size: 1.05rem;
+}
+
+.score {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 1rem;
+}
+.count {
+  margin: 0;
+  font-size: 1.25rem;
+}
+.count-number {
+  font-size: 2rem;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+.change {
+  margin: 0;
+  min-height: 1.5em;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.targets {
+  margin: 0.25rem 0 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+.best {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin: 0.25rem 0 0.5rem;
+}
+.best-value {
+  font-weight: 600;
+}
+
+main button {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0.5rem 1rem;
+  border: 1px solid var(--field-border);
+  border-radius: 0.5rem;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+main button:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+main button:disabled {
+  color: var(--muted);
+  cursor: default;
+  opacity: 0.75;
+}
+main button.small {
+  padding: 0.25rem 0.75rem;
+}
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  gap: 6px;
+  margin: 0.25rem 0 0.75rem;
+  /* A drag on the cards moves a card, not the page; pinch zoom still works. */
+  touch-action: pinch-zoom;
+  user-select: none;
+  -webkit-user-select: none;
+}
+main button.card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  /* Room for the number, the tallest bar and the gap, inside the padding and border: no bar is ever squeezed. */
+  height: calc(1.5rem + 3px * 20 + 16px);
+  min-width: 44px;
+  padding: 4px 4px 6px;
+  border: 2px solid var(--card-border);
+  border-radius: 0.5rem;
+  background: var(--card-bg);
+  color: var(--card-text);
+  font-variant-numeric: tabular-nums;
+  touch-action: pinch-zoom;
+}
+.card-number {
+  font-weight: 700;
+  line-height: 1.5rem;
+}
+.card-bar {
+  display: block;
+  flex-shrink: 0;
+  width: 60%;
+  height: calc(var(--v, 1) * 3px);
+  border-radius: 2px 2px 0 0;
+  background: var(--bar);
+}
+/* The picked card: a thick border in its own colour, a mark beside the number and a lift, so colour is not the only
+   sign. The border's second 2 px are an inset shadow and the mark sits in the number's line, so the bar keeps its
+   height (R3.1-2). */
+main button.card[aria-pressed='true'] {
+  border-color: var(--picked);
+  box-shadow: inset 0 0 0 2px var(--picked);
+  transform: translateY(-4px);
+}
+main button.card[aria-pressed='true'] .card-number::before {
+  content: '\25BC';
+  margin-right: 1px;
+  font-size: 0.6rem;
+  vertical-align: 0.15em;
+  color: var(--picked);
+}
+main button.card.dragging {
+  border-style: dashed;
+  opacity: 0.7;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.more {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1.5rem;
+  margin-top: 1rem;
+}
+.more a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+
+/* ---- Milestone 2: the rung, a link's note, Copy link, the workings ------------------------------------------- */
+
+.note {
+  margin: 0.25rem 0 0;
+  font-weight: 600;
+}
+.rung {
+  margin: 0 0 0.25rem;
+  min-height: 1.5em;
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+/* R2.1-3: on a phone the target line (two lines from par) and the rung (two lines at 127) keep two lines' room, so the
+   cards never move under a finger when the best rises. */
+@media (max-width: 639.98px) {
+  .targets {
+    min-height: 3em;
+  }
+  .rung {
+    min-height: 3em;
+  }
+}
+.copy-status {
+  margin: 0.5rem 0 0;
+}
+/* Empty, a live region stays in the page (and in the accessibility tree), taking no room (R5.2-3). */
+.copy-status:empty {
+  margin: 0;
+}
+.copy-box label {
+  display: block;
+  font-weight: 600;
+}
+main .copy-field {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 40rem;
+  min-height: 44px;
+  padding: 0.5rem;
+  border: 1px solid var(--field-border);
+  border-radius: 0.375rem;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+}
+
+details.workings,
+details.spoiler {
+  margin-top: 1rem;
+}
+details.workings > summary,
+details.spoiler > summary {
+  display: list-item;
+  min-height: 44px;
+  padding: 0.6rem 0;
+  box-sizing: border-box;
+  font-weight: 600;
+  cursor: pointer;
+}
+.calls,
+.calls ul {
+  margin: 0;
+  padding-left: 1.25rem;
+}
+.calls {
+  padding-left: 0;
+  list-style: none;
+}
+.calls ul {
+  list-style: none;
+  border-left: 2px solid var(--card-border);
+}
+.call {
+  margin: 0.25rem 0;
+  font-variant-numeric: tabular-nums;
+}
+.call-cards {
+  display: inline;
+}
+/* Candidates are underlined with dots and the pivot is boxed: told apart by shape, and named in words beside them. */
+.call-card.candidate {
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+.call-card.pivot {
+  padding: 0 0.2em;
+  border: 2px solid var(--text);
+  border-radius: 0.25rem;
+  font-weight: 700;
+}
+.call-pivot,
+.call-cost {
+  color: var(--muted);
+}
+.sum {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+/* ---- Milestone 3: the adversary --------------------------------------------------------------------------- */
+
+.adv-step {
+  margin: 0.25rem 0 0.5rem;
+  min-height: 3em;
+}
+.adv-cards {
+  display: grid;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  gap: 6px;
+  margin: 0.25rem 0 0.75rem;
+  padding: 0;
+  list-style: none;
+}
+.adv-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  box-sizing: border-box;
+  height: calc(2.5rem + 3px * 20 + 16px);
+  min-width: 44px;
+  padding: 4px 4px 4px;
+  border: 2px solid var(--card-border);
+  border-radius: 0.5rem;
+  background: var(--card-bg);
+  color: var(--card-text);
+  font-variant-numeric: tabular-nums;
+  transition: transform 150ms ease-out;
+}
+.adv-value {
+  font-weight: 700;
+  line-height: 1.5rem;
+}
+.adv-card.blank .adv-value {
+  color: var(--muted);
+}
+.adv-place {
+  font-size: 0.8rem;
+  line-height: 1rem;
+  color: var(--muted);
+}
+/* The two places just compared: a thick border, a mark beside the number and a lift, so colour is not the only sign;
+   their names also say "just compared". As on the workshop's picked card, the border's second 2 px are an inset
+   shadow and the mark sits in the number's line, so every bar is as tall as its number (R3.1-2). */
+.adv-card.compared {
+  border-color: var(--picked);
+  box-shadow: inset 0 0 0 2px var(--picked);
+  transform: translateY(-4px);
+}
+.adv-card.compared .adv-value::before {
+  content: '\25BC';
+  margin-right: 1px;
+  font-size: 0.6rem;
+  vertical-align: 0.15em;
+  color: var(--picked);
+}
+/* A place never given a number during the sort: a dashed border and a star, explained in words below the places. */
+.adv-card.late {
+  border-style: dashed;
+}
+.adv-card.late .adv-value::after {
+  content: '*';
+}
+.adv-end p {
+  margin: 0.5rem 0;
+}
+.adv-never::before {
+  content: '* ';
+}
+
+/* ---- Milestone 4: the size page ----------------------------------------------------------------------------- */
+
+.size-control {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+}
+.size-control label {
+  font-weight: 600;
+}
+main input[type='range'] {
+  flex: 1 1 12rem;
+  max-width: 24rem;
+  height: 44px;
+  margin: 0;
+  background: transparent;
+  accent-color: var(--accent);
+  -webkit-appearance: none;
+  appearance: none;
+}
+/* AC-37: the thumb itself is 44 by 44 px (a round handle on a 6 px track), in the theme's colours. */
+main input[type='range']::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--field-border);
+}
+main input[type='range']::-moz-range-track {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--field-border);
+}
+main input[type='range']::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 44px;
+  height: 44px;
+  margin-top: -19px;
+  border: 3px solid var(--surface);
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+  box-sizing: border-box;
+}
+main input[type='range']::-moz-range-thumb {
+  width: 44px;
+  height: 44px;
+  border: 3px solid var(--surface);
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+  box-sizing: border-box;
+}
+.size-control output {
+  min-width: 6.5em;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.size-table,
+.all-sizes {
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.size-table th,
+.size-table td,
+.all-sizes th,
+.all-sizes td {
+  padding: 0.25rem 0.5rem;
+  border-bottom: 1px solid var(--card-border);
+  text-align: right;
+}
+.size-table thead th,
+.all-sizes thead th {
+  font-size: 0.85rem;
+  vertical-align: bottom;
+}
+.ratio {
+  font-weight: 600;
+}
+.size-figure {
+  max-width: 36rem;
+  margin: 1rem 0;
+}
+.size-figure figcaption,
+.dot-description {
+  color: var(--muted);
+}
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  margin: 0 0 0.25rem;
+  padding: 0;
+  list-style: none;
+  font-size: 0.9rem;
+}
+.legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+.chart {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+.dot-box {
+  max-width: 36rem;
+}
+.chart .grid {
+  stroke: var(--grid);
+  stroke-width: 1;
+}
+.chart .axis {
+  stroke: var(--muted);
+  stroke-width: 1;
+}
+.chart .axis-label,
+.chart .axis-title {
+  fill: var(--muted);
+  font-size: 12px;
+}
+.series .series-line {
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.series .series-marker {
+  stroke: var(--surface);
+  stroke-width: 2;
+}
+.series-1 .series-line { stroke: var(--series-1); }
+.series-1 .series-marker { fill: var(--series-1); }
+.series-2 .series-line { stroke: var(--series-2); }
+.series-2 .series-marker { fill: var(--series-2); }
+.series-3 .series-line { stroke: var(--series-3); }
+.series-3 .series-marker { fill: var(--series-3); }
+.series-4 .series-line { stroke: var(--series-4); }
+.series-4 .series-marker { fill: var(--series-4); }
+.dot-plot .dot {
+  fill: var(--series-3);
+}
+/* The table of all six sizes is for screen readers on screen, and printed (AC-29). */
+.all-sizes-box {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* ---- Milestone 5: the sign-in controls in both themes (AC-10) ------------------------------------------------- */
+/* The template's sign-in styles come first in <head>, so these win at the same weight. Their values are tokens:
+   the template's own in the light theme, Google's dark theme and the page's dark surface in the dark one. */
+
+.hw-signin-button { background: var(--signin-bg); border-color: var(--signin-border); color: var(--signin-text); }
+.hw-signin-button:hover { background: var(--signin-hover); }
+.hw-signin-glyph { color: var(--signin-glyph); }
+.hw-signin-google-logo > span { display: block; }
+.hw-signin-google-logo .hw-g-light { display: var(--g-light); }
+.hw-signin-google-logo .hw-g-dark { display: var(--g-dark); }
+.hw-signin-panel { background: var(--signin-panel-bg); color: var(--signin-panel-text); border-color: var(--signin-panel-border); }
+.hw-signin-panel input[type='email'], .hw-signin-panel input.hw-signin-code-input { background: var(--signin-panel-bg); color: var(--signin-panel-text); border-color: var(--signin-border); }
+.hw-signin-hint { color: var(--signin-hint); }
+.hw-signin-error { color: var(--signin-error); }
+.hw-signin-panel input.hw-signin-code-input[aria-invalid='true'] { border-color: var(--signin-error); }
+.hw-signin-text { color: var(--signin-link); }
+.hw-signin-text:focus-visible, .hw-signin-button:focus-visible { outline-color: var(--signin-link); }
+/* AC-37 (allowed by AC-10): the bar's buttons, the panel's email field and its text buttons at least 44 px high; the
+   narrow icon buttons stay round. Google's padding, type and colours are as the template draws them. */
+.hw-signin-button { height: 44px; border-radius: 22px; }
+.hw-signin-panel input[type='email'] { height: 44px; border-radius: 22px; }
+.hw-signin-text { display: inline-flex; align-items: center; min-height: 44px; }
+.hw-account-delete summary { display: list-item; min-height: 44px; line-height: 44px; }
+/* The form "Delete my account" opens (the template's account.ts): its field, its button and "Sign in again" at 44 px,
+   in the sign-in controls' colours, so the one press that cannot be undone is not a 21 px target (launch review). */
+.hw-account-delete form { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.hw-account-delete label { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.5rem; max-width: 100%; }
+.hw-account-delete input {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--signin-border);
+  border-radius: 22px;
+  background: var(--signin-panel-bg);
+  color: var(--signin-panel-text);
+  font: inherit;
+}
+.hw-account-delete button {
+  box-sizing: border-box;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid var(--signin-border);
+  border-radius: 22px;
+  background: var(--signin-bg);
+  color: var(--signin-text);
+  font: inherit;
+  cursor: pointer;
+}
+.hw-account-delete button:disabled { cursor: default; opacity: 0.6; }
+.hw-account-delete input:focus-visible, .hw-account-delete button:focus-visible { outline: 2px solid var(--signin-link); outline-offset: 2px; }
+@media (max-width: 639.98px) {
+  .hw-signin-icon { width: 44px; padding: 0 11px; }
+}
+
+/* ---- Milestone 5: "Saved arrangements" and the admin page ------------------------------------------------------- */
+
+.saved {
+  margin-top: 1.5rem;
+}
+.saved h2 {
+  margin: 0 0 0.25rem;
+  font-size: 1.15rem;
+}
+.saved h2:focus {
+  outline: none;
+}
+.saved-where {
+  margin: 0;
+  color: var(--muted);
+}
+.saved-status {
+  margin: 0.25rem 0 0;
+}
+/* Empty, the live region stays in the page (and in the accessibility tree), taking no room (R5.2-3). */
+.saved-status:empty {
+  margin: 0;
+}
+.saved-rows {
+  margin: 0.5rem 0;
+  padding: 0;
+  list-style: none;
+}
+.saved-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.25rem 1rem;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--card-border);
+}
+.saved-text {
+  flex: 1 1 18rem;
+  margin: 0;
+}
+.saved-cards {
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.saved-date {
+  color: var(--muted);
+  white-space: nowrap;
+}
+.saved-buttons {
+  display: inline-flex;
+  gap: 0.5rem;
+}
+.saved-copy-box,
+.saved-account {
+  margin: 0.5rem 0;
+}
+.saved-copy-box[hidden],
+.saved-account[hidden] {
+  display: none;
+}
+main button[aria-disabled='true'] {
+  cursor: progress;
+  opacity: 0.75;
+}
+.admin-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 0.5rem;
+}
+.admin-link[hidden] {
+  display: none;
+}
+/* A list wider than a phone scrolls inside its own box, which the keyboard can reach and scroll. */
+.admin-list {
+  overflow-x: auto;
+}
+.admin-table {
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+.admin-table th,
+.admin-table td {
+  padding: 0.25rem 0.5rem;
+  border-bottom: 1px solid var(--card-border);
+  text-align: left;
+  vertical-align: top;
+}
+.admin-table th {
+  white-space: nowrap;
+}
+.admin-table .email {
+  overflow-wrap: anywhere;
+  min-width: 10rem;
+}
+.admin-table .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- About -------------------------------------------------------------------------------------------------- */
+
+.stored-row h4 {
+  margin: 1rem 0 0.25rem;
+}
+.stored-row ul {
+  margin: 0;
+  padding-left: 1.25rem;
+}
+
+/* ---- Narrow screens: five cards a row, shorter bars ----------------------------------------------------------- */
+
+@media (max-width: 639.98px) {
+  .cards {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+  main button.card {
+    height: calc(1.5rem + 2px * 20 + 16px);
+  }
+  .card-bar {
+    height: calc(var(--v, 1) * 2px);
+  }
+  .adv-cards {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+  .adv-card {
+    height: calc(2.5rem + 2px * 20 + 16px);
+  }
+  .size-table th,
+  .size-table td {
+    padding: 0.25rem 0.25rem;
+  }
+  .lede {
+    font-size: 1rem;
+  }
+  .calls ul {
+    padding-left: 0.5rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  main button.card[aria-pressed='true'] {
+    transform: none;
+  }
+  /* AC-26: nothing animates between the adversary's steps. */
+  .adv-card,
+  .adv-card.compared {
+    transform: none;
+    transition: none;
+  }
+}
+
+@media print {
+  hw-theme-toggle { display: none !important; }
+  /* acceptance/m4.md, observation 3: no focus ring on paper, and the dot plot's heading stays with its plot. */
+  :focus-visible { outline: none; }
+  .dots-section,
+  .size-figure {
+    break-inside: avoid;
+  }
+  .all-sizes-box {
+    position: static;
+    width: auto;
+    height: auto;
+    margin: 1rem 0;
+    overflow: visible;
+    clip: auto;
+    white-space: normal;
+  }
+}

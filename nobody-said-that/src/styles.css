@@ -1,0 +1,929 @@
+/*
+ * Nobody Said That. Colours are tokens: light on :root, dark twice (the switch's attribute and the device setting),
+ * both for screens only, so print uses the light set (platform/src/theme/README.md). test/theme.test.ts checks the
+ * contrast of each pair and that no colour is written outside these blocks.
+ */
+:root {
+  color-scheme: light;
+  --bg: #faf9f6;
+  --surface: #ffffff;
+  --text: #1c1917;
+  --muted: #57534e;
+  --rule: #e7e5e4;
+  --field-border: #78716c;
+  --crossed-bg: #f0eeea;
+  --accent: #1d4ed8;
+  --on-accent: #ffffff;
+  --focus: #1d4ed8;
+  --lie: #b91c1c;
+  --ok: #047857;
+  /* Google's Light values for the sign-in buttons on the light page (AC-42). */
+  --g-fill: #ffffff;
+  --g-stroke: #747775;
+  --g-text: #1f1f1f;
+  --g-hover: #f8f9fa;
+}
+@media screen {
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #111214;
+    --surface: #1b1c1f;
+    --text: #ecebe8;
+    --muted: #b5b1ab;
+    --rule: #34343a;
+    --field-border: #8c8780;
+    --crossed-bg: #26262a;
+    --accent: #93c5fd;
+    --on-accent: #0b1120;
+    --focus: #93c5fd;
+    --lie: #fca5a5;
+    --ok: #6ee7b7;
+    /* Google's Dark values for the sign-in buttons on the dark page (AC-42). */
+    --g-fill: #131314;
+    --g-stroke: #8e918f;
+    --g-text: #e3e3e3;
+    --g-hover: #1e1f20;
+  }
+}
+@media screen and (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #111214;
+    --surface: #1b1c1f;
+    --text: #ecebe8;
+    --muted: #b5b1ab;
+    --rule: #34343a;
+    --field-border: #8c8780;
+    --crossed-bg: #26262a;
+    --accent: #93c5fd;
+    --on-accent: #0b1120;
+    --focus: #93c5fd;
+    --lie: #fca5a5;
+    --ok: #6ee7b7;
+    /* Google's Dark values for the sign-in buttons on the dark page (AC-42). */
+    --g-fill: #131314;
+    --g-stroke: #8e918f;
+    --g-text: #e3e3e3;
+    --g-hover: #1e1f20;
+  }
+}
+@media print {
+  hw-theme-toggle { display: none !important; }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+/* A block, never a row flexbox: the deploy adds its footer after main (AC-10). */
+body {
+  margin: 0;
+  font: 17px/1.5 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.top-bar {
+  max-width: 44rem;
+  margin: 0 auto;
+  padding: 0.5rem 1rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+.app-name {
+  font-weight: 700;
+  font-size: 1.05rem;
+  color: var(--text);
+  text-decoration: none;
+}
+.app-name:hover {
+  text-decoration: underline;
+}
+/* The links to the screens (SPEC section 4): after the name; on a phone, on their own row below it. */
+.top-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1rem;
+  margin-right: auto;
+}
+.top-links a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--text);
+  font-weight: 600;
+  text-decoration: none;
+}
+.top-links a:hover,
+.top-links a[aria-current='page'] {
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 0.25em;
+}
+@media (max-width: 639.98px) {
+  .top-bar {
+    row-gap: 0;
+  }
+  .top-links {
+    order: 3;
+    flex-basis: 100%;
+  }
+}
+/* The switch's space is kept before its script runs, so the bar does not move. */
+hw-theme-toggle:not([hidden]) {
+  display: inline-flex;
+  flex: none;
+  width: var(--hw-theme-toggle-size, 44px);
+  height: var(--hw-theme-toggle-size, 44px);
+}
+
+/*
+ * The sign-in panel (src/lib/auth.ts) after the switch, at the right of the bar (AC-32). The template's own rule gives
+ * it `margin-left: auto`, which beside the links' `margin-right: auto` would split the free space and leave the switch
+ * in the middle; here the links alone push the switch and the panel to the right.
+ */
+.top-bar .hw-signin {
+  margin-left: 0;
+}
+.signin-slot:empty {
+  display: none;
+}
+
+/*
+ * The template's buttons and panel take the page's theme (AC-42): Google's Light values on a light page and its Dark
+ * values on a dark one (fill, stroke, text), the G itself unchanged; its white circle behind the G is the button's fill.
+ * The panel is the page's surface.
+ */
+.hw-signin-button {
+  background: var(--g-fill);
+  border-color: var(--g-stroke);
+  color: var(--g-text);
+}
+.hw-signin-button:hover {
+  background: var(--g-hover);
+}
+/* The square behind the G (the asset's first path, white in the light asset) takes the button's fill, as in Google's
+   dark asset; the G's own four colours are not touched. */
+.hw-signin-google-logo svg > path:first-of-type {
+  fill: var(--g-fill);
+}
+.hw-signin-button:focus-visible,
+.hw-signin-text:focus-visible {
+  outline: 3px solid var(--focus);
+}
+.hw-signin-glyph {
+  color: var(--muted);
+}
+.hw-signin-panel {
+  background: var(--surface);
+  color: var(--text);
+  border-color: var(--rule);
+}
+.hw-signin-panel input[type='email'],
+.hw-signin-panel input.hw-signin-code-input {
+  background: var(--surface);
+  color: var(--text);
+  border-color: var(--field-border);
+}
+.hw-signin-hint {
+  color: var(--muted);
+}
+.hw-signin-error {
+  color: var(--lie);
+}
+.hw-signin-text {
+  color: var(--accent);
+}
+/*
+ * Below 640 px the bar wraps and the sign-in buttons may sit at the left of a row, so the panel hangs from the bar's
+ * own edges, not from the buttons: it is always inside the screen, down to 320 px (AC-56).
+ */
+@media (max-width: 639.98px) {
+  .top-bar {
+    position: relative;
+  }
+  .top-bar .hw-signin {
+    position: static;
+  }
+  .top-bar .hw-signin-panel {
+    left: 1rem;
+    right: 1rem;
+    width: auto;
+    max-width: none;
+  }
+}
+/* "Sign-in did not load." with "Try again", where the buttons go (AC-43). */
+.signin-failed {
+  margin: 0;
+  font-size: 0.95rem;
+}
+
+/* S3-2's question between the bar and the page; empty, it takes no room. */
+.account-note {
+  max-width: 44rem;
+  margin: 0 auto;
+  padding: 0 1rem;
+}
+.account-note .question {
+  margin: 0.5rem 0;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--field-border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.account-note .question p {
+  margin: 0 0 0.5rem;
+}
+.account-note .question p:last-child {
+  margin-bottom: 0;
+}
+
+/* The page keeps its height while the script draws, so the deploy's footer does not jump. */
+main {
+  display: block;
+  max-width: 44rem;
+  min-height: 100vh;
+  margin: 0 auto;
+  padding: 0 1rem 2rem;
+}
+
+h1 {
+  margin: 0 0 0.25rem;
+  font-size: 1.6rem;
+  line-height: 1.2;
+}
+h1:focus {
+  outline: none;
+}
+h1:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+p {
+  margin: 0 0 0.75rem;
+}
+
+.case-label {
+  margin: 0.25rem 0 0;
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+.case-note {
+  margin: 0.25rem 0 0;
+  font-weight: 600;
+  color: var(--ok);
+}
+/* "Could not load your progress." is a failure, drawn like "Not saved to your account." (D-105). */
+.case-note.failed {
+  color: var(--lie);
+}
+
+.ai {
+  padding: 0.75rem 1rem;
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+}
+.prompt {
+  margin: 0;
+  font-size: 0.95rem;
+  color: var(--muted);
+}
+.start {
+  color: var(--text);
+}
+.sentence {
+  margin: 0.25rem 0 0;
+  font-size: 1.35rem;
+  font-weight: 650;
+  line-height: 1.3;
+  color: var(--lie);
+}
+.message {
+  margin: 0.25rem 0 0;
+  font-weight: 600;
+}
+.message:empty {
+  display: none;
+}
+
+.task {
+  margin: 0.75rem 0 0.5rem;
+  font-weight: 600;
+}
+
+.lines {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.line {
+  display: flex;
+  gap: 0.75rem;
+  align-items: baseline;
+  width: 100%;
+  min-height: 44px;
+  padding: 0.55rem 0.75rem;
+  font: inherit;
+  text-align: left;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--field-border);
+  border-radius: 10px;
+  cursor: pointer;
+}
+.line-number {
+  min-width: 1.25rem;
+  font-weight: 700;
+  color: var(--muted);
+}
+.line-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.line-tag {
+  display: none;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+.line.crossed {
+  background: var(--crossed-bg);
+}
+.line.crossed .line-text {
+  color: var(--muted);
+  text-decoration: line-through;
+  text-decoration-thickness: 2px;
+}
+.line.crossed .line-tag {
+  display: inline;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin: 1rem 0;
+}
+.primary,
+.secondary,
+.button-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0.5rem 1.1rem;
+  font: inherit;
+  font-weight: 600;
+  border-radius: 999px;
+  cursor: pointer;
+}
+.primary,
+.button-link {
+  color: var(--on-accent);
+  background: var(--accent);
+  border: 2px solid var(--accent);
+  text-decoration: none;
+}
+/* Unavailable, but still in the tab order (AC-6): a press does nothing. */
+.primary[aria-disabled='true'] {
+  color: var(--muted);
+  background: transparent;
+  border-color: var(--field-border);
+  cursor: not-allowed;
+}
+.secondary {
+  color: var(--text);
+  background: transparent;
+  border: 2px solid var(--field-border);
+}
+/* "Try again" while it saves (AC-57, AC-58): unavailable, still focused and in the tab order. */
+.secondary[aria-disabled='true'] {
+  color: var(--muted);
+  cursor: not-allowed;
+}
+
+:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.result {
+  margin-top: 1rem;
+  padding: 0.75rem 1rem;
+  background: var(--surface);
+  border: 2px solid var(--ok);
+  border-radius: 12px;
+}
+.result[hidden] {
+  display: none;
+}
+.result-line {
+  font-weight: 700;
+}
+.why-label {
+  font-weight: 600;
+}
+
+/* Milestone 2: the words of the sentence as buttons, the word panel, the tries, the receipt and the memory. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+/* Each word after the start words is a button, drawn as one: underlined in the sentence's colour (AC-14). */
+.word {
+  display: inline;
+  margin: 0;
+  padding: 0 0.05em;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-radius: 3px;
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 0.2em;
+  cursor: pointer;
+}
+.word:hover,
+.word[aria-expanded='true'] {
+  background: var(--crossed-bg);
+}
+.hint {
+  margin: 0.25rem 0 0;
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+.hint[hidden],
+.panel[hidden] {
+  display: none;
+}
+.panel {
+  margin: 0.5rem 0 0;
+  padding: 0.5rem 0.75rem;
+  background: var(--bg);
+  border: 1px solid var(--field-border);
+  border-radius: 10px;
+}
+.panel:focus {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.panel p {
+  margin: 0 0 0.35rem;
+}
+.panel-title {
+  font-weight: 700;
+}
+.candidates {
+  margin: 0 0 0.5rem;
+  padding-left: 1.25rem;
+}
+.cand-word {
+  font-weight: 600;
+}
+.panel-note {
+  font-weight: 600;
+}
+.small {
+  min-height: 44px;
+  padding: 0.25rem 0.9rem;
+  font-size: 0.95rem;
+}
+.tries {
+  margin: 0;
+  align-self: center;
+  color: var(--muted);
+}
+.result-head {
+  /* Brought into view after a solve on a phone (AC-46), with a little room below "Next case". */
+  scroll-margin-bottom: 1rem;
+}
+.result-head p {
+  margin: 0 0 0.5rem;
+}
+.result-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+.share-status {
+  /* "Copied" is brought into view with a little room, so a fractional position cannot leave it a hair outside (AC-51). */
+  scroll-margin-block: 0.5rem;
+}
+.result-head .share-status:empty {
+  margin: 0;
+}
+.share-fallback[hidden] {
+  display: none;
+}
+.share-fallback label {
+  display: block;
+  margin-bottom: 0.25rem;
+}
+textarea {
+  width: 100%;
+  padding: 0.4rem 0.5rem;
+  font: inherit;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--field-border);
+  border-radius: 8px;
+  resize: vertical;
+}
+
+/* A second link drawn as a button, beside a first one (a friend's result, a broken link). */
+.button-link.secondary-link {
+  color: var(--text);
+  background: transparent;
+  border-color: var(--field-border);
+}
+
+/* A friend's notebook (AC-28): who wrote it, before anything else. */
+.banner {
+  margin: 0.5rem 0 0;
+  padding: 0.5rem 0.75rem;
+  font-weight: 600;
+  background: var(--surface);
+  border: 1px solid var(--field-border);
+  border-left-width: 4px;
+  border-radius: 8px;
+}
+
+/* Make your own (AC-24 to AC-27). */
+.box-field label {
+  display: block;
+  margin-bottom: 0.25rem;
+  font-weight: 600;
+}
+.notebook-box {
+  min-height: 10rem;
+}
+.problems {
+  margin: 0 0 0.75rem;
+  padding-left: 1.25rem;
+  color: var(--lie);
+  font-weight: 600;
+}
+.problems[hidden],
+.untold[hidden],
+.chosen[hidden] {
+  display: none;
+}
+.untold-list {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0 0 0.75rem;
+  padding: 0;
+  list-style: none;
+}
+.untold-item {
+  width: 100%;
+  min-height: 44px;
+  padding: 0.55rem 0.75rem;
+  font: inherit;
+  font-weight: 650;
+  text-align: left;
+  color: var(--lie);
+  background: var(--surface);
+  border: 1px solid var(--field-border);
+  border-radius: 10px;
+  cursor: pointer;
+}
+.untold-item[aria-pressed='true'] {
+  border: 2px solid var(--accent);
+}
+.untold-note {
+  color: var(--muted);
+}
+.chosen {
+  /* Under the sentence chosen (AC-52), with a little room when the page moves to show it. */
+  margin: 0.5rem 0 0.25rem;
+  padding: 0.5rem 0.75rem;
+  border-left: 3px solid var(--accent);
+  scroll-margin-block: 0.5rem;
+}
+.chosen p {
+  margin: 0 0 0.5rem;
+}
+.chosen .fewest {
+  font-weight: 700;
+}
+.replace-ask {
+  margin: 0 0 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--field-border);
+  border-radius: 10px;
+}
+.replace-ask p {
+  margin: 0 0 0.5rem;
+}
+.replace-ask[hidden] {
+  display: none;
+}
+.result-actions button[hidden] {
+  display: none;
+}
+
+/* The case list (AC-21). */
+.solved-count {
+  font-weight: 600;
+}
+.chapter h2 {
+  margin-top: 1.25rem;
+}
+.case-list {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.case-link {
+  display: block;
+  min-height: 44px;
+  padding: 0.55rem 0.75rem;
+  color: var(--text);
+  text-decoration: none;
+  background: var(--surface);
+  border: 1px solid var(--field-border);
+  border-radius: 10px;
+}
+.case-link:hover .case-link-name {
+  text-decoration: underline;
+}
+.case-link-title,
+.case-link-status {
+  display: block;
+}
+.case-link-name {
+  font-weight: 700;
+}
+.case-link-start {
+  color: var(--muted);
+}
+.case-link-status {
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+.case-link-mark {
+  font-weight: 600;
+}
+.case-link.solved .case-link-mark,
+.case-link.perfect .case-link-mark {
+  color: var(--ok);
+}
+h2 {
+  margin: 1rem 0 0.25rem;
+  font-size: 1.15rem;
+}
+.receipt-sentence {
+  font-weight: 650;
+  color: var(--lie);
+}
+.receipt-list {
+  margin: 0;
+  padding-left: 1.25rem;
+}
+.memory {
+  margin-top: 1rem;
+}
+.memory summary {
+  min-height: 44px;
+  padding: 0.6rem 0;
+  font-weight: 600;
+  cursor: pointer;
+}
+.memory-field {
+  margin: 0.25rem 0 0.5rem;
+}
+select {
+  min-height: 44px;
+  padding: 0.25rem 0.5rem;
+  font: inherit;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--field-border);
+  border-radius: 8px;
+}
+.memory-sentence {
+  font-weight: 650;
+}
+
+/*
+ * From 960 px wide: two columns (D-42, D-46). The AI's sentence at the left and the task and the notebook at the right;
+ * below both, "Retrain" and "Start over" at the right and, once solved, the result at the left, its first line level
+ * with "Retrain". However long the notebook, a solving click then finds the result beside the button it pressed, so
+ * the scroll that shows the result's head keeps "Retrain" in view (AC-50); for the short cases the head is in view at
+ * 1280 by 800 and nothing scrolls (AC-46). The reading order is the page's order, unchanged.
+ */
+@media (min-width: 960px) {
+  .top-bar,
+  main {
+    max-width: 64rem;
+  }
+  .case {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-areas:
+      'note note'
+      'label label'
+      'heading heading'
+      'intro intro'
+      'ai notebook'
+      'result actions';
+    column-gap: 2rem;
+    align-items: start;
+  }
+  .case > .case-note,
+  .case > .banner {
+    grid-area: note;
+  }
+  .case > .case-label {
+    grid-area: label;
+  }
+  .case > h1 {
+    grid-area: heading;
+  }
+  .case > .intro {
+    grid-area: intro;
+  }
+  /* The AI's section sits in a wrapper that fills the 'ai' grid area, as tall as the notebook beside it. A sticky box
+     is held by its containing block: this wrapper, not the whole grid, so the section stays in view while the player
+     scrolls down a long notebook and never leaves its row to cover the result below (D-46, D-50; R3.1-1). */
+  .case > .ai-area {
+    grid-area: ai;
+    align-self: stretch;
+  }
+  .ai-area > .ai {
+    position: sticky;
+    top: 0.75rem;
+  }
+  .case > .notebook {
+    grid-area: notebook;
+  }
+  .case > .notebook > .task {
+    margin-top: 0;
+  }
+  .case > .actions {
+    grid-area: actions;
+  }
+  .case > .result {
+    grid-area: result;
+  }
+}
+
+/* Signed in (AC-33): the home page's case height is kept while the records load; a save that failed. */
+.case-loading {
+  min-height: 60vh;
+}
+.account-state {
+  font-weight: 600;
+}
+.save-status p {
+  margin: 0 0 0.5rem;
+  color: var(--lie);
+  font-weight: 600;
+}
+
+/* My data (AC-36) and Admin (AC-37). */
+.confirm {
+  margin: 0 0 1rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--field-border);
+  border-radius: 10px;
+}
+.confirm p {
+  margin: 0 0 0.5rem;
+}
+.kept {
+  margin-top: 2rem;
+}
+/* "Delete my account": the template's control drawn like the page's own buttons and fields (D-67), and AC-55's notice. */
+.hw-account-delete,
+.delete-notice {
+  margin: 0 0 1rem;
+}
+.hw-account-delete summary,
+.delete-notice-title {
+  font-weight: 600;
+}
+.hw-account-delete summary {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+.hw-account-delete form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+}
+.hw-account-delete label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.hw-account-delete input {
+  min-height: 44px;
+  padding: 0.4rem 0.6rem;
+  font: inherit;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--field-border);
+  border-radius: 8px;
+}
+.hw-account-delete button {
+  min-height: 44px;
+  padding: 0.5rem 1.1rem;
+  font: inherit;
+  font-weight: 600;
+  color: var(--text);
+  background: transparent;
+  border: 2px solid var(--field-border);
+  border-radius: 999px;
+  cursor: pointer;
+}
+.hw-account-delete button:disabled {
+  color: var(--muted);
+  cursor: not-allowed;
+}
+.delete-notice p {
+  margin: 0 0 0.25rem;
+}
+.hw-signin-panel .delete-notice {
+  margin: 0;
+}
+.delete-notice a {
+  color: var(--accent);
+}
+.table-wrap {
+  overflow-x: auto;
+}
+.table-wrap:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+.people {
+  border-collapse: collapse;
+  width: 100%;
+}
+.people caption {
+  text-align: left;
+  font-weight: 600;
+  margin-bottom: 0.5rem;
+}
+.people th,
+.people td {
+  padding: 0.35rem 0.5rem;
+  border-bottom: 1px solid var(--rule);
+  text-align: left;
+}
+.people td.number {
+  text-align: right;
+}
+
+/* The link to My data, in the app's footer area, above the deploy's footer (SPEC section 4). */
+.app-foot {
+  max-width: 44rem;
+  margin: 0 auto;
+  padding: 1rem;
+}
+.app-foot a {
+  color: var(--text);
+  font-weight: 600;
+}
+@media (min-width: 960px) {
+  .account-note,
+  .app-foot {
+    max-width: 64rem;
+  }
+}
+
+/* How it works (AC-38). */
+.how-lines,
+.how-steps {
+  padding-left: 1.5rem;
+}
+.how-lines li,
+.how-steps li {
+  margin: 0 0 0.35rem;
+}
+.how h2 {
+  margin-top: 2rem;
+}

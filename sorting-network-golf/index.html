@@ -9,6 +9,8 @@
     <meta name="description" content="Build a sorting machine by clicking, over seven holes of 2 to 8 wires: see which input it still gets wrong, and measure it against the proven fewest comparators. Free, in your browser." />
     <meta name="color-scheme" content="light dark" />
     <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2064%2064'%3E%3Crect%20width='64'%20height='64'%20rx='12'%20fill='%23312E81'/%3E%3Cpath%20d='M10%2018H54M10%2032H54M10%2046H54'%20stroke='%23ffffff'%20stroke-width='4'%20stroke-linecap='round'/%3E%3Cpath%20d='M32%2018V46'%20stroke='%23FF7A45'%20stroke-width='5'/%3E%3Ccircle%20cx='32'%20cy='18'%20r='6'%20fill='%23FF7A45'/%3E%3Ccircle%20cx='32'%20cy='46'%20r='6'%20fill='%23FF7A45'/%3E%3C/svg%3E" />
+    <!-- AC-38: with JavaScript off, the page says so and does not claim to be loading. -->
+    <noscript><style>.loading { display: none; }</style></noscript>
   </head>
   <body>
     <!-- Keep body a column (or a plain block): the deploy adds its footer after #app. -->
@@ -20,6 +22,7 @@
     <main id="app">
       <p class="intro">Build a sorting machine by clicking: join wires with comparators until every input comes out sorted, in as few strokes as you can.</p>
       <p class="loading">Loading the course...</p>
+      <noscript><p class="noscript">This game needs JavaScript.</p></noscript>
     </main>
     <script type="module" src="/src/main.ts"></script>
   </body>

@@ -248,6 +248,7 @@ test.describe('AC-53 and AC-54 signed out: a choice first, then the person’s o
     // "Forget my key" removes it.
     await page.goto('/#/make');
     await page.getByRole('button', { name: 'Forget my key' }).click();
+    await page.getByRole('dialog', { name: 'Forget your key?' }).getByRole('button', { name: 'Forget my key' }).click();
     expect(await page.evaluate(() => localStorage.getItem('hintwise.anthropicKey'))).toBeNull();
     await expect(page.getByText('Sign in, or use your own key, to make a deck from a topic')).toBeVisible();
   });
@@ -258,6 +259,7 @@ test.describe('AC-53 and AC-54 signed out: a choice first, then the person’s o
     await page.goto('/#/make');
     await expect(page.getByText('Your key ending in WXYZ is saved.')).toBeVisible();
     await page.getByRole('button', { name: 'Forget my key' }).click();
+    await page.getByRole('dialog', { name: 'Forget your key?' }).getByRole('button', { name: 'Forget my key' }).click();
     expect(await page.evaluate(() => localStorage.getItem('hintwise.anthropicKey'))).toBeNull();
     await expect(page.locator('.own-key')).toBeVisible();
     await expect(page.getByText('Your key is forgotten on this device.')).toBeVisible();

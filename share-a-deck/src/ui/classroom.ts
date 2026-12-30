@@ -14,7 +14,7 @@ import { answer, currentCard, currentIndex, newRound, score, timeUp, undo, type 
 import { CHOICES, readSettings, writeSettings, type StorageLike } from '../core/settings';
 import { newGame, playOff, recordRound, restart, result, totals, upNext, type Game } from '../core/teams';
 import { createSound, type AudioContextCtor } from '../lib/sound';
-import { button, el, ignoreHeldKey, type Child, type Screen } from './dom';
+import { button, el, ignoreHeldKey, type Child, type RoundEvents, type Screen } from './dom';
 import { fitText, type Overflows } from './fit';
 import { scoreboard } from './scoreboard';
 import { DEFAULT_TEAMS, WORDS, checkbox, select, teamsFieldset, type TeamsDraft } from './setup';
@@ -52,6 +52,8 @@ export interface ClassroomDeps {
   backHash: string;
   /** How the word's overflow is measured (the browser's scroll sizes; a fake in jsdom). */
   overflows?: Overflows;
+  /** Each round's start and end (AC-69, AC-75). */
+  events?: RoundEvents;
 }
 
 /** "Next word every N seconds" (AC-41): 0 is off. */
@@ -240,6 +242,7 @@ export function classroomScreen(deck: PlayDeck, deps: ClassroomDeps): Screen {
   function startRound(): void {
     // Called from a click: the sound may start here.
     sound.unlock();
+    deps.events?.started();
     round = newRound(texts, deps.rng(), { passCost: 0 });
     timer = new RoundTimer(settings.time * 1000, deps.now);
     blank = false;
@@ -477,6 +480,7 @@ export function classroomScreen(deck: PlayDeck, deps: ClassroomDeps): Screen {
     say(SAY.end(round.ended === 'deck' ? 'deck' : 'time', round.correct.length, round.passed.length));
     lastRound = round;
     setStage(false);
+    deps.events?.finished();
     if (game) {
       game = recordRound(game, score(round));
       if (result(game)) drawFinal();

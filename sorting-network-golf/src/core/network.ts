@@ -87,3 +87,24 @@ export function trace(network: Network, input: readonly number[]): Trace {
   }
   return { columns, swaps, output: v };
 }
+
+/**
+ * AC-24: for each comparator, whether it does nothing: it swaps on none of the
+ * 2^n inputs of 0s and 1s, run through the comparators before it. Such a
+ * comparator can be removed and the network sorts exactly the same inputs.
+ */
+export function idleComparators(network: Network, n: number): boolean[] {
+  const swapped = network.map(() => false);
+  for (let mask = 0; mask < 1 << n; mask++) {
+    let m = mask;
+    network.forEach(([a, b], j) => {
+      const ba = bit(n, a);
+      const bb = bit(n, b);
+      if (m & ba && !(m & bb)) {
+        m ^= ba | bb;
+        swapped[j] = true;
+      }
+    });
+  }
+  return swapped.map((s) => !s);
+}

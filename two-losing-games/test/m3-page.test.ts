@@ -543,3 +543,50 @@ describe("G8 another tab's change and an address that names a form not in the li
     expect(location.hash).toBe('');
   });
 });
+
+describe('R3.2-1 the reveal names the highest drift as shown, and of equal ones the climber shown last', () => {
+  const named = () => $('.share').textContent!.match(/ with ([AB]+),/)![1];
+
+  it('ABABB, BABAB, ABABB, then Play game A: the reveal and the step player stay on ABABB; the reverse stays on BABAB', async () => {
+    mount();
+    for (const p of ['ABABB', 'BABAB', 'ABABB']) await app.run(p);
+    byName('Play game A').click();
+    await settle();
+    expect(named()).toBe('ABABB');
+    expect($('.following').textContent).toBe('"Next turn" follows ABABB.');
+    mount();
+    for (const p of ['BABAB', 'ABABB', 'BABAB']) await app.run(p);
+    byName('Play game A').click();
+    await settle();
+    expect(named()).toBe('BABAB');
+    expect($('.following').textContent).toBe('"Next turn" follows BABAB.');
+  });
+
+  it('the nearest case: a higher drift run earlier still wins over a lower one shown later (ABABB, ABB, then B)', async () => {
+    mount();
+    await app.run('ABABB');
+    await app.run('ABB');
+    byName('Play game B').click();
+    await settle();
+    expect(named()).toBe('ABABB');
+  });
+
+  it('another form: rotations whose drifts differ only in the last bits (ABB, BAB, BBA) tie at the tenth shown, so the one shown last is named', async () => {
+    mount();
+    for (const p of ['BBA', 'BAB', 'ABB']) await app.run(p);
+    await app.run('A');
+    expect(named()).toBe('ABB');
+    await app.run('BAB');
+    await app.run('B');
+    expect(named()).toBe('BAB');
+    // And a pattern with both letters is named itself, as AC-12 says, whatever ran before.
+    await app.run('AABB');
+    expect(named()).toBe('AABB');
+  });
+
+  it('with nothing run this visit, the kept list decides: its highest drift, and of equal ones the first kept', () => {
+    localStorage.setItem(LIST_KEY, '["ABB","ABABB","A"]');
+    mount();
+    expect(named()).toBe('ABABB');
+  });
+});
