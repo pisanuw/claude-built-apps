@@ -185,7 +185,7 @@ describe('AC-67: World 4’s histogram', () => {
     // 5,000 players, each with their own step count. Optimal players set all ten paragraphs optimally; the others set
     // each paragraph with one of `settings` settings at random (two: optimal or greedy; three, D-127: with the lookahead).
     const sizes: string[] = [];
-    const measure = (share: number, settings: number[][][][], label: string) => {
+    const measure = (share: number, settings: number[][][], label: string) => {
       let seed = 7;
       const rnd = () => (seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31;
       const rows = Array.from({ length: 5000 }, (_, i) => ({
