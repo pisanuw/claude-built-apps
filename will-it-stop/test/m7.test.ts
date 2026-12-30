@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { loadBank } from '../src/core/bank';
 import { encodeProgram } from '../src/core/challenge';
-import { LOAN_TO, START_CHIPS, STAKES } from '../src/core/chips';
+import { LOAN_TO, replay, START_CHIPS, STAKES } from '../src/core/chips';
 import { todaysFive } from '../src/core/day';
 import { ABOUT, MSG } from '../src/core/messages';
 import { programSentences } from '../src/core/render';
@@ -66,8 +66,15 @@ describe('AC-53: the About page', () => {
     const t = aboutText();
     expect(t).toContain('Anyone who likes a puzzle. You need no programming background to play.');
     expect(t).toContain('Teachers, too. A class needs no accounts, no setup and nothing installed');
-    for (const use of ['the same five programs on the same day', '"Send this program to a friend" opens exactly one program', 'In "Make your own", students build programs the referee can prove', '"Why?" and "The one nobody knows" show why no program can always tell'])
+    for (const use of [
+      'the same five programs on the same day',
+      '"Send this program to a friend" opens exactly one program',
+      'In "Make your own", students build programs the referee can prove',
+      // acceptance/m7.md, observation 1: each of the two pages for what it shows.
+      '"Why?" shows why no program can always tell, and "The one nobody knows" runs a program nobody has proved always stops.',
+    ])
       expect(t, use).toContain(use);
+    expect(t).not.toContain('"The one nobody knows" show why');
   });
 
   it('five a day, from gentle to tricky, the same for everyone, a new set at 00:00 UTC, back only after 60 days (as the bank does it)', () => {
@@ -87,8 +94,13 @@ describe('AC-53: the About page', () => {
   });
 
   it('chips: only for fun, 100 a day, playing the only way to get them, back to 100 the next day (as chips.ts does it)', () => {
+    // R7.1-5: under 10 before a bet, the balance is raised to 10 (not 10 added): 5 chips become 10.
+    const five = replay([{ stake: 50, correct: false }, { stake: 25, correct: false }, { stake: 10, correct: false }, { stake: 10, correct: false }]);
+    expect(five.afterEach.at(-1)).toBe(5);
+    expect(five.before.at(-1)).toBe(LOAN_TO);
     open('#/about');
-    expect(aboutText()).toContain(`Chips are only for fun. Every day starts with ${START_CHIPS}, and you stake ${STAKES.join(', ').replace(/, (\d+)$/, ' or $1')} on each call. Playing is the only way to get chips: a right call wins its stake, and if you have fewer than ${LOAN_TO} before a bet, the house lends you ${LOAN_TO}. They start again at ${START_CHIPS} the next day.`);
+    expect(aboutText()).not.toContain('lends');
+    expect(aboutText()).toContain(`Chips are only for fun. Every day starts with ${START_CHIPS}, and you stake ${STAKES.join(', ').replace(/, (\d+)$/, ' or $1')} on each call. Playing is the only way to get chips: a right call wins its stake, and if you have fewer than ${LOAN_TO} before a bet, the house tops you up to ${LOAN_TO}. They start again at ${START_CHIPS} the next day.`);
   });
 
   it('how the referee decides, that it runs in the browser, and its honest limit, in the README\'s words', () => {
@@ -242,5 +254,8 @@ describe('AC-54: the link preview in index.html', () => {
     expect(source).toContain('Will it stop?');
     expect(source).toContain('<li>Stop when red is even.</li>');
     expect(source).not.toMatch(/proves|You were|goes round/);
+    // R7.1-6: both side buttons drawn alike, as the app draws them; neither is marked.
+    expect(source).not.toMatch(/span:(first|last|nth)-child|span\.(chosen|picked)/);
+    expect(source).toContain('<div class="sides"><span>It stops</span><span>It never stops</span></div>');
   });
 });

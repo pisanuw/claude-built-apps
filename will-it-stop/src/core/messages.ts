@@ -270,7 +270,6 @@ export const pastSetWords = (n: number): string => `You bet on this one in Set #
 /** The run's heading for a bet with no chips ("More programs", a shared program). */
 export const saidWords = (side: 'stops' | 'forever'): string => (side === 'stops' ? 'You said it stops.' : 'You said it never stops.');
 
-/** `#/why` (AC-32): Contrary, the referee's trap, and what follows from it. */
 /**
  * `#/about` (CR-11, AC-53): fixed text, in words taken from the README's introduction, "For a class", "How it decides"
  * and "One honest limit". Each part is a heading and its paragraphs; the page ends with the link to Privacy. Chips are said to be got only by playing, with
@@ -289,7 +288,7 @@ export const ABOUT = {
       'Who it is for',
       [
         'Anyone who likes a puzzle. You need no programming background to play.',
-        'Teachers, too. A class needs no accounts, no setup and nothing installed, on phones or laptops. Everyone plays the same five programs on the same day, so the class can call them together and argue about the reasons before reading the referee\u2019s. "Send this program to a friend" opens exactly one program, to put on the board for a vote. In "Make your own", students build programs the referee can prove and send them to a partner as challenges. "Why?" and "The one nobody knows" show why no program can always tell.',
+        'Teachers, too. A class needs no accounts, no setup and nothing installed, on phones or laptops. Everyone plays the same five programs on the same day, so the class can call them together and argue about the reasons before reading the referee\u2019s. "Send this program to a friend" opens exactly one program, to put on the board for a vote. In "Make your own", students build programs the referee can prove and send them to a partner as challenges. "Why?" shows why no program can always tell, and "The one nobody knows" runs a program nobody has proved always stops.',
       ],
     ],
     [
@@ -301,7 +300,7 @@ export const ABOUT = {
     [
       'Chips',
       [
-        'Chips are only for fun. Every day starts with 100, and you stake 10, 25 or 50 on each call. Playing is the only way to get chips: a right call wins its stake, and if you have fewer than 10 before a bet, the house lends you 10. They start again at 100 the next day.',
+        'Chips are only for fun. Every day starts with 100, and you stake 10, 25 or 50 on each call. Playing is the only way to get chips: a right call wins its stake, and if you have fewer than 10 before a bet, the house tops you up to 10. They start again at 100 the next day.',
       ],
     ],
     [
@@ -322,6 +321,7 @@ export const ABOUT = {
   privacy: ['The Privacy page', ' says what is kept about you, where, for how long, and who sees it.'],
 } as const;
 
+/** `#/why` (AC-32): Contrary, the referee's trap, and what follows from it. */
 export const WHY = {
   title: "Why can't a computer just tell you?",
   question: 'You are the referee. Contrary asks you: will I stop? Then it does the opposite.',

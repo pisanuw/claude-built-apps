@@ -567,15 +567,16 @@ describe('R5.1-5 and CR-6: the README says what the privacy note says', () => {
       'a random id for this browser (`hintwise.browserId`), which the sign-in service uses against abuse',
       'it stays after "Sign out", "Delete my account" and "Delete my history", until you clear the site\'s data',
       'The time of your last code request (`hintwise.signInCodeAt`, a time only, not your address or the code) is kept until your next sign-in',
-      'Signing in with Google keeps a one-time value that checks Google\'s answer, until Google sends you back, you sign out or you clear the site\'s data',
-      'logs each request for a code for 30 days, with your email address, your network address and the browser id only as keyed hashes',
+      'after a Google sign-in it may also hold the key Google gave for that sign-in',
+      'Signing in with Google keeps a one-time value that checks Google\'s answer. It holds nothing about you and cannot be used again once Google has sent you back, and it stays until you sign out or clear the site\'s data',
+      'logs each request for a code for 30 days, then deletes it when a later request is logged; the log holds your email address, your network address and the browser id only as keyed hashes',
       'an unused code is deleted an hour or more after its 10 minutes are up',
-      'the crowd counts (`wis.counted`), so that each bet is counted once',
-      'up to 20 of them (`wis.crowd.said`',
-      'they stay after "Delete my history", "Sign out" and "Delete my account", until you clear the site\'s data',
+      'a list of program numbers (`wis.counted`): the programs bet on here and, once you sign in, every program in your saved record, so that no bet is counted twice',
+      'For the last 20 of them it also keeps the counts the database sent back and when the bet was sent (`wis.crowd.said`',
+      'The list holds no side and no result, and it stays after "Delete my history", "Sign out" and "Delete my account", until you clear the site\'s data',
     ])
       expect(readme, words).toContain(words);
-    expect(readme).not.toContain('the key that shows it is you');
+    for (const gone of ['the key that shows it is you', 'until Google sends you back', 'nothing about who bet']) expect(readme, gone).not.toContain(gone);
   });
 });
 

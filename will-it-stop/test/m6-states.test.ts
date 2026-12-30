@@ -106,6 +106,10 @@ describe('AC-47: each screen shows its words in that state', () => {
     open('#/', { bank: { not: 'a bank' } });
     expect(document.querySelector('.error')?.textContent).toBe(MSG.readError);
     expect(document.querySelector('.error')?.getAttribute('role')).toBe('alert');
+    // R7.1-7: the line above the error is Today's line, with its link to the About page (CR-11).
+    expect(document.querySelectorAll('main .intro')).toHaveLength(1);
+    expect(document.querySelector('main .intro')?.textContent).toBe(`${MSG.intro} ${MSG.whatIsThis}`);
+    expect(document.querySelector('main .intro a[href="#/about"]')?.textContent).toBe(MSG.whatIsThis);
   });
 
   it('Today: the crowd line counting, then failed', async () => {
