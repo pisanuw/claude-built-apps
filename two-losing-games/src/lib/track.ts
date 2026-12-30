@@ -25,13 +25,52 @@ export type GameEvent =
   | { name: 'why_shown'; props?: undefined }
   | { name: 'link_copied'; props: { kind: 'pattern' | 'challenge' } };
 
-/** Sends one event when the deploy's script is there; otherwise, or if it throws, nothing. */
-export function track(event: GameEvent): void {
+type Send = (name: string, props?: Record<string, string | number | boolean>) => void;
+
+/** Events made before the deploy's analytics script has run (L-1, D-82), at most this many. */
+export const WAITING_MAX = 20;
+const waiting: GameEvent[] = [];
+let hooked = false;
+
+function deliver(send: Send, event: GameEvent): void {
   try {
-    const send = globalThis.window?.hintwise?.track;
-    if (!send) return;
     if (event.props) send(event.name, { ...event.props });
     else send(event.name);
+  } catch {
+    /* counting never breaks the game */
+  }
+}
+
+/**
+ * Sends one event through the deploy's script (L-1, D-82, as Tangle to Untie's D-77 and Nobody Said That's D-89). The
+ * deploy adds `hw-events.js` as a deferred tag after Vite's module script, so the page draws a link's first run (its
+ * `pattern_run`, and `why_shown` when the reveal opens) before `window.hintwise.track` exists. An event made then
+ * waits, in order (at most 20), and goes once the document has been parsed (`DOMContentLoaded`, which follows every
+ * deferred script) or, at the latest, on `load`. With no tracker by `load` (a build without the deploy's script) the
+ * waiting events are dropped, and once the page has loaded nothing waits. A failure of the script is silent.
+ */
+export function track(event: GameEvent): void {
+  try {
+    const win = globalThis.window;
+    if (!win) return;
+    const send = win.hintwise?.track;
+    if (send) return deliver(send, event);
+    if (win.document.readyState === 'complete') return;
+    if (waiting.length < WAITING_MAX) waiting.push(event.props ? { ...event, props: { ...event.props } } as GameEvent : event);
+    if (hooked) return;
+    hooked = true;
+    const flush = (last: boolean) => {
+      const t = win.hintwise?.track;
+      if (!t && !last) return;
+      for (const e of waiting.splice(0)) if (t) deliver(t, e);
+      win.document.removeEventListener('DOMContentLoaded', early);
+      win.removeEventListener('load', late);
+      hooked = false;
+    };
+    const early = () => flush(false);
+    const late = () => flush(true);
+    win.document.addEventListener('DOMContentLoaded', early);
+    win.addEventListener('load', late);
   } catch {
     /* counting never breaks the game */
   }
