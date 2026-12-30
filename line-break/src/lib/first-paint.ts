@@ -54,6 +54,8 @@ export function screenDrawn(win: Win | null = typeof window === 'undefined' ? nu
   } else if (win?.requestAnimationFrame) {
     const raf = win.requestAnimationFrame.bind(win);
     raf(() => raf(go));
+    // Frames do not run in a hidden tab: the bound still holds there (R7.1-5).
+    setTimeout(go, SCREEN_PAINT_WAIT_MS);
   } else go();
 }
 

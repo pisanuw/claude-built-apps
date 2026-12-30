@@ -99,6 +99,16 @@ describe('the first screen and the account’s requests', () => {
     expect(m.firstScreenPainted()).toBe(true);
   });
 
+  it('R7.1-5: without largest-paint entries and with frames that never come (a hidden tab), opens after SCREEN_PAINT_WAIT_MS', () => {
+    vi.useFakeTimers();
+    m.screenDrawn({ requestAnimationFrame: () => 1 });
+    vi.advanceTimersByTime(m.SCREEN_PAINT_WAIT_MS - 1);
+    expect(m.firstScreenPainted()).toBe(false);
+    vi.advanceTimersByTime(1);
+    vi.advanceTimersByTime(1);
+    expect(m.firstScreenPainted()).toBe(true);
+  });
+
   it('lets a held request go after the wait when no screen is drawn', async () => {
     vi.useFakeTimers();
     const sent: string[] = [];
