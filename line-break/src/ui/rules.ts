@@ -17,8 +17,10 @@ import { BACKSTOP_MS, MAX_RULE_CHARACTERS, STEP_LIMIT } from '../rules/limits';
 import type { ParagraphResult } from '../rules/run';
 import { RULE_PARAGRAPHS, SET_KEY, SET_OPTIMUM } from '../levels/world4';
 import type { Level } from '../levels';
-import type { ApiResult, SetHistogram, SetPostAnswer } from '../lib/answers-api';
+import type { ApiResult, ClassFields, SetHistogram, SetPostAnswer } from '../lib/answers-api';
 import { renderSetHistogram, type SetNote } from './set-histogram';
+import { fullnessOf, RULES_LINK, type ShareFacts } from '../core/share';
+import { renderShare } from './share';
 import { columnStyle, rowEl, stateWords } from './level';
 import type { Ctx, Screen } from './app';
 import { h } from './dom';
@@ -42,6 +44,10 @@ export const RULES_TEXT = {
   submitNeeds: 'Submit needs a run with all ten paragraphs allowed.',
   submitStale: 'Your rule has changed since this run. Run it again to submit it.',
   noStart: 'The run was stopped on this device: it did not start within 10 seconds. No score.',
+  deletedElsewhere: 'Your saved rule was deleted from your account on another device. The rule shown is the work kept in this browser; it is saved to your account again when you run it or leave the editor.',
+  noLoad: 'The run could not start: the part of the game that runs rules did not load within 60 seconds. Check your connection and press Run again.',
+  loadFailed: 'The run could not start: the part of the game that runs rules did not load. Check your connection and press Run again.',
+  loadingRunner: 'Loading the part of the game that runs rules.',
   notBetter: 'This run does not beat your recorded best, so it is not sent.',
   unavailable: "Other players' results are not available right now.",
   changed: 'World 4 has changed. Reload the page to get the new one.',
@@ -64,6 +70,24 @@ const PARAGRAPH_LEVELS: readonly Level[] = RULE_PARAGRAPHS.map((p) => ({
   scoring: p.scoring,
   key: SET_KEY,
 }));
+
+/** A recorded best: its total and steps, and the ten settings it was sent with when this device kept them. */
+interface Best {
+  readonly total: number;
+  readonly steps: number;
+  readonly canon?: string;
+}
+
+/** The ten settings kept with a recorded best (`canon`), or null when they are not kept or not ten lists of numbers. */
+export function answersOf(canon: string | undefined): number[][] | null {
+  if (canon === undefined) return null;
+  try {
+    const a: unknown = JSON.parse(canon);
+    return Array.isArray(a) && a.length === RULE_PARAGRAPHS.length && a.every((x) => Array.isArray(x) && x.every((n) => Number.isInteger(n))) ? (a as number[][]) : null;
+  } catch {
+    return null;
+  }
+}
 
 /** The variants of one set of ten settings: one bit for each paragraph, set when its answer ends with p.n. */
 const MAX_VARIANT = 2 ** RULE_PARAGRAPHS.length - 1;
@@ -205,6 +229,7 @@ export function mountRules(main: HTMLElement, ctx: Ctx): Screen {
       again.addEventListener('click', () => void (st === 'unloaded' ? keeper.load() : keeper.save()));
       accountLine.append(h('p', {}, st === 'unloaded' ? RULES_TEXT.unloaded : RULES_TEXT.unsaved, ' ', again));
     }
+    if (keeper.deletedElsewhere()) accountLine.append(h('p', { class: 'note' }, RULES_TEXT.deletedElsewhere));
     const offer = keeper.offer();
     if (offer !== null) {
       const use = h('button', { type: 'button', class: 'button small' }, 'Use this browser’s rule');
@@ -401,7 +426,7 @@ export function mountRules(main: HTMLElement, ctx: Ctx): Screen {
     ranSource = source;
     selected = null;
     drawView();
-    runStatus.textContent = 'Running.';
+    runStatus.textContent = RULES_TEXT.loadingRunner;
     const started = new RuleRun(source, RULE_PARAGRAPHS.map((p) => p.scoring), {
       syntax: (_line, _column, message) => {
         run = null;
@@ -424,17 +449,28 @@ export function mountRules(main: HTMLElement, ctx: Ctx): Screen {
         setRunning(false);
         drawTable();
       },
-      stopped: (index, why) => {
+      ready: () => {
+        runStatus.textContent = 'Running.';
+      },
+      stopped: (index, why, done) => {
         run = null;
         outcomes = outcomes.map((o, k) => o ?? (k === index && why === 'backstop' ? { ok: false, kind: 'stopped', message: RULES_TEXT.stoppedHere, steps: null } : k === index && why === 'fault' ? { ok: false, kind: 'fault', message: RULES_TEXT.fault, steps: null } : { ok: false, kind: 'not_run', message: RULES_TEXT.notRun, steps: null }));
+        // Each way a run ends has its own words: the script not loaded, no paragraph started, the paragraph after the
+        // done ones not started, or one paragraph too long (R5.2-2).
         runStatus.textContent =
-          why === 'backstop'
-            ? index === null
-              ? RULES_TEXT.noStart
-              : `The run was stopped on this device: paragraph ${index + 1} took more than ${BACKSTOP_MS / 1000} seconds.`
-            : why === 'fault'
-              ? RULES_TEXT.fault
-              : RULES_TEXT.stopped;
+          why === 'load'
+            ? RULES_TEXT.noLoad
+            : why === 'unloaded'
+              ? RULES_TEXT.loadFailed
+              : why === 'backstop'
+                ? index !== null
+                  ? `The run was stopped on this device: paragraph ${index + 1} took more than ${BACKSTOP_MS / 1000} seconds.`
+                  : done === 0
+                    ? RULES_TEXT.noStart
+                    : `The run was stopped on this device: paragraph ${done + 1} did not start within ${BACKSTOP_MS / 1000} seconds. No score.`
+                : why === 'fault'
+                  ? RULES_TEXT.fault
+                  : RULES_TEXT.stopped;
         setRunning(false);
         drawTable();
       },
@@ -470,43 +506,138 @@ export function mountRules(main: HTMLElement, ctx: Ctx): Screen {
       submitView.replaceChildren(h('p', { class: 'hist-state' }, RULES_TEXT.unavailable), again);
     }
   };
+  const better = (a: { total: number; steps: number }, b: { total: number; steps: number }) => a.total < b.total || (a.total === b.total && a.steps < b.steps);
 
-  /** The recorded best's place, without posting. */
-  const showRecorded = (rec: { total: number; steps: number }) => {
-    submitView.replaceChildren(h('p', {}, RULES_TEXT.notBetter, ` Your recorded best: ${num(rec.total)} demerits in ${num(rec.steps)} steps.`), h('p', { class: 'hist-state' }, "Loading other players' results"));
-    void ctx.api.getSet(SET_KEY).then((r) => {
+  /** The facts "Share" and "Save picture" use for a submitted result (AC-72, AC-73): no break position, no word. */
+  const shareFacts = (mine: { total: number; steps: number }, answers: readonly (readonly number[])[] | null, hist: SetHistogram | null): ShareFacts => {
+    const counted = hist && hist.count >= 2 ? hist : null;
+    const higher = counted ? counted.scores.reduce((s, x) => s + (x.score > mine.total ? x.count : 0), 0) : 0;
+    return {
+      what: 'World 4',
+      link: RULES_LINK,
+      score: mine.total,
+      optimum: SET_OPTIMUM,
+      unit: 'demerits',
+      steps: mine.steps,
+      // The bars of the settings that made this score (R6.1-3): none when they are not known on this device.
+      fullness: answers ? answers.map((a, i) => fullnessOf(linesOf(RULE_PARAGRAPHS[i].scoring, a), RULE_PARAGRAPHS[i].scoring.width)) : [],
+      histogram: counted ? { optimum: counted.optimum, greedy: counted.greedy, scores: counted.scores, you: mine.total, betterThan: Math.floor((100 * higher) / counted.count) } : null,
+    };
+  };
+
+  /** The class's World 4 histogram (AC-70), or its farewell when the member is gone. */
+  const classView = (hist: SetHistogram | null | undefined, you: { total: number; steps: number } | null, note: SetNote | null): HTMLElement | null => {
+    if (hist === undefined) return null;
+    if (hist === null) return h('p', { class: 'hist-state class-gone' }, 'You are no longer in this class.');
+    return renderSetHistogram(hist, you, note, 'class');
+  };
+
+  /** The recorded best's place (this device's, and in a class the class's), without posting. */
+  const showRecorded = (rec: Best | null, inClass: { code: string; best: Best | null } | null) => {
+    const said = rec ? h('p', {}, RULES_TEXT.notBetter, ` Your recorded best: ${num(rec.total)} demerits in ${num(rec.steps)} steps.`) : h('p', {}, RULES_TEXT.notBetter);
+    submitView.replaceChildren(said, h('p', { class: 'hist-state' }, "Loading other players' results"));
+    void ctx.api.getSet(SET_KEY, inClass?.code).then((r) => {
       if (closed) return;
-      if (r.kind === 'ok') submitView.replaceChildren(h('p', {}, RULES_TEXT.notBetter, ` Your recorded best: ${num(rec.total)} demerits in ${num(rec.steps)} steps.`), histView(r.body, rec, null));
-      else showFailure(r, () => showRecorded(rec));
+      if (r.kind !== 'ok') {
+        showFailure(r, () => showRecorded(rec, inClass));
+        return;
+      }
+      if (inClass && r.body.class_code === 'not_found') ctx.classes.forget(inClass.code);
+      const cls = inClass ? classView(r.body.class ?? null, inClass.best, null) : null;
+      const mine = rec ?? inClass?.best ?? null;
+      // The picture draws the recorded result's own settings, never this run's (R6.1-3).
+      submitView.replaceChildren(said, histView(r.body, rec, null), ...(cls ? [cls] : []), ...(mine ? [renderShare(() => shareFacts(mine, answersOf(mine.canon), rec ? r.body : null))] : []));
     });
   };
 
   const submit = () => {
     if (submitBtn.getAttribute('aria-disabled') === 'true') return;
     const { total, steps } = totals();
+    const mine = { total, steps };
     const hash = ctx.device.hashFor(SET_KEY);
     const rec = keeper.recorded(SET_KEY, hash);
     // Only a result better than this device's recorded best is posted: a lower total, or the same with fewer steps.
-    if (rec && !(total < rec.total || (total === rec.total && steps < rec.steps))) {
-      showRecorded(rec);
+    // In a class, a result that beats only the class's recorded best is posted for the class alone (AC-70).
+    const note = ctx.classes.current();
+    const classBest = note ? ctx.classes.best(SET_KEY) : null;
+    const forAll = !rec || better(mine, rec);
+    const forClass = !!note && (!classBest || better(mine, classBest));
+    if (!forAll && !forClass) {
+      showRecorded(rec, note ? { code: note.code, best: classBest } : null);
       return;
     }
     const canon = outcomes.map((o) => (o && o.ok ? o.answer : []));
     const canonText = JSON.stringify(canon);
-    // The same ten settings again (fewer steps) go as a new variant: the database keeps one row for an answer (R5.1-4).
-    let variant = rec && rec.canon === canonText ? (rec.variant ?? 0) + 1 : 0;
+    // The same ten settings again (fewer steps) go as a new variant: the database keeps one row for an answer, for
+    // everyone and in the class alike (R5.1-4, D-135, D-154). One variant serves both: the first that neither holds.
+    const after = (b: { canon?: string; variant?: number } | null) => (b && b.canon === canonText ? (b.variant ?? 0) + 1 : 0);
+    let variant = Math.max(forAll ? after(rec) : 0, forClass ? after(classBest) : 0);
     let tries = 0;
+    // What is still to be recorded, for everyone and for the class; a `same` answer sends the next variant to that side.
+    let needAll = forAll;
+    let needClass = forClass;
+    let allRecorded = false;
+    let allNote: SetNote | null = null;
+    let classHist: SetHistogram | null | undefined;
+    let classRecorded = false;
+    let classNote: SetNote | null = null;
     sending = true;
     drawSubmit();
     submitView.replaceChildren(h('p', { class: 'hist-state' }, 'Sending your result.'));
     const send = () => {
-      void ctx.api.submitSet({ key: SET_KEY, answer: withVariant(canon, variant), steps, hash }).then((r: ApiResult<SetPostAnswer>) => {
+      const cls: ClassFields | undefined = note && needClass ? { code: note.code, member: note.hash, only: !needAll } : undefined;
+      const sent = variant;
+      void ctx.api.submitSet({ key: SET_KEY, answer: withVariant(canon, sent), steps, hash }, cls).then((r: ApiResult<SetPostAnswer>) => {
         if (closed) {
           sending = false;
           return;
         }
-        // This hash already holds that variant: the next one, a bounded number of times (a hash holds 20 rows).
-        if (r.kind === 'ok' && !r.body.recorded && r.body.code === 'same' && tries < MAX_VARIANT_TRIES && variant < MAX_VARIANT) {
+        if (r.kind !== 'ok') {
+          sending = false;
+          drawSubmit();
+          showFailure(r, submit);
+          return;
+        }
+        const b = r.body;
+        let again = false;
+        if (needAll) {
+          if (b.recorded) {
+            keeper.setRecorded({ key: SET_KEY, hash, total: b.score, steps: b.steps, optimal: b.score === SET_OPTIMUM, canon: canonText, variant: sent });
+            allRecorded = true;
+            allNote = null;
+            needAll = false;
+          } else if (b.code === 'same') {
+            allNote = 'same';
+            again = true;
+          } else {
+            allNote = b.code ?? 'busy';
+            needAll = false;
+          }
+        }
+        if (cls && note) {
+          if (b.class_code === 'not_member' || b.class === null) {
+            ctx.classes.forget(note.code);
+            classHist = null;
+            needClass = false;
+          } else {
+            classHist = b.class;
+            if (b.class_recorded) {
+              ctx.classes.setBest(note.code, { key: SET_KEY, total: b.score, steps: b.steps, canon: canonText, variant: sent });
+              classRecorded = true;
+              classNote = null;
+              needClass = false;
+            } else if (b.class_code === 'same') {
+              classNote = 'same';
+              again = true;
+            } else {
+              classNote = b.class_code === 'busy' || b.class_code === 'full' || b.class_code === 'limit' ? b.class_code : null;
+              needClass = false;
+            }
+          }
+        }
+        // That variant is held already (for example from another session of this browser): the next one, a bounded
+        // number of times (a hash, and a member, holds at most 20 rows a key).
+        if (again && tries < MAX_VARIANT_TRIES && variant < MAX_VARIANT) {
           tries++;
           variant++;
           send();
@@ -514,13 +645,10 @@ export function mountRules(main: HTMLElement, ctx: Ctx): Screen {
         }
         sending = false;
         drawSubmit();
-        if (r.kind !== 'ok') {
-          showFailure(r, submit);
-          return;
-        }
-        const b = r.body;
-        if (b.recorded) keeper.setRecorded({ key: SET_KEY, hash, total: b.score, steps: b.steps, optimal: b.score === SET_OPTIMUM, canon: canonText, variant });
-        submitView.replaceChildren(histView(b, b.recorded ? { total: b.score, steps: b.steps } : null, b.recorded ? null : (b.code ?? 'busy')));
+        const classPart = classView(classHist, classRecorded ? mine : null, classNote);
+        // A result not recorded for everyone leaves everyone's histogram showing this device's recorded best.
+        const youAll = allRecorded ? mine : rec ? { total: rec.total, steps: rec.steps } : null;
+        submitView.replaceChildren(histView(b, youAll, allNote), ...(classPart ? [classPart] : []), renderShare(() => shareFacts(mine, canon, youAll && youAll.total === mine.total ? b : null)));
       });
     };
     send();

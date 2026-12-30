@@ -5,10 +5,23 @@
  * error, a time-out, a body that is not JSON). No session token and no header but the content type is sent, signed in
  * or not; the server's error text is never shown.
  */
-import type { Histogram, PostAnswer } from '../server/answers';
+import type { Histogram, LevelReply, PostAnswer } from '../server/answers';
 import type { SetHistogram, SetPostAnswer } from '../server/sets';
 
-export type { Histogram, PostAnswer, SetHistogram, SetPostAnswer };
+export type { Histogram, LevelReply, PostAnswer, SetHistogram, SetPostAnswer };
+
+/**
+ * A class member's fields (AC-70): the class code and the member hash, and `only` when the answer is posted for the
+ * class alone (`class_only`). No session token goes with them either.
+ */
+export interface ClassFields {
+  readonly code: string;
+  readonly member: string;
+  readonly only: boolean;
+}
+
+const classJson = (cls: ClassFields | undefined) => (cls ? { class_code: cls.code, member_hash: cls.member, ...(cls.only ? { class_only: true } : {}) } : {});
+const classQuery = (code: string | undefined) => (code ? `&class=${encodeURIComponent(code)}` : '');
 
 export interface FirstAnswerBody {
   readonly key: string;
@@ -25,8 +38,13 @@ export interface SetSubmissionBody {
   readonly hash: string;
 }
 
-/** The text posted for a submission: these four fields and no other. */
-export const setSubmissionJson = (body: SetSubmissionBody): string => JSON.stringify({ key: body.key, answer: body.answer, steps: body.steps, hash: body.hash });
+/** The text posted for a submission: these four fields and no other, with a class member's fields (AC-70). */
+export const setSubmissionJson = (body: SetSubmissionBody, cls?: ClassFields): string =>
+  JSON.stringify({ key: body.key, answer: body.answer, steps: body.steps, hash: body.hash, ...classJson(cls) });
+
+/** The text posted for a first answer (AC-15), with a class member's fields (AC-70). */
+export const firstAnswerJson = (body: FirstAnswerBody, cls?: ClassFields): string =>
+  JSON.stringify({ key: body.key, answer: body.answer, moves: body.moves, hash: body.hash, ...classJson(cls) });
 
 export type ApiResult<T> =
   | { readonly kind: 'ok'; readonly body: T }
@@ -35,11 +53,12 @@ export type ApiResult<T> =
   | { readonly kind: 'unavailable' };
 
 export interface AnswersApi {
-  post(body: FirstAnswerBody): Promise<ApiResult<PostAnswer>>;
-  get(levelKey: string): Promise<ApiResult<Histogram>>;
+  post(body: FirstAnswerBody, cls?: ClassFields): Promise<ApiResult<PostAnswer>>;
+  /** With a class code, the class's histogram too (AC-70). */
+  get(levelKey: string, classCode?: string): Promise<ApiResult<LevelReply>>;
   /** World 4: a submission, and the set key's histogram. */
-  submitSet(body: SetSubmissionBody): Promise<ApiResult<SetPostAnswer>>;
-  getSet(setKey: string): Promise<ApiResult<SetHistogram>>;
+  submitSet(body: SetSubmissionBody, cls?: ClassFields): Promise<ApiResult<SetPostAnswer>>;
+  getSet(setKey: string, classCode?: string): Promise<ApiResult<SetHistogram>>;
 }
 
 export const API_TIMEOUT_MS = 10_000;
@@ -63,14 +82,9 @@ export function httpAnswersApi(f: typeof fetch = (...a) => fetch(...a), timeoutM
     }
   }
   return {
-    post: (body) =>
-      send<PostAnswer>('/api/answers', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ key: body.key, answer: body.answer, moves: body.moves, hash: body.hash }),
-      }),
-    get: (levelKey) => send<Histogram>(`/api/answers?level=${encodeURIComponent(levelKey)}`, { method: 'GET' }),
-    submitSet: (body) => send<SetPostAnswer>('/api/answers', { method: 'POST', headers: { 'content-type': 'application/json' }, body: setSubmissionJson(body) }),
-    getSet: (setKey) => send<SetHistogram>(`/api/answers?level=${encodeURIComponent(setKey)}`, { method: 'GET' }),
+    post: (body, cls) => send<PostAnswer>('/api/answers', { method: 'POST', headers: { 'content-type': 'application/json' }, body: firstAnswerJson(body, cls) }),
+    get: (levelKey, classCode) => send<LevelReply>(`/api/answers?level=${encodeURIComponent(levelKey)}${classQuery(classCode)}`, { method: 'GET' }),
+    submitSet: (body, cls) => send<SetPostAnswer>('/api/answers', { method: 'POST', headers: { 'content-type': 'application/json' }, body: setSubmissionJson(body, cls) }),
+    getSet: (setKey, classCode) => send<SetHistogram>(`/api/answers?level=${encodeURIComponent(setKey)}${classQuery(classCode)}`, { method: 'GET' }),
   };
 }

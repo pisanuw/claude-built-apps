@@ -44,6 +44,11 @@ interface Kept {
   readonly held?: string;
   /** The signed-out rule, moved here at sign-in and not yet compared with the account's. */
   readonly anon?: true;
+  /**
+   * The account's rule was deleted on another device while this copy held newer work (R5.2-4, D-160): the work is kept
+   * and said so, and saved only when the player runs it or leaves the editor, never by a read.
+   */
+  readonly deletedElsewhere?: true;
 }
 
 /** The best result this device has had recorded for a set key. */
@@ -70,7 +75,8 @@ export class RuleKeeper {
   /** Whether the account's rule has been read for this person (nothing is saved before, R5.1-6). */
   private loaded = false;
   private deleting = false;
-  private saving: Promise<void> | null = null;
+  /** Every save that is out: "Delete my data" waits for all of them, as D-97 does for syncs (R5.2-3). */
+  private readonly saving = new Set<Promise<void>>();
   private memory = new Map<string, string | null>();
   private readonly listeners = new Set<() => void>();
 
@@ -119,6 +125,7 @@ export class RuleKeeper {
           ...(typeof raw.offer === 'string' ? { offer: clip(raw.offer), offerWhy: raw.offerWhy === 'unsaved' ? 'unsaved' : 'before' } : {}),
           ...(typeof raw.held === 'string' ? { held: raw.held } : {}),
           ...(raw.anon === true ? { anon: true as const } : {}),
+          ...(raw.deletedElsewhere === true ? { deletedElsewhere: true as const } : {}),
         };
     } catch {
       // unreadable: none
@@ -160,6 +167,11 @@ export class RuleKeeper {
 
   offerWhy(): OfferWhy {
     return this.kept(this.person)?.offerWhy ?? 'before';
+  }
+
+  /** Whether the account's rule was deleted on another device while this browser kept newer work (R5.2-4). */
+  deletedElsewhere(): boolean {
+    return this.kept(this.person)?.deletedElsewhere === true;
   }
 
   /** The editor changed: kept on the device at once. */
@@ -217,9 +229,10 @@ export class RuleKeeper {
         this.keep(person, { source: k.source });
         if (k.source !== STARTER_RULE) return this.save();
       } else if (k?.held !== undefined) {
-        // The account held a rule and holds none now: deleted elsewhere. Not saved back (R5.1-7).
-        this.keep(person, null);
-      } else if (k && k.source !== STARTER_RULE) return this.save();
+        // The account held a rule and holds none now: deleted elsewhere. Not saved back (R5.1-7). Work typed here that
+        // the account never had is not the account's to delete: it stays shown, unsaved, and the page says why (R5.2-4).
+        this.keep(person, k.source !== k.held && k.source !== STARTER_RULE ? { source: k.source, deletedElsewhere: true } : null);
+      } else if (k && k.source !== STARTER_RULE && !k.deletedElsewhere) return this.save();
       this.emit();
       return;
     }
@@ -258,16 +271,14 @@ export class RuleKeeper {
         if (gen !== this.gen || this.person !== person) return;
         // The account holds this text now.
         const k = this.kept(person);
-        if (k) this.keep(person, { ...k, held: source });
+        if (k) this.keep(person, { source: k.source, held: source, ...(k.offer !== undefined ? { offer: k.offer, offerWhy: k.offerWhy } : {}), ...(k.anon ? { anon: true as const } : {}) });
         this.setStatus('idle');
       } catch {
         if (gen === this.gen && this.person === person) this.setStatus('unsaved');
       }
     })();
-    this.saving = done;
-    void done.then(() => {
-      if (this.saving === done) this.saving = null;
-    });
+    this.saving.add(done);
+    void done.then(() => this.saving.delete(done));
     return done;
   }
 
@@ -295,7 +306,7 @@ export class RuleKeeper {
   async whileDeleting<T>(remove: () => Promise<T>): Promise<T> {
     this.deleting = true;
     try {
-      await this.saving;
+      await Promise.all([...this.saving]);
       return await remove();
     } finally {
       this.deleting = false;

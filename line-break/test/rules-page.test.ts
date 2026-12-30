@@ -5,7 +5,7 @@
  * results table and the error line the new person's), a run with a fake worker (the table, a row's view, "Stop", the
  * backstop on a fake clock), and "Submit" with each of the server's answers.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { all, control, FakeApi, FakeStorage, flush, go, key, mount, type Page } from './helpers/page';
 import { FakeServer } from './helpers/account';
 import { FakeClock, FakeWorker } from './helpers/rules';
@@ -22,7 +22,7 @@ import type { SetHistogram, SetPostAnswer } from '../src/lib/answers-api';
 import { greedy } from '../src/core/penalties';
 import { binsOf } from '../src/core/histogram';
 import { STORED } from '../src/ui/about';
-import { SET_TEXT } from '../src/ui/set-histogram';
+import { CLASS_SET_TEXT, SET_TEXT } from '../src/ui/set-histogram';
 
 const ANN = { id: '00000000-0000-4000-8000-0000000000aa', email: 'ann@example.com', name: 'Ann' };
 const BOB = { id: '00000000-0000-4000-8000-0000000000bb', email: 'bob@example.com', name: 'Bob' };
@@ -477,6 +477,59 @@ describe('Fix round 1: the editor, the end of a run, Reset and Submit (R5.1-10, 
     expect(document.querySelector('.run-status')?.textContent).toBe(RULES_TEXT.noStart);
     expect(all('table.results tbody td.result').map((c) => c.textContent)).toEqual(Array(10).fill('Not run'));
   });
+
+  it('R5.2-2: a worker quiet after a paragraph says which paragraph did not start; a script not loaded in 60 seconds says so, and "Loading" shows until it is ready', async () => {
+    page = mount('#/rules');
+    await loaded();
+    control('Run').click();
+    workers[0].say({ type: 'start', index: 0 });
+    workers[0].say({ type: 'done', index: 0, result: okResult(0, false), ms: 1 });
+    clock.advance(10_000);
+    expect(document.querySelector('.run-status')?.textContent).toBe('The run was stopped on this device: paragraph 2 did not start within 10 seconds. No score.');
+    // A script still loading.
+    runDeps.options = { worker: () => {
+      const w = new FakeWorker(false);
+      workers.push(w);
+      return w;
+    }, clock };
+    control('Run').click();
+    expect(document.querySelector('.run-status')?.textContent).toBe(RULES_TEXT.loadingRunner);
+    clock.advance(10_000);
+    expect(workers[1].terminated).toBe(false);
+    clock.advance(50_000);
+    expect(workers[1].terminated).toBe(true);
+    expect(document.querySelector('.run-status')?.textContent).toBe(RULES_TEXT.noLoad);
+    // Loaded: "Running."
+    control('Run').click();
+    workers[2].say({ type: 'ready' });
+    expect(document.querySelector('.run-status')?.textContent).toBe('Running.');
+    // R6.2-2: a script that fails to load outright gets the connection words, not the browser's failure.
+    control('Stop').click();
+    control('Run').click();
+    workers[3].fail();
+    expect(document.querySelector('.run-status')?.textContent).toBe(RULES_TEXT.loadFailed);
+    expect(document.querySelector('.run-status')?.textContent).not.toBe(RULES_TEXT.fault);
+  });
+});
+
+describe('R5.2-4 on the page', () => {
+  it('says the account’s rule was deleted on another device, keeps the work shown, and saves it at Run', async () => {
+    const storage = new FakeStorage();
+    storage.map.set(ruleKey(ANN.id), JSON.stringify({ source: MINE, held: 'old' }));
+    const { p, sign, rules, server } = signedPage('#/rules', storage);
+    page = p;
+    sign(ANN);
+    await loaded();
+    for (let k = 0; k < 5; k++) await flush();
+    expect(area().value).toBe(MINE);
+    expect(document.body.textContent).toContain(RULES_TEXT.deletedElsewhere);
+    expect(rules.calls.filter((c) => c.startsWith('save'))).toEqual([]);
+    control('Run').click();
+    for (let k = 0; k < 5; k++) await flush();
+    expect(server.rules.get(ANN.id)).toBe(MINE);
+    expect(document.body.textContent).not.toContain(RULES_TEXT.deletedElsewhere);
+    expect(STORED.ruleAccount).toContain('that work stays here, the page says so');
+  });
 });
 
 describe('AC-67: Submit', () => {
@@ -806,8 +859,8 @@ describe('AC-65 and S3-3: the rule in the account, and a change of person', () =
     storage.map.set(RULE_KEY, JSON.stringify({ source: MINE }));
     storage.map.set(RECORDED_KEY, JSON.stringify({ key: SET_KEY, hash: 'a'.repeat(64), total: 1, steps: 1, optimal: false }));
     page = mount('#/me', storage);
-    expect(document.body.textContent).toContain('your World 4 rule');
     control('Clear it').click();
+    expect(document.body.textContent).toContain('your World 4 rule');
     control('Yes, clear it').click();
     expect(storage.map.has(RULE_KEY)).toBe(false);
     expect(storage.map.has(RECORDED_KEY)).toBe(false);
@@ -896,5 +949,136 @@ describe('AC-65 and S3-3: the rule in the account, and a change of person', () =
     expect(STORED.ruleAccount).toMatch(/nothing is replaced until you choose/);
     expect(STORED.processors).toMatch(/World 4 results/);
     for (const p of RULE_PARAGRAPHS) expect(text).toContain(`${p.title} (${p.id}): ${p.source.author}`);
+  });
+});
+
+describe('AC-70: a World 4 result in a class', () => {
+  const CODE = 'abcdefgh';
+  const OPT_CANON = JSON.stringify(RULE_PARAGRAPHS.map((p) => [...p.optimalAnswer]));
+  const NOTE = { code: CODE, name: 'Period 3', adjective: 1, noun: 2, hash: 'e'.repeat(64), levels: {} };
+  const histogram = (over: Partial<SetHistogram> = {}): SetHistogram => {
+    const scores = [{ score: SET_OPTIMUM, count: 1 }, { score: SET_GREEDY, count: 2 }];
+    return { kind: 'set', optimum: SET_OPTIMUM, greedy: SET_GREEDY, bins: binsOf(SET_OPTIMUM, SET_GREEDY, scores), scores, results: [{ total: SET_OPTIMUM, steps: 500, count: 1 }, { total: SET_GREEDY, steps: 30, count: 2 }], count: 3, optimalSteps: [], omitted: 0, drawn: 3, ...over };
+  };
+  const posted = (over: Partial<SetPostAnswer> = {}): SetPostAnswer => ({ ...histogram(), recorded: true, score: SET_OPTIMUM, steps: 10_000, betterThan: 60, place: 2, class_recorded: true, class: histogram({ count: 1, scores: [{ score: SET_OPTIMUM, count: 1 }], results: [{ total: SET_OPTIMUM, steps: 10_000, count: 1 }] }), ...over });
+  async function inClass(storage = new FakeStorage(), note: object = NOTE) {
+    storage.map.set('line-break:class', JSON.stringify(note));
+    const api = new FakeApi();
+    page = mount('#/rules', storage, api);
+    await loaded();
+    return { api, storage };
+  }
+
+  it('a result that beats this device’s best goes with the class’s fields; the class’s histogram is drawn and its best kept', async () => {
+    const { api, storage } = await inClass();
+    await runAll((i) => okResult(i, true, 1000));
+    api.autoSet = { post: { kind: 'ok', body: posted() } };
+    control('Submit').click();
+    await flush();
+    expect(api.submitClasses).toEqual([{ code: CODE, member: NOTE.hash, only: false }]);
+    expect(document.querySelector('.class-histogram h3')?.textContent).toBe('Your class');
+    expect(JSON.parse(storage.map.get('line-break:class') ?? 'null').best).toEqual({ key: SET_KEY, total: SET_OPTIMUM, steps: 10_000, canon: OPT_CANON, variant: 0 });
+    expect(control('Share')).toBeTruthy();
+    expect(control('Save picture')).toBeTruthy();
+  });
+
+  it('R6.1-3: the picture of a run that is not better draws the recorded best’s settings, not this run’s', async () => {
+    const rects: string[][] = [];
+    let cur: string[] = [];
+    const ctx2d = { fillStyle: '', font: '', textAlign: 'left', textBaseline: 'alphabetic', fillRect(x: number, y: number, w: number, hh: number) { cur.push(`${this.fillStyle} ${x} ${y} ${w} ${hh}`); }, fillText() {} };
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation((() => ctx2d) as never);
+    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(function (cb: BlobCallback) {
+      cb(new Blob(['png'], { type: 'image/png' }));
+    });
+    Object.assign(URL, { createObjectURL: () => 'blob:x', revokeObjectURL: () => undefined });
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    const picture = async () => {
+      cur = [];
+      control('Save picture').click();
+      await flush();
+      await flush();
+      rects.push(cur);
+    };
+    const api = new FakeApi();
+    page = mount('#/rules', new FakeStorage(), api);
+    await loaded();
+    await runAll((i) => okResult(i, true, 1000));
+    api.autoSet = { post: { kind: 'ok', body: posted({ class_recorded: undefined, class: undefined }) }, get: { kind: 'ok', body: histogram() } };
+    control('Submit').click();
+    await flush();
+    await picture();
+    // A worse run (greedy): not posted; the recorded best (the optimum) is shown, and its picture is the optimum's.
+    await runAll((i) => okResult(i, false, 10));
+    control('Submit').click();
+    await flush();
+    await flush();
+    expect(api.submits).toHaveLength(1);
+    await picture();
+    expect(rects[1].length).toBeGreaterThan(20);
+    expect(rects[1]).toEqual(rects[0]);
+    vi.restoreAllMocks();
+  });
+
+  it('D-154: the same ten settings with fewer steps go to the class as the next variant; a class "same" sends the next one for the class alone', async () => {
+    const storage = new FakeStorage();
+    const { api } = await inClass(storage, { ...NOTE, best: { key: SET_KEY, total: SET_OPTIMUM, steps: 10_000, canon: OPT_CANON, variant: 0 } });
+    await runAll((i) => okResult(i, true, 999));
+    api.autoSet = null;
+    control('Submit').click();
+    await flush();
+    // Everyone records variant 1; the class already holds it (another session): "same".
+    api.answer({ kind: 'ok', body: posted({ steps: 9_990, class_recorded: false, class_code: 'same' }) });
+    await flush();
+    api.answer({ kind: 'ok', body: posted({ steps: 9_990, recorded: false }) });
+    await flush();
+    const opt = RULE_PARAGRAPHS.map((p) => p.optimalAnswer);
+    expect(api.submits.map((b) => b.answer)).toEqual([withVariant(opt, 1), withVariant(opt, 2)]);
+    expect(api.submitClasses).toEqual([{ code: CODE, member: NOTE.hash, only: false }, { code: CODE, member: NOTE.hash, only: true }]);
+    expect(JSON.parse(storage.map.get('line-break:class') ?? 'null').best).toEqual({ key: SET_KEY, total: SET_OPTIMUM, steps: 9_990, canon: OPT_CANON, variant: 2 });
+    expect(JSON.parse(storage.map.get(RECORDED_KEY) ?? 'null')).toMatchObject({ steps: 9_990, variant: 1 });
+    // Every variant held in the class: the class's words say so, and its best is not changed.
+    api.autoSet = { post: { kind: 'ok', body: posted({ steps: 9_000, recorded: false, class_recorded: false, class_code: 'same' }) } };
+    await runAll((i) => okResult(i, true, 900));
+    control('Submit').click();
+    for (let k = 0; k < 30; k++) await flush();
+    expect(document.querySelector('.class-histogram')?.textContent).toContain(CLASS_SET_TEXT.same);
+    expect(JSON.parse(storage.map.get('line-break:class') ?? 'null').best).toMatchObject({ steps: 9_990, variant: 2 });
+  });
+
+  it('a result that beats only the class’s best goes to the class alone (class_only); one that beats neither is not posted', async () => {
+    const storage = new FakeStorage();
+    const { api } = await inClass(storage);
+    // this device's recorded best is optimal with 5,000 steps; the class has none
+    storage.map.set(RECORDED_KEY, JSON.stringify({ key: SET_KEY, hash: page!.ctx.device.hashFor(SET_KEY), total: SET_OPTIMUM, steps: 5_000, optimal: true }));
+    await runAll((i) => okResult(i, true, 1000));
+    api.autoSet = { post: { kind: 'ok', body: posted({ recorded: false }) } };
+    control('Submit').click();
+    await flush();
+    expect(api.submitClasses).toEqual([{ code: CODE, member: NOTE.hash, only: true }]);
+    // everyone's histogram shows this device's recorded best; no note for an answer that was never posted for everyone
+    expect(document.querySelector('.set-histogram:not(.class-histogram) .hist-note')).toBeNull();
+    expect(JSON.parse(storage.map.get(RECORDED_KEY) ?? 'null').steps).toBe(5_000);
+    // the same again: beats neither; the recorded places are read with the class
+    api.autoSet = { get: { kind: 'ok', body: { ...histogram(), class: histogram({ count: 1 }) } } };
+    control('Submit').click();
+    await flush();
+    expect(api.submits).toHaveLength(1);
+    expect(api.setGetClasses).toEqual([CODE]);
+    expect(document.querySelector('.class-histogram')).not.toBeNull();
+  });
+
+  it('not_member forgets the class and says so; busy is said in the class’s words', async () => {
+    const { api, storage } = await inClass();
+    await runAll((i) => okResult(i, true, 1000));
+    api.autoSet = { post: { kind: 'ok', body: posted({ class_recorded: false, class_code: 'busy' }) } };
+    control('Submit').click();
+    await flush();
+    expect(document.querySelector('.class-histogram .hist-note')?.textContent).toBe('Your result is not counted in your class yet; Submit sends it again.');
+    expect(JSON.parse(storage.map.get('line-break:class') ?? 'null').best).toBeUndefined();
+    api.autoSet = { post: { kind: 'ok', body: posted({ recorded: false, class_recorded: false, class_code: 'not_member', class: null }) } };
+    control('Submit').click();
+    await flush();
+    expect(document.querySelector('.class-gone')?.textContent).toBe('You are no longer in this class.');
+    expect(storage.map.has('line-break:class')).toBe(false);
   });
 });

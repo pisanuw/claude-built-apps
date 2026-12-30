@@ -19,8 +19,11 @@ import { TERM_ORDER, type PenaltyLevel, type TermName } from '../core/penalties'
 import { renderDpPanel } from './dp';
 import { firstOf, openState, withFirst, withLevelState, withSetting, type FirstAnswer } from '../core/progress';
 import { betterThan } from '../core/histogram';
-import type { ApiResult, Histogram, PostAnswer } from '../lib/answers-api';
-import { renderHistogram, TEXT as HIST, type HistogramView } from './histogram';
+import type { ApiResult, ClassFields, Histogram, PostAnswer } from '../lib/answers-api';
+import { CLASS_TEXT, renderHistogram, TEXT as HIST, type HistogramView } from './histogram';
+import type { ClassFirst, ClassNote } from '../lib/class-store';
+import { fullnessOf, levelLink, type ShareFacts } from '../core/share';
+import { renderShare } from './share';
 import { nextLevel, solutionOf, WORLDS, type Level } from '../levels';
 import type { Ctx } from './app';
 import { h } from './dom';
@@ -470,6 +473,13 @@ export function mountLevel(main: HTMLElement, level: Level, ctx: Ctx): LevelScre
     return true;
   }
 
+  // Sound (AC-74): placing a break, and a change that makes a line overfull. Off unless the player turned it on.
+  const overCount = () => linesOf(scoring, ed.breaks).slice(0, -1).filter((l) => l.state === 'over').length;
+  const sound = (overBefore: number, placed: boolean) => {
+    if (overCount() > overBefore) ctx.sound.play('overfull');
+    else if (placed) ctx.sound.play('break');
+  };
+
   function toggleAt(k: number) {
     if (stale()) return;
     if (k >= n) {
@@ -478,11 +488,13 @@ export function mountLevel(main: HTMLElement, level: Level, ctx: Ctx): LevelScre
     }
     const removing = ed.breaks.includes(k);
     selected = removing ? null : k;
-    commit(toggle(ed, scoring, k), () => {
+    const overBefore = overCount();
+    const changed = commit(toggle(ed, scoring, k), () => {
       if (removing) return `Break after ${word(k)} removed. ${totalWords()}`;
       const line = lineEndingAt(k);
       return `Line ${(line?.index ?? 0) + 1} now ends with ${word(k)}: ${line ? stateWords(line) : ''}. ${totalWords()}`;
     });
+    if (changed) sound(overBefore, !removing);
   }
 
   function moveTo(from: number, to: number) {
@@ -496,10 +508,12 @@ export function mountLevel(main: HTMLElement, level: Level, ctx: Ctx): LevelScre
     const at = next.breaks.find((b) => !before.breaks.includes(b)) ?? from;
     selected = at;
     cursor = at - 1;
+    const overBefore = overCount();
     commit(next, () => {
       const line = lineEndingAt(at);
       return `Line ${(line?.index ?? 0) + 1} now ends with ${word(at)}: ${line ? stateWords(line) : ''}. ${totalWords()}`;
     });
+    sound(overBefore, true);
   }
 
   // ---- pointer: taps on words and rows, drags of end markers -------------------------------------------------
@@ -691,8 +705,13 @@ export function mountLevel(main: HTMLElement, level: Level, ctx: Ctx): LevelScre
     ctx.update((p) => withSetting(p, level, ed.breaks, s.total, ed.moves));
     // The first answer for this key on this device, kept pending until the server records or refuses it (AC-15).
     ctx.update((p) => withFirst(p, level, { key: level.key, answer: ed.breaks, moves: ed.moves, state: 'pending' }));
+    // And, in a class, the first answer of this key in the class, also when the device answered it before (AC-70).
+    const inClass = ctx.classes.current();
+    if (inClass) ctx.classes.setFirst(inClass.code, level.key, ed.breaks, ed.moves);
     const sol = solutionOf(level);
     const mark = markOf(s.total, sol.optimum.total, sol.greedyTotal);
+    ctx.sound.play('set');
+    if (mark === 'optimal') ctx.sound.play('optimal');
     ctx.trackOnce(`level_solved:${level.id}`, 'level_solved', { level: level.id, optimal: mark === 'optimal' });
     // After every allowed setting, not only the first: a best under an old key that is no longer allowed is not a
     // solve (R1a.1-6). world_done is still sent once, by trackOnce.
@@ -706,14 +725,28 @@ export function mountLevel(main: HTMLElement, level: Level, ctx: Ctx): LevelScre
 
   // ---- the first answer and the histogram (AC-15, AC-17, AC-18) ------------------------------------------------
   // One live region for every state of the histogram, kept in the reveal, so a change inside it is announced
-  // (R1b.1-5); busy while loading.
+  // (R1b.1-5); busy while loading. The class's histogram (AC-70) has its own, beside it.
   const histSlot = h('div', { class: 'hist-slot', 'aria-live': 'polite' });
+  const classSlot = h('div', { class: 'hist-slot class-slot', 'aria-live': 'polite' });
   let histToken = 0;
   let closed = false;
+  /**
+   * Everyone's histogram as last drawn, for "Share" and "Save picture"; null while another view is shown (loading, not
+   * available, changed) and below two answers (AC-17, D-147).
+   */
+  let shown: Histogram | null = null;
   const showHist = (token: number, view: HistogramView) => {
     if (token !== histToken || closed) return;
     histSlot.setAttribute('aria-busy', String(view.kind === 'loading'));
     histSlot.replaceChildren(renderHistogram(view));
+    shown = view.kind === 'data' && view.histogram.count >= 2 ? view.histogram : null;
+  };
+  const showClass = (token: number, view: HistogramView | null) => {
+    if (token !== histToken || closed) return;
+    classSlot.hidden = view === null;
+    classSlot.setAttribute('aria-busy', String(view?.kind === 'loading'));
+    // After "You are no longer in this class." the class's rule is not said under it (Manager's observation 4).
+    classSlot.replaceChildren(...(view ? [renderHistogram(view, 'class'), ...(view.kind === 'gone' ? [] : [h('p', { class: 'only-first' }, CLASS_TEXT.onlyFirst)])] : []));
   };
   // The server's answer changes only the first answer still stored; it writes nothing when that is gone (R1b.1-2).
   const setFirst = (first: FirstAnswer, state: FirstAnswer['state'], code?: string) =>
@@ -722,47 +755,162 @@ export function mountLevel(main: HTMLElement, level: Level, ctx: Ctx): LevelScre
       return next === p ? null : next;
     });
   const currentFirst = () => firstOf(level, ctx.progress().levels[level.id]);
+  const fieldsOf = (note: ClassNote, only: boolean): ClassFields => ({ code: note.code, member: note.hash, only });
+  const same = (a: { answer: readonly number[]; moves: number }, b: { answer: readonly number[]; moves: number }) =>
+    a.moves === b.moves && a.answer.length === b.answer.length && a.answer.every((x, i) => x === b.answer[i]);
 
-  /** Posts the pending first answer and keeps what the server said: recorded, refused for good, or still pending. */
-  async function sendFirst(first: FirstAnswer): Promise<ApiResult<PostAnswer>> {
-    const r = await ctx.api.post({ key: level.key, answer: first.answer, moves: first.moves, hash: ctx.device.hashFor(level.key) });
+  /** What the class said about its first answer (S3-2): recorded, refused for good, gone, or still pending (busy, a failure). */
+  function applyClass(note: ClassNote, first: ClassFirst, r: ApiResult<PostAnswer>): void {
+    const mark = (state: 'recorded' | 'refused', why?: string) => ctx.classes.markFirst(note.code, level.key, first, state, why);
+    if (r.kind === 'ok') {
+      const b = r.body;
+      if (b.class_recorded) mark('recorded');
+      else if (b.class_code === 'full' || b.class_code === 'limit') mark('refused', b.class_code);
+      // Removed by the instructor, or the class deleted (also just after recording): this browser forgets it (AC-70).
+      if (b.class_code === 'not_member' || b.class === null) ctx.classes.forget(note.code);
+    } else if (r.kind === 'changed') mark('refused', 'changed');
+    else if (r.kind === 'refused') mark('refused', 'bad');
+  }
+
+  /** Posts the pending first answer, with the class's fields when it is also the class's pending first answer. */
+  async function sendFirst(first: FirstAnswer, cls: { note: ClassNote; first: ClassFirst } | null): Promise<ApiResult<PostAnswer>> {
+    const r = await ctx.api.post({ key: level.key, answer: first.answer, moves: first.moves, hash: ctx.device.hashFor(level.key) }, cls ? fieldsOf(cls.note, false) : undefined);
     if (r.kind === 'ok') {
       if (r.body.recorded) setFirst(first, 'recorded');
       else if (r.body.code === 'full' || r.body.code === 'limit') setFirst(first, 'refused', r.body.code);
     } else if (r.kind === 'changed') setFirst(first, 'refused', 'changed');
     else if (r.kind === 'refused') setFirst(first, 'refused', 'bad');
+    if (cls) applyClass(cls.note, cls.first, r);
     return r;
   }
 
-  /** The histogram's part of the reveal: a pending first answer is sent (again), otherwise the histogram is read. */
+  /** Posts the class's pending first answer alone (`class_only`): the device answered this level before (AC-70). */
+  async function sendClassOnly(note: ClassNote, first: ClassFirst): Promise<ApiResult<PostAnswer>> {
+    const r = await ctx.api.post({ key: level.key, answer: first.answer, moves: first.moves, hash: ctx.device.hashFor(level.key) }, fieldsOf(note, true));
+    applyClass(note, first, r);
+    return r;
+  }
+
+  /** The class's pending first answer, with the class, while this browser is still in it. */
+  const pendingClass = () => {
+    const note = ctx.classes.current();
+    const first = note ? ctx.classes.first(level.key) : null;
+    return note && first?.state === 'pending' ? { note, first } : null;
+  };
+
+  /** Sends what is pending again (the reveal's "Try again" back to the setting, AC-15 and AC-70). */
+  async function sendPending(): Promise<void> {
+    const first = currentFirst();
+    const cls = pendingClass();
+    const together = !!cls && first?.state === 'pending' && same(first, cls.first);
+    if (first?.state === 'pending') await sendFirst(first, together ? cls : null);
+    const left = together ? null : pendingClass();
+    if (left) await sendClassOnly(left.note, left.first);
+  }
+
+  /** The class's view from a POST that carried the class's fields. */
+  function classViewOf(b: PostAnswer, retry: () => void): HistogramView {
+    if (b.class_code === 'not_member' || b.class === null) return { kind: 'gone' };
+    if (!b.class) return { kind: 'unavailable', retry };
+    const you = b.class_recorded ? b.score : null;
+    const note = b.class_code === 'busy' || b.class_code === 'full' || b.class_code === 'limit' ? b.class_code : null;
+    return { kind: 'data', histogram: b.class, you, betterThan: you === null ? null : betterThan(you, b.class.scores), note };
+  }
+
+  /** Everyone's view from a histogram read without a fresh POST of the player's own answer. */
+  function readView(hist: Histogram): HistogramView {
+    const mine = currentFirst();
+    const s = mine?.state === 'recorded' ? score(scoring, mine.answer) : null;
+    const you = s?.ok ? s.total : null;
+    // With answers left out of the listing (omitted > 0), the player's own may be among them: the histogram is then
+    // drawn as it comes, as the first reveal draws the POST's, so both reveals count the same (R1b.F1-1).
+    const histogram = you === null || hist.omitted > 0 ? hist : withOwn(hist, you);
+    return { kind: 'data', histogram, you, betterThan: you === null ? null : betterThan(you, histogram.scores), note: null };
+  }
+
+  /** The class's view from a GET: the class's first answer recorded earlier is "You". */
+  function classReadView(hist: Histogram): HistogramView {
+    const first = ctx.classes.first(level.key);
+    const s = first?.state === 'recorded' ? score(scoring, first.answer) : null;
+    const you = s?.ok ? s.total : null;
+    const histogram = you === null || hist.omitted > 0 ? hist : withOwn(hist, you);
+    return { kind: 'data', histogram, you, betterThan: you === null ? null : betterThan(you, histogram.scores), note: null };
+  }
+
+  /**
+   * The histograms' part of the reveal: a pending first answer is sent (again), with the class's fields when it is the
+   * class's too; a class's first answer of its own is sent `class_only`; whatever is still missing is read.
+   */
   async function loadHistogram(): Promise<void> {
     const token = ++histToken;
-    showHist(token, { kind: 'loading' });
     const retry = () => void loadHistogram();
+    showHist(token, { kind: 'loading' });
+    const inClass = ctx.classes.current();
+    showClass(token, inClass ? { kind: 'loading' } : null);
+    let everyone = false;
+    let cls = !inClass;
     const first = currentFirst();
+    const pc = pendingClass();
     if (first?.state === 'pending') {
-      const r = await sendFirst(first);
+      const together = !!pc && same(first, pc.first);
+      const r = await sendFirst(first, together ? pc : null);
       if (r.kind === 'ok') {
         const b = r.body;
         const note = b.recorded ? null : b.code === 'busy' || b.code === 'full' || b.code === 'limit' ? b.code : null;
         showHist(token, { kind: 'data', histogram: b, you: b.recorded ? b.score : null, betterThan: b.recorded ? b.betterThan : null, note });
-        return;
+        everyone = true;
+        if (together) {
+          showClass(token, classViewOf(b, retry));
+          cls = true;
+        }
+      } else if (r.kind === 'changed' || r.kind === 'unavailable') {
+        const view: HistogramView = r.kind === 'changed' ? { kind: 'changed' } : { kind: 'unavailable', retry };
+        showHist(token, view);
+        everyone = true;
+        if (together) {
+          showClass(token, view);
+          cls = true;
+        }
       }
-      if (r.kind === 'changed') return showHist(token, { kind: 'changed' });
-      if (r.kind === 'unavailable') return showHist(token, { kind: 'unavailable', retry });
-      // refused for good (400): the histogram is still worth reading
+      // refused for good (400): the histograms are still worth reading
     }
-    const g = await ctx.api.get(level.key);
+    const alone = cls ? null : pendingClass();
+    if (alone) {
+      const r = await sendClassOnly(alone.note, alone.first);
+      if (r.kind === 'ok') {
+        showClass(token, classViewOf(r.body, retry));
+        cls = true;
+        if (!everyone) {
+          showHist(token, readView(r.body));
+          everyone = true;
+        }
+      } else if (r.kind === 'changed' || r.kind === 'unavailable') {
+        showClass(token, r.kind === 'changed' ? { kind: 'changed' } : { kind: 'unavailable', retry });
+        cls = true;
+      }
+    }
+    const still = ctx.classes.current();
+    if (!cls && (!still || still.code !== inClass?.code)) {
+      showClass(token, ctx.classes.farewell() === 'gone' ? { kind: 'gone' } : null);
+      cls = true;
+    }
+    if (everyone && cls) return;
+    const g = await ctx.api.get(level.key, cls ? undefined : still?.code);
     if (g.kind === 'ok') {
-      const mine = currentFirst();
-      const s = mine?.state === 'recorded' ? score(scoring, mine.answer) : null;
-      const you = s?.ok ? s.total : null;
-      // With answers left out of the listing (omitted > 0), the player's own may be among them: the histogram is then
-      // drawn as it comes, as the first reveal draws the POST's, so both reveals count the same (R1b.F1-1).
-      const histogram = you === null || g.body.omitted > 0 ? g.body : withOwn(g.body, you);
-      showHist(token, { kind: 'data', histogram, you, betterThan: you === null ? null : betterThan(you, histogram.scores), note: null });
-    } else if (g.kind === 'changed') showHist(token, { kind: 'changed' });
-    else showHist(token, { kind: 'unavailable', retry });
+      if (!everyone) showHist(token, readView(g.body));
+      if (!cls && still) {
+        if (g.body.class) showClass(token, classReadView(g.body.class));
+        else if (g.body.class_code === 'not_found') {
+          // The class was deleted: this browser forgets it (AC-70).
+          ctx.classes.forget(still.code);
+          showClass(token, { kind: 'gone' });
+        } else showClass(token, { kind: 'unavailable', retry });
+      }
+    } else {
+      const view: HistogramView = g.kind === 'changed' ? { kind: 'changed' } : { kind: 'unavailable', retry };
+      if (!everyone) showHist(token, view);
+      if (!cls) showClass(token, view);
+    }
   }
 
   // ---- the reveal (AC-13, AC-14) -------------------------------------------------------------------------------
@@ -796,9 +944,8 @@ export function mountLevel(main: HTMLElement, level: Level, ctx: Ctx): LevelScre
       revealed = false;
       draw();
       editor.focus();
-      // A first answer still pending is sent again (AC-15).
-      const first = currentFirst();
-      if (first?.state === 'pending') void sendFirst(first);
+      // A first answer still pending is sent again (AC-15), and the class's (AC-70).
+      void sendPending();
     });
     const icon = mark === 'optimal' ? '★' : mark === 'better' ? '▲' : '●';
     const verdict =
@@ -815,8 +962,26 @@ export function mountLevel(main: HTMLElement, level: Level, ctx: Ctx): LevelScre
       renderDpPanel(level, { fmt, stateWords }),
       histSlot,
       h('p', { class: 'only-first' }, HIST.onlyFirst),
+      classSlot,
+      renderShare(() => shareFacts(mine, myTotal)),
       h('div', { class: 'buttons' }, tryAgain, nextBtn),
     );
+  }
+
+  /** The facts "Share" and "Save picture" use (AC-72, AC-73): never a break position or a word of the paragraph. */
+  function shareFacts(mine: readonly AnyLine[], myTotal: number): ShareFacts {
+    const sol = solutionOf(level);
+    return {
+      what: `World ${level.world}, level ${level.number}`,
+      link: levelLink(level.id),
+      score: myTotal,
+      optimum: sol.optimum.total,
+      unit: badness ? 'demerits' : null,
+      fullness: [fullnessOf(mine, scoring.width)],
+      // "Better than" and the "You" bin are those of the score shared, by AC-16's rule against everyone's answers: after
+      // "Try again", the setting on screen, not the first answer counted (R6.1-3, AC-72, AC-73).
+      histogram: shown ? { optimum: shown.optimum, greedy: shown.greedy, scores: shown.scores, you: myTotal, betterThan: betterThan(myTotal, shown.scores) } : null,
+    };
   }
 
   draw();

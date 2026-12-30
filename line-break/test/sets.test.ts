@@ -112,10 +112,14 @@ describe('AC-67: the submission the function takes', () => {
     store.down = true;
     expect((await post(ok(), store)).status).toBe(503);
     expect((await call({ method: 'GET', path: `/api/answers?level=${SET_KEY}` }, store)).status).toBe(503);
-    const unread: AnswerStore = { ...new MemoryStore(), record: store.record.bind(store), levelAnswers: store.levelAnswers.bind(store), recordSet: async () => ({ ok: true, added: true }), setAnswers: async () => ({ ok: false, error: 'bad_input' }) };
+    const unread: AnswerStore = { ...classCalls(new MemoryStore()), record: store.record.bind(store), levelAnswers: store.levelAnswers.bind(store), recordSet: async () => ({ ok: true, added: true }), setAnswers: async () => ({ ok: false, error: 'bad_input' }) };
     expect((await post(ok(), unread)).status).toBe(503);
   });
 });
+
+function classCalls(m: MemoryStore) {
+  return { recordClass: m.recordClass.bind(m), classLevelAnswers: m.classLevelAnswers.bind(m), classSetAnswers: m.classSetAnswers.bind(m) };
+}
 
 describe('AC-67: World 4’s histogram', () => {
   it('bins each player’s best of their listed results, as AC-16 with the summed optima and greedy totals', async () => {

@@ -17,6 +17,7 @@ import { score } from '../core/penalties';
 import { binsOf, type Bin, type ScoreCount } from '../core/histogram';
 import { LIMITS } from '../core/limits';
 import { RULE_PARAGRAPHS, SET_GREEDY, SET_KEY, SET_OPTIMUM } from '../levels/world4';
+import type { ClassCode } from './classes';
 
 /** The rows `set_answers` is asked for: its own cap. */
 export const SET_MAX_ROWS = LIMITS.rowsPerSetKey;
@@ -55,9 +56,14 @@ export interface SetHistogram {
   readonly omitted: number;
   /** The rows listed: "Drawn from the newest N results." */
   readonly drawn: number;
+  /** A GET with `class=<code>` (AC-70): the class's histogram, or null with `class_code: 'not_found'`. */
+  readonly class?: SetHistogram | null;
+  readonly class_code?: ClassCode | 'not_found';
 }
 
 export interface SetPostAnswer extends SetHistogram {
+  /** A class member's submission (AC-70): whether the class recorded it (S3-2). */
+  readonly class_recorded?: boolean;
   readonly recorded: boolean;
   /**
    * Why it was not recorded: the database's `busy`, `full` or `limit`, or `same` when this hash already holds these

@@ -8,12 +8,12 @@ import { describe, expect, it, vi } from 'vitest';
 import { RuleRun, type RunEvents } from '../src/rules/runner';
 import type { WorkerMessage } from '../src/rules/protocol';
 import { FakeClock, FakeWorker } from './helpers/rules';
-import { BACKSTOP_MS, STEP_LIMIT } from '../src/rules/limits';
+import { BACKSTOP_MS, LOAD_MS, STEP_LIMIT } from '../src/rules/limits';
 import { RULE_PARAGRAPHS } from '../src/levels/world4';
 import { STARTER_RULE } from '../src/rules/starter';
 
-function setup(backstopMs?: number) {
-  const worker = new FakeWorker();
+function setup(backstopMs?: number, autoReady = true) {
+  const worker = new FakeWorker(autoReady);
   const clock = new FakeClock();
   const log: string[] = [];
   const events: RunEvents = {
@@ -21,7 +21,9 @@ function setup(backstopMs?: number) {
     start: (i) => log.push(`start ${i}`),
     result: (i, r) => log.push(`result ${i} ${r.ok ? r.total : r.kind}`),
     end: () => log.push('end'),
-    stopped: (i, why) => log.push(`stopped ${i} ${why}`),
+    stopped: (i, why, n) => log.push(`stopped ${i} ${why}${n ? ` after ${n}` : ''}`),
+    // Logged for a script that loads later (R5.2-2); a loaded one says `ready` as the run is posted.
+    ready: () => void (autoReady || log.push('ready')),
   };
   const run = new RuleRun(STARTER_RULE, RULE_PARAGRAPHS.map((p) => p.scoring), events, { worker: () => worker, clock, ...(backstopMs ? { backstopMs } : {}) });
   return { worker, clock, log, run };
@@ -54,11 +56,11 @@ describe('AC-66: the run in a worker', () => {
     expect(run.running).toBe(true);
     clock.advance(1);
     expect(worker.terminated).toBe(true);
-    expect(log).toEqual(['start 0', 'result 0 7', 'start 1', 'stopped 1 backstop']);
+    expect(log).toEqual(['start 0', 'result 0 7', 'start 1', 'stopped 1 backstop after 1']);
     // Anything the worker sent after that is not taken.
     worker.say(done(1));
     worker.say({ type: 'end' });
-    expect(log.at(-1)).toBe('stopped 1 backstop');
+    expect(log.at(-1)).toBe('stopped 1 backstop after 1');
     expect(clock.pending).toBe(0);
   });
 
@@ -76,7 +78,43 @@ describe('AC-66: the run in a worker', () => {
     between.worker.say(done(0));
     between.clock.advance(BACKSTOP_MS);
     expect(between.worker.terminated).toBe(true);
-    expect(between.log).toEqual(['start 0', 'result 0 7', 'stopped null backstop']);
+    expect(between.log).toEqual(['start 0', 'result 0 7', 'stopped null backstop after 1']);
+  });
+
+  it('R5.2-2: until the worker says it is ready, its script may load for 60 seconds, not 10; Stop works meanwhile; then the backstop runs', () => {
+    expect(LOAD_MS).toBe(60_000);
+    const slow = setup(undefined, false);
+    slow.clock.advance(BACKSTOP_MS);
+    expect(slow.worker.terminated).toBe(false);
+    slow.clock.advance(LOAD_MS - BACKSTOP_MS - 1);
+    expect(slow.worker.terminated).toBe(false);
+    slow.clock.advance(1);
+    expect(slow.worker.terminated).toBe(true);
+    expect(slow.log).toEqual(['stopped null load']);
+    // Loaded after 30 seconds: the backstop's 10 seconds start then.
+    const late = setup(undefined, false);
+    late.clock.advance(30_000);
+    late.worker.say({ type: 'ready' });
+    late.clock.advance(BACKSTOP_MS - 1);
+    expect(late.worker.terminated).toBe(false);
+    late.clock.advance(1);
+    expect(late.log).toEqual(['ready', 'stopped null backstop']);
+    // Stop before the script loads.
+    const stopped = setup(undefined, false);
+    stopped.run.stop();
+    expect(stopped.log).toEqual(['stopped null stop']);
+    // R6.2-2: an error before `ready` is the script failing to load (offline, not found), not a fault; after it, a fault.
+    const failed = setup(undefined, false);
+    failed.worker.fail();
+    expect(failed.log).toEqual(['stopped null unloaded']);
+    expect(failed.worker.terminated).toBe(true);
+    const loaded = setup();
+    loaded.worker.fail();
+    expect(loaded.log).toEqual(['stopped null fault']);
+    // A worker that sends a paragraph without `ready` (an older script) counts as loaded.
+    const old = setup(undefined, false);
+    old.worker.say({ type: 'start', index: 0 });
+    expect(old.log).toEqual(['ready', 'start 0']);
   });
 
   it('a shortened backstop works the same way (the page’s own setting)', () => {
@@ -144,6 +182,9 @@ describe('AC-66: the worker’s own code', () => {
     try {
       vi.resetModules();
       await import('../src/rules/worker');
+      // R5.2-2: the loaded script's first message is `ready`, before any run is asked for.
+      expect(posted).toEqual([{ type: 'ready' }]);
+      posted.length = 0;
       const send = (data: unknown) => listeners.forEach((f) => f({ data } as MessageEvent));
       send({ type: 'run', source: STARTER_RULE, paragraphs: RULE_PARAGRAPHS.slice(0, 2).map((p) => p.scoring), limit: STEP_LIMIT });
       expect(posted.map((m) => m.type)).toEqual(['start', 'done', 'start', 'done', 'end']);

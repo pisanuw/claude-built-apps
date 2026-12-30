@@ -19,6 +19,11 @@ import { deleteAccountControl } from '../lib/account';
 import { Cloud, localPending, type PendingStore } from '../lib/cloud';
 import { RuleKeeper } from '../lib/rule-store';
 import type { RuleApi } from '../lib/rule-api';
+import { ClassKeeper } from '../lib/class-store';
+import { httpClassApi, type ClassApi } from '../lib/class-api';
+import type { TeachApi } from '../lib/teach-api';
+import { Sound } from '../lib/sound';
+import { mountClass, mountClassBar } from './class';
 import { h } from './dom';
 import { renderHome } from './home';
 import { mountLevel } from './level';
@@ -47,6 +52,16 @@ export interface Ctx {
   readonly accountControl: (onDone: (message: string) => void) => HTMLElement;
   /** World 4's rule on the device and in the account (AC-65), and the device's recorded best (AC-67). */
   readonly rules: RuleKeeper;
+  /** The class this browser joined (AC-69, AC-70). */
+  readonly classes: ClassKeeper;
+  /** A class member's calls, with the public key only (AC-69). */
+  readonly classApi: ClassApi;
+  /** The instructor's calls (AC-68, AC-71); null (the preview build) when nobody can sign in. */
+  readonly teach: TeachApi | null;
+  /** Optional sound (AC-74). */
+  readonly sound: Sound;
+  /** Random numbers for the offered nicknames. */
+  readonly random: () => number;
 }
 
 export interface CtxDeps {
@@ -61,6 +76,10 @@ export interface CtxDeps {
   accountControl?: (onDone: (message: string) => void) => HTMLElement;
   /** The signed-in person's saved rule; null (the preview build) when nobody can sign in. */
   rules?: RuleApi | null;
+  classApi?: ClassApi;
+  teach?: TeachApi | null;
+  sound?: Sound;
+  random?: () => number;
 }
 
 /** `store` is the signed-out copy; each signed-in person's copy is `storeFor(userId)`. */
@@ -77,8 +96,14 @@ export function makeCtx(store: Store, deps: CtxDeps = {}): Ctx {
   });
   // Made before the app listens to the cloud, so a change of person reaches the rule's copies before any screen draws.
   const rules = new RuleKeeper(storage, cloud, deps.rules ?? null);
+  const classes = new ClassKeeper(storage, cloud, () => void device.renew());
   const ctx: Ctx = {
     rules,
+    classes,
+    classApi: deps.classApi ?? httpClassApi(),
+    teach: deps.teach ?? null,
+    sound: deps.sound ?? new Sound(storage),
+    random: deps.random ?? (() => crypto.getRandomValues(new Uint32Array(1))[0] / 2 ** 32),
     api: deps.api ?? httpAnswersApi(),
     device,
     cloud,
@@ -156,6 +181,48 @@ export function mountLazyRules(main: HTMLElement, ctx: Ctx, win: Window = window
   };
 }
 
+/**
+ * `#/teach` (AC-68, AC-71): the instructor's screen, with World 4's paragraphs for its table, is loaded only when it
+ * opens. Until it arrives it says "Loading"; if it does not, it says so with "Try again".
+ */
+export function mountLazyTeach(main: HTMLElement, ctx: Ctx, classId: string | undefined, win: Window = window, load: () => Promise<typeof import('./teach')> = () => import('./teach')): Screen {
+  let inner: Screen | null = null;
+  let gone = false;
+  const section = h('section', { class: 'screen loading', 'aria-labelledby': 'teach-title' }, h('h1', { id: 'teach-title', tabindex: '-1' }, 'Loading'));
+  const status = h('p', { role: 'status' }, 'Loading');
+  section.append(status);
+  main.replaceChildren(section);
+  const attempt = () => {
+    status.textContent = 'Loading';
+    load().then(
+      (m) => {
+        if (gone) return;
+        const hadFocus = section.contains(win.document.activeElement);
+        inner = m.mountTeach(main, ctx, classId, win);
+        if (hadFocus) (main.querySelector('h1') as HTMLElement | null)?.focus();
+      },
+      () => {
+        if (gone) return;
+        const again = h('button', { type: 'button', class: 'button' }, 'Try again');
+        again.addEventListener('click', () => {
+          again.remove();
+          attempt();
+        });
+        status.textContent = 'This page did not load. Check your connection and try again.';
+        section.append(again);
+      },
+    );
+  };
+  attempt();
+  return {
+    sync: () => inner?.sync(),
+    destroy: () => {
+      gone = true;
+      inner?.destroy();
+    },
+  };
+}
+
 export function renderNotFound(): HTMLElement {
   return h('section', { class: 'screen notfound', 'aria-labelledby': 'nf-title' },
     h('h1', { id: 'nf-title', tabindex: '-1' }, 'That page is not here'),
@@ -183,6 +250,8 @@ const TITLES: Record<Route['name'], string> = {
   // "Admin" only once the admin lists have arrived (src/ui/admin.ts): for anyone else it is the not-found screen (R3.1-8).
   admin: 'Not here · Line Break',
   rules: 'World 4: Write the rule · Line Break',
+  teach: 'Teach · Line Break',
+  class: 'Class · Line Break',
   notfound: 'Not here · Line Break',
 };
 
@@ -199,6 +268,10 @@ export function mountApp(main: HTMLElement, ctx: Ctx, win: Window = window): App
   // The line for a save that did not reach the account (AC-52), one live region for the page's life.
   const note = h('div', { class: 'sync-note', role: 'status' });
   main.before(note);
+  // The class this browser is in, on every screen (AC-69).
+  const classBar = h('div', { class: 'class-bar', role: 'region', 'aria-label': 'Class' });
+  main.before(classBar);
+  const offClassBar = mountClassBar(classBar, ctx);
   // The line and its button stay the same elements while a retry runs, so the keyboard focus stays on "Try again"
   // (R3.1-7); when the save lands and the line goes, the focus moves to the screen's heading.
   const words = win.document.createTextNode(NOT_SAVED);
@@ -251,6 +324,8 @@ export function mountApp(main: HTMLElement, ctx: Ctx, win: Window = window): App
     else if (current.name === 'me') screen = mountMe(main, ctx);
     else if (current.name === 'admin') screen = mountAdmin(main, ctx);
     else if (current.name === 'rules') screen = mountLazyRules(main, ctx, win);
+    else if (current.name === 'teach') screen = mountLazyTeach(main, ctx, current.classId, win);
+    else if (current.name === 'class') screen = mountClass(main, current.code, ctx);
     else if (current.name === 'level') {
       const level = levelById(current.id);
       if (level) screen = mountLevel(main, level, ctx);
@@ -283,6 +358,8 @@ export function mountApp(main: HTMLElement, ctx: Ctx, win: Window = window): App
   };
   // The browser sends this event to every other tab (R1a.1-1): the signed-out copy, or the signed-in person's.
   const onStorage = (e: StorageEvent) => {
+    // Another tab joined or left a class.
+    if (ctx.classes.isKey(e.key)) ctx.classes.changed();
     const person = cloud.person();
     if (e.key !== null && e.key !== (person ? personKey(person.id) : STORAGE_KEY)) return;
     follow();
@@ -298,7 +375,7 @@ export function mountApp(main: HTMLElement, ctx: Ctx, win: Window = window): App
       } else draw(false);
       drawNote();
     } else if (e === 'known') {
-      if (!drawn || current.name === 'me' || current.name === 'admin') draw(false);
+      if (!drawn || current.name === 'me' || current.name === 'admin' || current.name === 'teach') draw(false);
     } else if (e === 'progress') follow();
     else {
       drawNote();
@@ -318,6 +395,8 @@ export function mountApp(main: HTMLElement, ctx: Ctx, win: Window = window): App
       win.removeEventListener('storage', onStorage);
       screen?.destroy();
       note.remove();
+      offClassBar();
+      classBar.remove();
     },
   };
 }

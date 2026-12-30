@@ -18,10 +18,11 @@
       .top-bar { display: flex; align-items: center; gap: 0.5rem; min-height: 3.5rem; padding: 0.375rem 1rem; box-sizing: border-box; }
       .top-bar .brand { margin-right: auto; }
       hw-theme-toggle:not([hidden]) { display: inline-flex; flex: none; width: 44px; height: 44px; }
+      .sound-toggle { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 44px; height: 44px; box-sizing: border-box; }
     </style>
   </head>
   <body>
-    <div id="app"><header class="top-bar"><a class="brand" href="#/"><span class="brand-mark" aria-hidden="true"></span>Line Break</a><a class="top-link" href="#/about">About</a><hw-theme-toggle></hw-theme-toggle><div id="signin" role="region" aria-label="Account"></div></header><main id="main"><section class="screen home" aria-labelledby="home-title"><div class="hero"><h1 id="home-title" tabindex="-1">Line Break</h1><p class="tagline">Set a paragraph into lines by hand, then see how close you came to the best setting there is.</p><p><a class="button primary big" href="#/level/w1-01">Play level 1</a></p></div></section><noscript><p>Line Break needs JavaScript to play.</p></noscript></main></div>
+    <div id="app"><header class="top-bar"><a class="brand" href="#/"><span class="brand-mark" aria-hidden="true"></span>Line Break</a><a class="top-link" href="#/about">About</a><button id="sound" class="sound-toggle" type="button" aria-label="Sound" aria-pressed="false" title="Sound is off"><span class="sound-icon"></span></button><hw-theme-toggle></hw-theme-toggle><div id="signin" role="region" aria-label="Account"></div></header><main id="main"><section class="screen home" aria-labelledby="home-title"><div class="hero"><h1 id="home-title" tabindex="-1">Line Break</h1><p class="tagline">Set a paragraph into lines by hand, then see how close you came to the best setting there is.</p><p><a class="button primary big" href="#/level/w1-01">Play level 1</a></p></div></section><noscript><p>Line Break needs JavaScript to play.</p></noscript></main></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

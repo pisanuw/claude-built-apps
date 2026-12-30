@@ -6,6 +6,11 @@
  * `omitted` lists only the first N distinct answers. World 4's set key (record_answer with steps, set_answers) keeps
  * the same rules for repeats and `limit`, and lists each hash's 3 newest rows, newest first, with a player number by
  * each hash's newest row; `listAtMost` lists at most that many rows. Used by test/api.test.ts and the Playwright fakes.
+ *
+ * Classes (AC-70): `addClass` makes a class and `join` a member; `record_class_answer` answers `not_member` for an
+ * unknown class or hash and keeps the same rules for repeats and `limit` (`refuseClass` makes it a code), and
+ * `class_level_answers` answers `not_found` for an unknown class, else the class's rows as level_answers and
+ * set_answers list them (kept under the key `class:<code>:<level key>`, one hash a member).
  */
 import { StoreUnavailable, type AnswerStore } from '../../src/server/answers';
 
@@ -25,7 +30,51 @@ export class MemoryStore implements AnswerStore {
   /** When set, level_answers lists at most this many distinct answers and counts the rest in omitted. */
   listAtMost: number | null = null;
   calls: string[] = [];
+  /** Class code -> member hashes. */
+  classes = new Map<string, Set<string>>();
+  refuseClass: string | null = null;
   private clock = 0;
+
+  addClass(code: string): void {
+    if (!this.classes.has(code)) this.classes.set(code, new Set());
+  }
+
+  join(code: string, memberHash: string): void {
+    this.addClass(code);
+    this.classes.get(code)?.add(memberHash);
+  }
+
+  /** Removes a class (its rows go with it), as the owner's delete does. */
+  dropClass(code: string): void {
+    this.classes.delete(code);
+    this.rows = this.rows.filter((r) => !r.key.startsWith(`class:${code}:`));
+  }
+
+  async recordClass(code: string, memberHash: string, levelKey: string, answer: unknown, moves: number | null, steps: number | null) {
+    this.calls.push(`record class ${code} ${levelKey}`);
+    if (this.down) throw new StoreUnavailable('down');
+    if (!this.classes.get(code)?.has(memberHash)) return { ok: false as const, error: 'not_member' };
+    const key = `class:${code}:${levelKey}`;
+    const text = JSON.stringify(answer);
+    const mine = this.rows.filter((r) => r.key === key && r.hash === memberHash);
+    if (mine.some((r) => JSON.stringify(r.answer) === text)) return { ok: true as const, added: false };
+    if (this.refuseClass) return { ok: false as const, error: this.refuseClass };
+    if (mine.length >= 20) return { ok: false as const, error: 'limit' };
+    this.seed(key, memberHash, JSON.parse(text), moves, steps);
+    return { ok: true as const, added: true };
+  }
+
+  async classLevelAnswers(code: string, levelKey: string) {
+    if (this.down) throw new StoreUnavailable('down');
+    if (!this.classes.has(code)) return { ok: false as const, error: 'not_found' };
+    return this.levelAnswers(`class:${code}:${levelKey}`);
+  }
+
+  async classSetAnswers(code: string, setKey: string, maxRows: number | null) {
+    if (this.down) throw new StoreUnavailable('down');
+    if (!this.classes.has(code)) return { ok: false as const, error: 'not_found' };
+    return this.setAnswers(`class:${code}:${setKey}`, maxRows);
+  }
 
   /** Writes a row as a direct call to the database could, with no check. */
   seed(key: string, hash: string, answer: unknown, moves: number | null = 5, steps: number | null = null): void {

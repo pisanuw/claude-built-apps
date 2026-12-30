@@ -417,6 +417,17 @@ function breakLines(p) {
     expect(runParagraph(rule, LEVEL, STEP_LIMIT)).toEqual(runParagraph(rule, LEVEL, STEP_LIMIT));
   });
 
+  it('R5.2-1: a name read across function levels costs one step for each level crossed', () => {
+    // The loop reads x, declared `depth` functions up, or its own i: the same nodes, so the difference is the levels.
+    const rule = (depth: number, read: string) => {
+      let inner = `function g0() { let s = 0; for (let i = 0; i < 1000; i++) { s = s + ${read}; } return s; }`;
+      for (let d = 1; d < depth; d++) inner = `function g${d}() { ${inner} return g${d - 1}(); }`;
+      return `function breakLines(p) { let x = 1; ${inner} g${depth - 1}(); return [5, 9]; }`;
+    };
+    const steps = (depth: number, read: string) => runRule(rule(depth, read), [ONE_LINE], BIG)[0].steps as number;
+    for (const depth of [1, 3, 45]) expect(steps(depth, 'x') - steps(depth, 'i'), `depth ${depth}`).toBe(1000 * depth);
+  });
+
   it('a reverse counts one step for each element it moves', () => {
     const steps = (k: number) => runRule(`function breakLines(p) {\n  const a = [];\n  for (let i = 0; i < ${k}; i++) { a.push(i); }\n  a.reverse();\n  return [];\n}`, [ONE_LINE], BIG)[0].steps;
     const without = (k: number) => runRule(`function breakLines(p) {\n  const a = [];\n  for (let i = 0; i < ${k}; i++) { a.push(i); }\n  a.length;\n  return [];\n}`, [ONE_LINE], BIG)[0].steps;

@@ -116,6 +116,11 @@ describe('AC-29: the router', () => {
     expect(parseRoute('#/rules')).toEqual({ name: 'rules' });
     expect(parseRoute('#/rules/')).toEqual({ name: 'notfound' });
     expect(hrefOf({ name: 'rules' })).toBe('#/rules');
+    // Milestone 6: the instructor's screen, one class's results and a class link (their drawing: test/m6.test.ts).
+    expect(parseRoute('#/teach')).toEqual({ name: 'teach' });
+    expect(parseRoute('#/teach/0a1b2c3d-0000-4000-8000-00000000abcd')).toEqual({ name: 'teach', classId: '0a1b2c3d-0000-4000-8000-00000000abcd' });
+    expect(parseRoute('#/class/abcdefgh')).toEqual({ name: 'class', code: 'abcdefgh' });
+    for (const bad of ['#/teach/', '#/teach/x', '#/class/', '#/class/A']) expect(parseRoute(bad)).toEqual({ name: 'notfound' });
     for (const l of LEVELS) expect(parseRoute(`#/level/${l.id}`)).toEqual({ name: 'level', id: l.id });
     for (const bad of ['#/nowhere', '#/level/none', '#/level/', '#/level/w1-01/x', '#/about/', '#/LEVEL/w1-01', '#/level/w2-09', '#/level/w3-11', '#/level/w4-01'])
       expect(parseRoute(bad)).toEqual({ name: 'notfound' });

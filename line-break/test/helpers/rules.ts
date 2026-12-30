@@ -5,10 +5,13 @@ import type { RunRequest, WorkerMessage } from '../../src/rules/protocol';
 export class FakeWorker implements WorkerLike {
   sent: RunRequest[] = [];
   terminated = false;
+  /** Says `ready` when the run is posted, as a loaded script does (R5.2-2); false for a script still loading. */
+  constructor(private readonly autoReady = true) {}
   private onMessage: ((e: MessageEvent<WorkerMessage>) => void)[] = [];
   private onError: ((e: Event) => void)[] = [];
   postMessage(m: RunRequest) {
     this.sent.push(m);
+    if (this.autoReady) this.say({ type: 'ready' });
   }
   terminate() {
     this.terminated = true;

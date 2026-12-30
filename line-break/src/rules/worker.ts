@@ -10,6 +10,9 @@ import type { RunRequest, WorkerMessage } from './protocol';
 
 const post = (m: WorkerMessage) => (self as unknown as { postMessage(m: WorkerMessage): void }).postMessage(m);
 
+// The script has loaded: the page starts the backstop's time from here, not from the fetch (R5.2-2).
+post({ type: 'ready' });
+
 self.addEventListener('message', (e: MessageEvent<RunRequest>) => {
   const msg = e.data;
   if (!msg || msg.type !== 'run') return;

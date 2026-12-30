@@ -202,6 +202,10 @@ async function screens(page: Page, touch: boolean): Promise<[string, () => Promi
       await page.getByRole('button', { name: 'Email code' }).click();
       await expect(page.getByLabel('Email for a sign-in code')).toBeVisible();
     }],
+    // Milestone 6: #/teach signed out (the class link explained, the sign-in buttons) and a class link in the preview
+    // (classes work on the live site; the live build's class screens: e2e/m6-live.spec.ts).
+    ['teach', async () => { await page.goto('/#/teach'); await expect(page.getByRole('heading', { level: 1, name: 'Teach with a class link' })).toBeVisible(); }],
+    ['class link', async () => { await page.goto('/#/class/abcdefgh'); await expect(page.getByText('Classes work on line-break.hintwise.org, not in this preview.')).toBeVisible(); }],
     ['not found', async () => { await page.goto('/#/nowhere'); }],
   ];
 }
@@ -251,7 +255,7 @@ test('AC-33: visiting every route and solving a level asks only the allowed host
   await page.goto('/#/rules');
   await page.getByRole('button', { name: 'Run' }).click();
   await expect(page.locator('.run-status')).toHaveText('Done: 10 of 10 paragraphs allowed.');
-  for (const hash of ['#/', '#/about', '#/me', '#/admin', '#/nowhere', '#/level/w2-01', '#/level/w3-01', '#/level/w1-01']) await page.goto(`/${hash}`);
+  for (const hash of ['#/', '#/about', '#/me', '#/admin', '#/teach', '#/class/abcdefgh', '#/nowhere', '#/level/w2-01', '#/level/w3-01', '#/level/w1-01']) await page.goto(`/${hash}`);
   await setOptimum(page, 'w1-01', isPhone(info.project.name));
   await page.getByRole('button', { name: 'Set it' }).click();
   await expect(page.locator('.reveal h2')).toHaveText('★ Optimal');
