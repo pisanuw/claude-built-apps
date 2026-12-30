@@ -5,8 +5,12 @@
  * "Step" and "Back" go through the positions one at a time: the lines that could end there with their cost, the best
  * marked, and that line highlighted in the paragraph. Everything is a button or a focusable box, announced in a live
  * region; the table scrolls inside its own box.
+ *
+ * In World 3 (AC-59) a row is a position and the fitness class of the line ending there, since the next line's
+ * fitness term depends on it: the table adds the class, whether the line ends at a hyphenation point, and the class of
+ * the row it came from.
  */
-import { dpTable, type AnyLine, type DpTable, type TableRow } from '../core/model';
+import { dpTable, isHyphenPoint, isPenalties, lineText, type AnyLine, type DpTable, type TableRow } from '../core/model';
 import type { Level } from '../levels';
 import { h } from './dom';
 
@@ -21,8 +25,11 @@ export function renderDpPanel(level: Level, deps: DpDeps): HTMLElement {
   const id = `dp-${++panels}`;
   const s = level.scoring;
   const n = s.words.length;
-  const quote = (k: number) => `“${s.words[k - 1]}”`;
-  const where = (k: number) => (k === 0 ? 'the start' : k === n ? 'the end' : `${quote(k)} (${k})`);
+  const w3 = isPenalties(s);
+  // A position by the part before it, with its hyphen at a hyphenation point.
+  const quote = (k: number) => `“${lineText(s, k - 1, k)}”`;
+  // Where a line starts: the start, or a position (in World 3 with the class of the line that ends there).
+  const where = (k: number, fit?: string) => (k === 0 ? 'the start' : `${quote(k)} (${k}${fit ? `, ${fit}` : ''})`);
 
   const toggle = h('button', { type: 'button', class: 'button', 'aria-expanded': 'false', 'aria-controls': id }, 'Show how it was found');
   const body = h('div', { class: 'dp-body', id, hidden: '' });
@@ -34,14 +41,20 @@ export function renderDpPanel(level: Level, deps: DpDeps): HTMLElement {
   const step = h('button', { type: 'button', class: 'button primary' }, 'Step ▶');
   const status = h('span', { class: 'dp-status' });
   const live = h('p', { class: 'dp-live', 'aria-live': 'polite' });
-  const text = h('p', { class: `dp-text${s.model === 'badness' ? ' serif' : ''}`, 'aria-hidden': 'true' },
-    ...s.words.flatMap((w, i) => [...(i ? [' '] : []), h('span', { class: 'dw', 'data-i': String(i) }, w)]));
+  const text = h('p', { class: `dp-text${s.model !== 'mono' ? ' serif' : ''}`, 'aria-hidden': 'true' },
+    ...s.words.flatMap((w, i) => [...(i ? [isHyphenPoint(s, i) ? h('span', { class: 'hp' }) : ' '] : []), h('span', { class: 'dw', 'data-i': String(i) }, w)]));
   const cands = h('ol', { class: 'dp-cands', 'aria-label': 'Lines that could end here' });
   const tbody = h('tbody', {});
   const box = h('div', { class: 'dp-box', tabindex: '0', role: 'region', 'aria-label': 'The table of break positions (scrolls)' },
     h('table', { class: 'dp-table' },
       h('caption', {}, 'Each place a line can end, with the cheapest way to set the words before it'),
-      h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Position'), h('th', { scope: 'col' }, 'Word'), h('th', { scope: 'col' }, 'Best total'), h('th', { scope: 'col' }, 'From'), h('th', { scope: 'col' }, 'On the best path'))),
+      h('thead', {}, h('tr', {},
+        h('th', { scope: 'col' }, 'Position'),
+        h('th', { scope: 'col' }, 'Word'),
+        ...(w3 ? [h('th', { scope: 'col' }, 'Fitness'), h('th', { scope: 'col' }, 'Hyphen')] : []),
+        h('th', { scope: 'col' }, 'Best total'),
+        h('th', { scope: 'col' }, 'From'),
+        h('th', { scope: 'col' }, 'On the best path'))),
       tbody,
     ),
   );
@@ -49,6 +62,7 @@ export function renderDpPanel(level: Level, deps: DpDeps): HTMLElement {
   function build(t: DpTable) {
     body.replaceChildren(
       h('p', {}, 'The best setting is found one position at a time. For each place a line could end, try every line that could end there, add its cost to the best total up to where it starts, and keep the cheapest. At the end, follow “From” back to the start: those are the best breaks.'),
+      ...(w3 ? [h('p', {}, 'Here a line’s cost can depend on the line before it (two hyphens in a row, uneven neighbours), so each place is kept once for each fitness class a line ending there can have: the next line is priced after each of them.')] : []),
       h('div', { class: 'dp-steps buttons' }, back, step, status),
       live,
       text,
@@ -59,12 +73,14 @@ export function renderDpPanel(level: Level, deps: DpDeps): HTMLElement {
     tbody.replaceChildren(...t.rows.map((r) => rowOf(r)));
   }
 
+  const idOf = (r: TableRow) => (w3 ? `${r.position}:${r.fitness}` : String(r.position));
   function rowOf(r: TableRow): HTMLElement {
-    return h('tr', { class: r.onPath ? 'on-path' : '', 'data-k': String(r.position) },
+    return h('tr', { class: r.onPath ? 'on-path' : '', 'data-k': String(r.position), 'data-id': idOf(r) },
       h('td', {}, r.position === n ? `${n} (end)` : String(r.position)),
-      h('td', {}, s.words[r.position - 1]),
+      h('td', {}, w3 ? lineText(s, r.position - 1, r.position) : s.words[r.position - 1]),
+      ...(w3 ? [h('td', {}, r.fitness ?? ''), h('td', {}, r.hyphen ? 'yes' : 'no')] : []),
       h('td', { class: 'num' }, deps.fmt(r.total)),
-      h('td', {}, r.from === 0 ? '0 (start)' : String(r.from)),
+      h('td', {}, r.from === 0 ? '0 (start)' : w3 ? `${r.from} (${r.fromFitness})` : String(r.from)),
       h('td', {}, r.onPath ? h('span', {}, h('span', { 'aria-hidden': 'true' }, '★ '), 'yes') : 'no'),
     );
   }
@@ -79,19 +95,19 @@ export function renderDpPanel(level: Level, deps: DpDeps): HTMLElement {
     step.disabled = at >= rows.length - 1;
     if ((focused === back && back.disabled) || (focused === step && step.disabled)) box.focus();
     for (const tr of tbody.querySelectorAll<HTMLElement>('tr')) {
-      const current = at >= 0 && Number(tr.dataset.k) === rows[at].position;
+      const current = at >= 0 && tr.dataset.id === idOf(rows[at]);
       tr.classList.toggle('current', current);
       if (current) tr.setAttribute('aria-current', 'true');
       else tr.removeAttribute('aria-current');
     }
     for (const w of text.querySelectorAll<HTMLElement>('.dw')) w.classList.remove('hl', 'hl-end');
     if (at < 0) {
-      status.textContent = `${rows.length} positions to go through`;
+      status.textContent = `${rows.length} ${w3 ? 'rows' : 'positions'} to go through`;
       cands.replaceChildren();
       return;
     }
     const r = rows[at];
-    status.textContent = `Position ${at + 1} of ${rows.length}`;
+    status.textContent = `${w3 ? 'Row' : 'Position'} ${at + 1} of ${rows.length}`;
     for (const w of text.querySelectorAll<HTMLElement>('.dw')) {
       const i = Number(w.dataset.i);
       if (i >= r.from && i < r.position) w.classList.add('hl');
@@ -101,12 +117,13 @@ export function renderDpPanel(level: Level, deps: DpDeps): HTMLElement {
       ...r.candidates.map((c) =>
         h('li', { class: c.best ? 'best' : '' },
           c.best ? h('span', { class: 'best-mark' }, '★ best: ') : '',
-          `from ${where(c.from)}: “${c.line.words.join(' ')}”, cost ${deps.fmt(c.line.cost)} (${deps.stateWords(c.line)}), total ${deps.fmt(c.total)}`),
+          `from ${where(c.from, w3 && c.from > 0 ? c.fromFitness : undefined)}: “${lineText(s, c.from, r.position)}”, cost ${deps.fmt(c.line.cost)} (${deps.stateWords(c.line)}), total ${deps.fmt(c.total)}`),
       ),
     );
     const best = r.candidates.find((c) => c.best);
-    const head = r.position === n ? 'The end of the paragraph' : `Position ${r.position}, after ${quote(r.position)}`;
-    live.textContent = `${head}: ${r.candidates.length === 1 ? '1 line could end here' : `${r.candidates.length} lines could end here`}. Best from ${where(best?.from ?? r.from)}, cost ${deps.fmt(best?.line.cost ?? 0)}, total ${deps.fmt(r.total)}${r.onPath ? ', on the best path' : ''}.`;
+    const head = `${r.position === n ? 'The end of the paragraph' : `Position ${r.position}, after ${quote(r.position)}`}${w3 ? `, a ${r.fitness} line${r.hyphen ? ' ending in a hyphen' : ''}` : ''}`;
+    const fromFit = w3 && (best?.from ?? r.from) > 0 ? (best?.fromFitness ?? r.fromFitness) : undefined;
+    live.textContent = `${head}: ${r.candidates.length === 1 ? '1 line could end here' : `${r.candidates.length} lines could end here`}. Best from ${where(best?.from ?? r.from, fromFit)}, cost ${deps.fmt(best?.line.cost ?? 0)}, total ${deps.fmt(r.total)}${r.onPath ? ', on the best path' : ''}.`;
     // Keep the current row in sight inside the table's own box, without scrolling the page.
     const tr = tbody.querySelector<HTMLElement>('tr.current');
     if (tr) {

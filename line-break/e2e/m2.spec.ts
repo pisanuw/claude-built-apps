@@ -8,7 +8,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { build } from 'vite';
 import { handle } from '../src/server/api';
-import { linesOf, naturalWidth, score } from '../src/core/model';
+import { lineOf as anyLine, linesOf, naturalWidth, score, type Scoring } from '../src/core/model';
 import { lineOf, type BadnessLevel } from '../src/core/badness';
 import { MemoryStore } from '../test/helpers/memory-store';
 import { intBetween, seeded } from '../test/helpers/random';
@@ -17,6 +17,8 @@ import type { Scored } from './scorer-entry';
 
 const isPhone = (name: string) => name === 'phone';
 const W2 = LEVELS.filter((l) => l.world === 2);
+/** AC-59: AC-42's identity test includes World 3. */
+const W23 = LEVELS.filter((l) => l.world === 2 || l.world === 3);
 
 test.beforeEach(async ({ context }) => {
   await fakeAnswers(context);
@@ -26,7 +28,7 @@ test.beforeEach(async ({ context }) => {
  * 1,000 seeded answers for a level: half walk the paragraph choosing at random among the next lines that are allowed
  * (most end allowed), half are random break sets of every density (most not allowed).
  */
-function answersFor(level: BadnessLevel, seed: number): number[][] {
+function answersFor(level: Scoring, seed: number): number[][] {
   const rnd = seeded(seed);
   const n = level.words.length;
   const out: number[][] = [];
@@ -36,7 +38,7 @@ function answersFor(level: BadnessLevel, seed: number): number[][] {
       let from = 0;
       while (from < n) {
         const next: number[] = [];
-        for (let to = from + 1; to <= n; to++) if (lineOf(level, from, to, 0).cost !== Infinity) next.push(to);
+        for (let to = from + 1; to <= n; to++) if (anyLine(level, from, to, 0).cost !== Infinity) next.push(to);
         const to = next.length ? next[intBetween(rnd, 0, next.length - 1)] : Math.min(n, from + intBetween(rnd, 1, 9));
         if (to < n) a.push(to);
         from = to;
@@ -50,9 +52,9 @@ function answersFor(level: BadnessLevel, seed: number): number[][] {
   return out;
 }
 
-test('AC-42: the browser build of the scorer and the function’s handler give the same badness, totals and "not allowed"', async ({ page }, info) => {
+test('AC-42 (and AC-59, World 3): the browser build of the scorer and the function’s handler give the same badness, line costs, totals and "not allowed"', async ({ page }, info) => {
   test.skip(isPhone(info.project.name), 'one Chromium run is enough; the scorer does not depend on the viewport');
-  test.setTimeout(240_000);
+  test.setTimeout(480_000);
   const built = await build({
     configFile: false,
     logLevel: 'silent',
@@ -63,8 +65,9 @@ test('AC-42: the browser build of the scorer and the function’s handler give t
   await page.goto('/#/about');
   await page.addScriptTag({ content: code });
   let allowed = 0;
-  for (const [li, level] of W2.entries()) {
-    const answers = answersFor(level.scoring as BadnessLevel, 9000 + li);
+  let allowed3 = 0;
+  for (const [li, level] of W23.entries()) {
+    const answers = answersFor(level.scoring, 9000 + li);
     const inBrowser = await page.evaluate(
       ([id, a]) => (window as unknown as { LineBreakScorer: { scoreAll: (id: string, a: number[][]) => Scored[] } }).LineBreakScorer.scoreAll(id, a),
       [level.id, answers] as const,
@@ -78,10 +81,13 @@ test('AC-42: the browser build of the scorer and the function’s handler give t
       const b = inBrowser[i];
       const node = score(level.scoring, answers[i]);
       // every line's badness: the scorer the handler runs, in Node
-      const nodeBadness = node.ok || node.reason === 'not_allowed' ? linesOf(level.scoring as BadnessLevel, answers[i]).map((l) => ('badness' in l ? l.badness : -1)) : [];
-      expect([i, b.badness]).toEqual([i, nodeBadness]);
+      const nodeLines = node.ok || node.reason === 'not_allowed' ? linesOf(level.scoring, answers[i]) : [];
+      expect([i, b.badness]).toEqual([i, nodeLines.map((l) => ('badness' in l ? l.badness : -1))]);
+      // every line's cost, World 3's terms included (Infinity, not allowed, as -1)
+      expect([i, b.costs]).toEqual([i, nodeLines.map((l) => (l.cost === Infinity ? -1 : l.cost))]);
       if (b.ok) {
-        allowed++;
+        if (level.world === 3) allowed3++;
+        else allowed++;
         expect([i, res.status, body.score]).toEqual([i, 200, b.total]);
         expect(node.ok && node.total).toBe(b.total);
       } else {
@@ -92,6 +98,7 @@ test('AC-42: the browser build of the scorer and the function’s handler give t
     }
   }
   expect(allowed).toBeGreaterThan(2000);
+  expect(allowed3).toBeGreaterThan(2500);
 });
 
 /** The drawn editor: each word's box, the column's left edge and the scale (px per font unit). */

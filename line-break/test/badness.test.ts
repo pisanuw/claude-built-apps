@@ -4,7 +4,8 @@
  * and -1 and beyond the cap, the last line's rule and the tolerance at its edge.
  */
 import { describe, expect, it } from 'vitest';
-import { badnessOf, demeritsOf, fitnessOf, greedy, isWellFormed, lineOf, linesOf, optimum, score, type BadnessLevel, type Glue } from '../src/core/badness';
+import { badnessOf, demeritsOf, fitnessOf, greedy, isWellFormed, lineOf, linesOf, optimum, score, tooLongFromHere, type BadnessLevel, type Glue } from '../src/core/badness';
+import { dpTable } from '../src/core/model';
 import { intBetween, seeded } from './helpers/random';
 
 const GLUE: Glue = { width: 10, stretch: 10, shrink: 5 };
@@ -42,6 +43,22 @@ function ownLine(widths: number[], glue: Glue, W: number, tol: number, from: num
   }
   if (b > tol) return null;
   return (10 + b) * (10 + b);
+}
+
+/** Whether a line is too long (it would have to shrink) while a longer line to the same end is allowed: R2.1-1's case. */
+function tooLongThenAllowed(widths: number[], glue: Glue, W: number, tol: number): boolean {
+  const n = widths.length;
+  for (let j = 1; j <= n; j++) {
+    let tooLong = false;
+    for (let i = j - 1; i >= 0; i--) {
+      const allowed = ownLine(widths, glue, W, tol, i, j, j === n) !== null;
+      if (allowed && tooLong) return true;
+      let natural = (j - i - 1) * glue.width;
+      for (let k = i; k < j; k++) natural += widths[k];
+      if (!allowed && natural > W) tooLong = true;
+    }
+  }
+  return false;
 }
 
 /** Every answer tried one by one: the least total demerits, or null when no answer is allowed. */
@@ -122,13 +139,17 @@ describe('AC-41: the optimum equals an exhaustive search', () => {
     const rnd = seeded(20261227);
     let none = 0;
     let some = 0;
+    let wide = 0;
     for (let t = 0; t < 500; t++) {
       const n = intBetween(rnd, 1, 15);
       const widths = Array.from({ length: n }, () => intBetween(rnd, 5, 60));
-      const glue = { width: intBetween(rnd, 5, 15), stretch: intBetween(rnd, 3, 15), shrink: intBetween(rnd, 1, 7) };
+      // Glue that shrinks by at most its width (every shipped level's) and, a third of the time, by more (R2.1-1).
+      const gw = intBetween(rnd, 5, 15);
+      const glue = { width: gw, stretch: intBetween(rnd, 3, 15), shrink: rnd() < 0.3 ? intBetween(rnd, gw + 1, 4 * gw) : intBetween(rnd, 1, gw) };
       const W = intBetween(rnd, 50, 160);
       const tol = [50, 100, 200, 1000, 10000][intBetween(rnd, 0, 4)];
       const l = level(widths, W, tol, glue);
+      if (tooLongThenAllowed(widths, glue, W, tol)) wide++;
       const want = exhaustive(widths, glue, W, tol);
       const got = optimum(l);
       if (want === null) {
@@ -143,6 +164,52 @@ describe('AC-41: the optimum equals an exhaustive search', () => {
     }
     expect(none).toBeGreaterThan(20);
     expect(some).toBeGreaterThan(200);
+    // The sweep holds paragraphs where a line too long to an end is followed by an allowed longer one, so a dynamic
+    // program that stopped at the first too long line would fail it (R2.1-1).
+    expect(wide).toBeGreaterThan(5);
+  });
+
+  it('R2.1-1: glue that shrinks by more than its width: Reviewer’s two paragraphs, as the exhaustive search sets them', () => {
+    // A space 1 wide that shrinks by 4: taking another word adds the word and 1 to the line but lets it shrink by 4
+    // more, so a line too long to an end can be followed, further left, by a longer line that is allowed.
+    const a = level([1, 9, 5, 8], 9, 1085, { width: 1, stretch: 4, shrink: 4 });
+    const b = level([2, 10, 17], 23, 1176, { width: 1, stretch: 8, shrink: 4 });
+    expect(exhaustive([1, 9, 5, 8], a.glue, 9, 1085)).toBe(12200);
+    expect(exhaustive([2, 10, 17], b.glue, 23, 1176)).toBe(12100);
+    expect(optimum(a)?.total).toBe(12200);
+    expect(optimum(b)?.total).toBe(12100);
+    // The reveal's table follows the same rule.
+    expect(dpTable(a)?.total).toBe(12200);
+    expect(dpTable(b)?.total).toBe(12100);
+    for (const l of [a, b]) {
+      const o = optimum(l);
+      const s = score(l, o?.answer);
+      expect(s.ok && s.total).toBe(o?.total);
+      expect(dpTable(l)?.answer).toEqual(o?.answer);
+    }
+  });
+
+  it('R2.1-1: the early stop is kept for glue that shrinks by no more than its width, the shipped glue among it', () => {
+    const shipped = level([40, 40, 5], 60, 200, { width: 232, stretch: 232, shrink: 116 });
+    const over = lineOf(shipped, 0, 2, 0);
+    expect(over.state).toBe('over');
+    expect(tooLongFromHere(shipped, over)).toBe(true);
+    expect(tooLongFromHere({ ...shipped, glue: { width: 10, stretch: 10, shrink: 10 } }, over)).toBe(true);
+    expect(tooLongFromHere({ ...shipped, glue: { width: 10, stretch: 10, shrink: 11 } }, over)).toBe(false);
+    const tight = lineOf(level([40, 40, 5], 85, 99), 0, 2, 0);
+    expect(tight.state).toBe('too_tight');
+    expect(tooLongFromHere(level([40, 40, 5], 85, 99), tight)).toBe(true);
+    expect(tooLongFromHere(shipped, lineOf(shipped, 0, 1, 0))).toBe(false);
+    // With shrink equal to width the stop is still exact: the nearest case the old code got right.
+    const rnd = seeded(2112);
+    for (let t = 0; t < 200; t++) {
+      const n = intBetween(rnd, 1, 12);
+      const widths = Array.from({ length: n }, () => intBetween(rnd, 5, 60));
+      const gw = intBetween(rnd, 5, 15);
+      const glue = { width: gw, stretch: intBetween(rnd, 3, 15), shrink: gw };
+      const W = intBetween(rnd, 50, 160);
+      expect(optimum(level(widths, W, 1000, glue))?.total ?? null).toBe(exhaustive(widths, glue, W, 1000));
+    }
   });
 
   it('breaks ties at the earliest previous break', () => {

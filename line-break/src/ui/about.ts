@@ -1,6 +1,6 @@
 /**
- * `#/about` (AC-34, AC-35): how the scoring works, the credits (each level's source and the font with its licence)
- * and what is stored. The personal-data sentences follow SPEC section 5's table: visits, counted without cookies;
+ * `#/about` (AC-34, AC-35, AC-55): how the scoring works, the credits (each level's source, the font with its licence,
+ * and World 3's hyphenation patterns with their authors and licence) and what is stored. The personal-data sentences follow SPEC section 5's table: visits, counted without cookies;
  * progress in this browser; and, from milestone 1b (AC-15), the anonymous first answers and the device id their hash
  * is made from; from milestone 3 (AC-53), signed-in progress, the sign-in record and the sign-in panel's two items.
  * HANDOFF.md lists each claim with the code that bears it out.
@@ -13,6 +13,17 @@ export const FONTS = [
   { name: 'IBM Plex Mono', files: ['IBMPlexMono-Regular-Latin1.woff2', 'IBMPlexMono-SemiBold-Latin1.woff2'], licence: 'SIL Open Font License, version 1.1', licenceFile: 'licences/IBM-Plex-Mono-OFL.txt', by: 'IBM Corp.' },
   { name: 'IBM Plex Serif', files: ['IBMPlexSerif-Regular-Latin1.woff2'], licence: 'SIL Open Font License, version 1.1', licenceFile: 'licences/IBM-Plex-Serif-OFL.txt', by: 'IBM Corp.' },
 ] as const;
+
+/** World 3's hyphenation patterns (AC-55): used by the level compiler only; test/world3.test.ts pins the file. */
+export const PATTERNS = {
+  name: 'TeX’s US English hyphenation patterns',
+  file: 'hyph-en-us.tex',
+  package: 'hyph-utf8',
+  authors: ['Frank M. Liang', 'Donald E. Knuth', 'Gerard D.C. Kuiken'],
+  licence:
+    'Copying and distribution of this file, with or without modification, are permitted in any medium without royalty provided the copyright notice and this notice are preserved.',
+  licenceFile: 'licences/hyphenation-patterns.txt',
+} as const;
 
 export const STORED = {
   visits:
@@ -54,6 +65,7 @@ export function renderAbout(): HTMLElement {
     h('p', {}, 'In World 1 every letter is as wide as every other, and the column is a number of characters wide. You choose where each line ends. A line’s empty space is the column’s width minus its letters and the spaces between its words; its cost is that number squared, so one line 4 short (16) costs more than two lines 2 short (4 and 4). The last line is free. A line may not cross the ruled edge.'),
     h('p', {}, 'The greedy setting fills each line as full as it can before starting the next, the way most word processors do. It often leaves one line very short, and squares punish that. The best setting is found by dynamic programming, the idea behind Knuth and Plass’s line breaking in TeX: for every place a line could end, it keeps the cheapest way to set the words before it, then follows the cheapest choices back from the end.'),
     h('p', {}, 'In World 2 the paragraphs are set in IBM Plex Serif, every letter at its own width (measured from the font file, in units of a thousandth of an em), and the spaces stretch and shrink so that each line but the last reaches the edge. A space may grow by its own width or shrink by half of it. A line’s ratio r is how far its spaces must stretch (or shrink, below 0) as a share of what they may; its badness is 100 × |r|³, rounded, at most 10,000. A line whose badness is over the level’s tolerance is too loose or too tight, and one that would have to shrink more than its spaces allow is overfull: neither is allowed. A line costs (10 + badness)² demerits, as in TeX; the last line may stretch freely. The lowest total of demerits wins.'),
+    h('p', {}, 'In World 3 a line may also end inside a word, at a hyphenation point (a small mark between two parts of the word), found with TeX’s US English hyphenation patterns: at least 2 letters before a point and 3 after it. Such a line is drawn with a hyphen, counted in its width. A line’s demerits then add the terms of the level, with TeX’s values: 50² = 2,500 for a line that ends with a hyphen, 10,000 for the second of two hyphenated lines in a row, 5,000 for a hyphen before the last line, and 10,000 when a line’s fitness class (tight, decent, loose or very loose) is more than one away from the line before it; and, this game’s own rule, 2,500 for a last line narrower than a quarter of the column. The first five levels bring the terms in one at a time, and every level lists its numbers under “Rules of this level”. Because a line’s cost can depend on the line before it, the best setting looks further than one line ahead: the dynamic program keeps each place a line can end once for each fitness class a line ending there can have.'),
     h('p', {}, 'After any setting, “Show how it was found” writes out the dynamic program step by step: for each place a line can end, the lines that could end there, what each costs, and the cheapest way to get there.'),
     h('p', {}, '“Optimal” means your total equals the best possible; “Better than greedy” means it is lower than greedy’s; “Set” means it is greedy’s or higher.'),
     h('h2', {}, 'The paragraphs'),
@@ -61,6 +73,9 @@ export function renderAbout(): HTMLElement {
     sources,
     h('h2', {}, 'The typeface'),
     ...FONTS.map((f) => h('p', {}, `${f.name}, by ${f.by}, under the ${f.licence}: `, h('a', { href: f.licenceFile }, 'the licence'), '. The fonts are served by this site; no font or script comes from another site.')),
+    h('h2', {}, 'The hyphenation patterns'),
+    h('p', {}, `World 3’s hyphenation points were found with ${PATTERNS.name} (the file ${PATTERNS.file} of the ${PATTERNS.package} package), by ${PATTERNS.authors[0]}, ${PATTERNS.authors[1]} and ${PATTERNS.authors[2]}. Their licence: “${PATTERNS.licence}” The file is kept, unmodified, in this game’s source code; the pages hold only the points it gave. `,
+      h('a', { href: PATTERNS.licenceFile }, 'The licence and the authors'), '.'),
     h('h2', {}, 'What is stored'),
     h('p', {}, STORED.visits),
     h('p', {}, STORED.visitsKept),

@@ -287,6 +287,30 @@ h2 { font-size: 1.2rem; margin: 1.75rem 0 0.5rem; }
   .editor.serif .row-over .txt { padding-right: 22px; }
 }
 
+/* World 3 (AC-57, AC-58): a hyphenation point is a small tick between two parts of a word that takes no room (an
+   empty inline span, so it adds no place to wrap), and a line that ends at one is drawn with its hyphen. The margin
+   is wider, for the line's demerits and each term as its own amount; on a phone they wrap under the line. */
+.hp { position: relative; }
+.hp::after { content: ''; position: absolute; left: -0.5px; bottom: 0.15em; width: 1px; height: 0.4em; background: var(--muted); pointer-events: none; }
+.row-unset .hp::after { opacity: 0.7; }
+.editor.serif.penalties { --margin: 6.75rem; }
+.cost .c3 { display: block; }
+.cost .term { color: var(--better); }
+.cost .sum { border-top: 1px solid var(--line); }
+.new-term { margin: 0.75rem 0 0; padding: 0.6rem 0.9rem; background: var(--diff); border-left: 4px solid var(--better); border-radius: 8px; }
+.new-term p { margin: 0.25rem 0; }
+.rules { margin: 0.75rem 0 0; }
+.rules summary { cursor: pointer; font-weight: 600; min-height: 44px; padding: 0.65rem 0; box-sizing: border-box; display: list-item; }
+.rules ul { margin: 0.25rem 0 0.5rem; padding-left: 1.25rem; }
+.rules li { margin: 0.2rem 0; }
+.dp-text .hp::after { bottom: 0.2em; }
+@container (max-width: 34rem) {
+  .editor.serif.penalties { --margin: 0px; }
+  .editor.serif.penalties .cost { flex-wrap: wrap; row-gap: 0.1rem; white-space: normal; }
+  .editor.serif.penalties .cost .c3 { display: inline; white-space: nowrap; }
+  .editor.serif.penalties .cost .sum { border-top: 0; }
+}
+
 /* "Show how it was found" (AC-46, AC-47). */
 .dp { margin: 1rem 0; }
 .dp-body { margin-top: 0.5rem; padding: 0.75rem 1rem; background: var(--paper); border: 1px solid var(--line); border-radius: 10px; }

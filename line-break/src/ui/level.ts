@@ -5,10 +5,17 @@
  * The editor is one tab stop: Left and Right move a cursor from word to word, Up and Down from row to row, Enter or
  * Space ends a line after the word. A tap on a word ends a line after it (or removes that break); a tap elsewhere in a
  * row takes the nearest word. A set line's end marker can be dragged to another word, and stops before the next break.
+ *
+ * World 3 (AC-57, AC-58): a word with hyphenation points is drawn as its parts with a small mark between them, and
+ * every part is a stop of the cursor, a tap target and a place a marker can be dragged to; a line that ends at a
+ * point is drawn with its hyphen. Each penalty term is a named amount in the line's margin and in its words, and the
+ * level's numbers are under "Rules of this level"; the level that brings in a term says so in a note.
  */
 import { clampMove, clear, moveBreak, newEditor, readiness, rowsOf, toggle, undo, wordInNextRow, type EditorState, type Row } from '../core/editor';
-import { allowed, endPosition, isBadness, isBadnessLine, linesOf, markOf, MARK_TEXT, score, type AnyLine, type Mark, type Scoring } from '../core/model';
-import type { BadnessLevel, BadnessLine } from '../core/badness';
+import { allowed, endPosition, gapBefore, isBadnessLine, isHyphenPoint, isPenalties, isPenaltyLine, isTypeset, lineText, linesOf, markOf, MARK_TEXT, score, wordAround, type AnyLine, type Mark, type Scoring } from '../core/model';
+import type { BadnessLine } from '../core/badness';
+import type { Typeset } from '../core/model';
+import { TERM_ORDER, type PenaltyLevel, type TermName } from '../core/penalties';
 import { renderDpPanel } from './dp';
 import { firstOf, openState, withFirst, withLevelState, withSetting, type FirstAnswer } from '../core/progress';
 import { betterThan } from '../core/histogram';
@@ -24,8 +31,9 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 export const numText = (n: number): string => n.toLocaleString('en-US');
 
 /**
- * A line's state in words (AC-9, AC-44): "3 characters short, cost 9", "2 characters over"; in World 2 "loose, badness
- * 41, demerits 2,601", "too loose", "overfull".
+ * A line's state in words (AC-9, AC-44, AC-57): "3 characters short, cost 9", "2 characters over"; in World 2 "loose,
+ * badness 41, demerits 2,601", "too loose", "overfull"; in World 3 each term after the demerits, then the line's total:
+ * "loose, badness 41, demerits 2,601, plus hyphen 2,500, line total 5,101".
  */
 export function stateWords(line: AnyLine): string {
   if (isBadnessLine(line)) return badnessWords(line);
@@ -41,7 +49,22 @@ export function stateWords(line: AnyLine): string {
   }
 }
 
+/** The five terms' names: in words (the lines list, the live region, the rules) and short (the margin). */
+export const TERM_NAMES: Readonly<Record<TermName, { readonly long: string; readonly short: string }>> = {
+  hyphen: { long: 'hyphen', short: 'hyphen' },
+  doubleHyphen: { long: 'two hyphens in a row', short: '2 hyphens' },
+  finalHyphen: { long: 'hyphen before the last line', short: 'final hyphen' },
+  fitness: { long: 'uneven neighbours', short: 'uneven' },
+  shortLast: { long: 'short last line', short: 'short last' },
+};
+
 function badnessWords(line: BadnessLine): string {
+  const base = badnessBase(line);
+  if (!isPenaltyLine(line) || !allowed(line) || !line.terms.length) return base;
+  return `${base}, ${line.terms.map((t) => `plus ${TERM_NAMES[t.term].long} ${numText(t.amount)}`).join(', ')}, line total ${numText(line.cost)}`;
+}
+
+function badnessBase(line: BadnessLine): string {
   switch (line.state) {
     case 'over':
       return 'overfull';
@@ -64,7 +87,7 @@ function costCell(row: Row, scoring: Scoring): HTMLElement {
     cell.append(h('span', { class: 'c1' }, ''));
     return cell;
   }
-  if (isBadnessLine(line) && isBadness(scoring)) return badnessCell(cell, line, scoring);
+  if (isBadnessLine(line) && isTypeset(scoring)) return badnessCell(cell, line, scoring);
   if (line.state === 'over') cell.append(h('span', { class: 'c1 over' }, h('span', { class: 'over-icon' }, '✕'), ` ${-line.slack} over`), h('span', { class: 'c2' }, 'not allowed'));
   else if (line.state === 'last') cell.append(h('span', { class: 'c1' }, 'last line'), h('span', { class: 'c2' }, 'free'));
   else if (line.state === 'exact') cell.append(h('span', { class: 'c1' }, 'full'), h('span', { class: 'c2 n' }, '0'));
@@ -76,7 +99,7 @@ function costCell(row: Row, scoring: Scoring): HTMLElement {
  * Where a ratio sits on the gauge, from 0 (overfull, at the left) to 1 (far too loose, at the right); 0.5 is a line at
  * its natural width. The tolerance is marked where a line's badness reaches it on each side (AC-44).
  */
-export function gaugeOf(level: BadnessLevel, ratio: number): { at: number; tight: number; loose: number } {
+export function gaugeOf(level: Typeset, ratio: number): { at: number; tight: number; loose: number } {
   const rTol = Math.cbrt(level.tolerance / 100);
   const tightLimit = Math.min(1, rTol);
   const place = (r: number) => (r < 0 ? 0.5 + 0.45 * Math.max(r, -1) : 0.5 + (0.4 * Math.min(r, rTol * 1.25)) / rTol);
@@ -84,7 +107,7 @@ export function gaugeOf(level: BadnessLevel, ratio: number): { at: number; tight
 }
 
 /** World 2's margin: a gauge from too tight to too loose with the tolerance marked, then the badness in figures. */
-function badnessCell(cell: HTMLElement, line: BadnessLine, level: BadnessLevel): HTMLElement {
+function badnessCell(cell: HTMLElement, line: BadnessLine, level: Typeset): HTMLElement {
   const g = gaugeOf(level, line.ratio);
   const pct = (x: number) => `${(x * 100).toFixed(1)}%`;
   const bad = !allowed(line);
@@ -101,6 +124,15 @@ function badnessCell(cell: HTMLElement, line: BadnessLine, level: BadnessLevel):
   else words = h('span', { class: 'c2' }, 'b ', h('span', { class: 'n' }, numText(line.badness)));
   cell.classList.add('cost-badness');
   cell.append(h('span', { class: 'c1' }, gauge), words);
+  // World 3: the line's demerits, then each term as its own named amount, then the line's total (AC-57).
+  if (isPenaltyLine(line) && allowed(line)) {
+    if (line.terms.length) {
+      cell.append(h('span', { class: 'c3' }, 'd ', h('span', { class: 'n' }, numText(line.demerits))));
+      for (const t of line.terms)
+        cell.append(h('span', { class: 'c3 term', 'data-term': t.term, title: TERM_NAMES[t.term].long }, `+${numText(t.amount)} ${TERM_NAMES[t.term].short}`));
+      cell.append(h('span', { class: 'c3 sum' }, '= ', h('span', { class: 'n' }, numText(line.cost))));
+    } else cell.append(h('span', { class: 'c3' }, 'd ', h('span', { class: 'n' }, numText(line.cost))));
+  }
   return cell;
 }
 
@@ -109,7 +141,7 @@ function badnessCell(cell: HTMLElement, line: BadnessLine, level: BadnessLevel):
  * an allowed line ends at the column's edge. An overfull line is drawn shrunk all the way; a line with no space, or
  * the rest still unset, at natural width.
  */
-export function spaceAdjust(level: BadnessLevel, line: AnyLine | undefined): number {
+export function spaceAdjust(level: Typeset, line: AnyLine | undefined): number {
   if (!line || !isBadnessLine(line) || !Number.isFinite(line.ratio)) return 0;
   const r = line.state === 'over' ? -1 : line.ratio;
   return r < 0 ? r * level.glue.shrink : r * level.glue.stretch;
@@ -129,17 +161,24 @@ function rowEl(level: Level, row: Row, opts: { handles: boolean; diff?: boolean 
   const txt = h('div', { class: 'txt' });
   const handle = opts.handles && row.kind === 'set' && row.line;
   // Where each word ends, in the level's units, as drawn: a word that ends past the edge is hatched.
-  const adjust = isBadness(scoring) ? spaceAdjust(scoring, row.line) : 0;
-  if (isBadness(scoring) && adjust) txt.style.wordSpacing = `${(adjust / scoring.unitsPerEm).toFixed(5)}em`;
-  const space = isBadness(scoring) ? scoring.glue.width + adjust : 1;
+  const adjust = isTypeset(scoring) ? spaceAdjust(scoring, row.line) : 0;
+  if (isTypeset(scoring) && adjust) txt.style.wordSpacing = `${(adjust / scoring.unitsPerEm).toFixed(5)}em`;
+  // World 3: a line ending at a hyphenation point is drawn with its hyphen (its width is in the line's).
+  const hyphen = !!row.line && row.kind === 'set' && isHyphenPoint(scoring, row.line.to);
   let end = 0;
   row.words.forEach((w, i) => {
-    if (i > 0) txt.append(' ');
-    end += (i > 0 ? space : 0) + (isBadness(scoring) ? scoring.widths[w] : scoring.lengths[w]);
-    const past = over && end > scoring.width;
-    const span = h('span', { class: `w${past ? ' past' : ''}`, 'data-i': String(w) }, scoring.words[w]);
+    // Between two words a space; between two parts of a word (World 3) a small mark that takes no room.
+    const point = i > 0 && isHyphenPoint(scoring, w);
+    if (point) txt.append(h('span', { class: 'hp', 'aria-hidden': 'true' }));
+    else if (i > 0) txt.append(' ');
+    end += (i > 0 ? gapBefore(scoring, w) + (point ? 0 : adjust) : 0) + (isTypeset(scoring) ? scoring.widths[w] : scoring.lengths[w]);
+    const lastOne = i === row.words.length - 1;
+    const past = over && end + (lastOne && hyphen && isPenalties(scoring) ? scoring.hyphenWidth : 0) > scoring.width;
+    // The hyphen is drawn inside the part's own span, so a tap on it is a tap on the part (a one-letter part is
+    // narrower than the hyphen).
+    const span = h('span', { class: `w${past ? ' past' : ''}`, 'data-i': String(w) }, scoring.words[w], ...(lastOne && hyphen ? [h('span', { class: 'hy', 'aria-hidden': 'true' }, '-')] : []));
     // The marker follows the line's last word with no break between them, so it never wraps away from it.
-    if (handle && i === row.words.length - 1)
+    if (handle && lastOne)
       txt.append(h('span', { class: 'tail' }, span, h('span', { class: 'end', 'data-k': String(row.line?.to), title: 'Drag to move this line break' })));
     else txt.append(span);
   });
@@ -149,17 +188,18 @@ function rowEl(level: Level, row: Row, opts: { handles: boolean; diff?: boolean 
 }
 
 /** A width in font units as ems: "22.55". */
-export const emText = (level: BadnessLevel, units = level.width): string => String(Math.round((units / level.unitsPerEm) * 1000) / 1000);
+export const emText = (level: Typeset, units = level.width): string => String(Math.round((units / level.unitsPerEm) * 1000) / 1000);
 
 /**
  * The column's size for the stylesheet: World 1 in characters (`--w`), World 2 in ems of IBM Plex Serif (`--wem`),
  * drawn with kerning and ligatures off so each word is as wide as its compiled width (AC-43).
  */
 function columnStyle(page: HTMLElement, editor: HTMLElement, scoring: Scoring): void {
-  if (isBadness(scoring)) {
+  if (isTypeset(scoring)) {
     const wem = String(scoring.width / scoring.unitsPerEm);
     page.classList.add('page-serif');
     editor.classList.add('serif');
+    if (isPenalties(scoring)) editor.classList.add('penalties');
     page.style.setProperty('--wem', wem);
     editor.style.setProperty('--wem', wem);
   } else {
@@ -174,7 +214,8 @@ function columnStyle(page: HTMLElement, editor: HTMLElement, scoring: Scoring): 
  */
 export function howtoText(level: Level): HTMLElement[] {
   const s = level.scoring;
-  if (!isBadness(s))
+  if (isPenalties(s)) return penaltyHowto(level, s);
+  if (!isTypeset(s))
     return [h('p', {}, h('strong', {}, 'Tap the word that should end a line'), ' (tap again to undo it). A line costs the square of its empty space: 3 characters short costs 9. The last line is free. Lowest total wins.')];
   const tol = numText(s.tolerance);
   const first = level.number === 1;
@@ -189,6 +230,73 @@ export function howtoText(level: Level): HTMLElement[] {
       `A line with badness over the tolerance, ${tol} here, is too loose (or too tight); one that would need to shrink further than r = −1 is overfull. Neither is allowed.`),
     h('p', {}, h('strong', {}, 'Demerits'), ' = (10 + badness)². They are a line’s cost: a perfect line costs 100, a line at badness 41 costs 2,601. The last line may stretch freely, so it has badness 0 when it fits. Lowest total of demerits wins.'),
   ];
+}
+
+/** World 3's instruction: where the hyphenation points are, and what a line costs here. */
+function penaltyHowto(level: Level, s: PenaltyLevel): HTMLElement[] {
+  const tap = h('p', {}, h('strong', {}, 'Tap the word that should end a line'), ' (tap again to undo it). The small marks inside words are hyphenation points: tap the part of a word before a mark to break the word there, with a hyphen.');
+  return [
+    tap,
+    h('p', {}, `As in World 2, a line’s demerits are (10 + badness)², with a tolerance of ${numText(s.tolerance)}. Here a line also pays the terms of this level, each shown beside it: see “Rules of this level”. Lowest total of demerits wins.`),
+    ...(level.number === 1 ? [h('p', {}, 'The points are TeX’s, from its US English hyphenation patterns: at least 2 letters before a point and 3 after it.')] : []),
+  ];
+}
+
+/** The terms a World 3 level uses that the level before it did not (AC-58): the level where each first matters. */
+export function newTerms(level: Level): TermName[] {
+  const s = level.scoring;
+  if (!isPenalties(s)) return [];
+  const world = WORLDS.find((w) => w.number === level.world);
+  const before = world?.levels[level.number - 2]?.scoring;
+  const had = (t: TermName) => !!before && isPenalties(before) && before.terms[t] > 0;
+  return TERM_ORDER.filter((t) => s.terms[t] > 0 && !had(t));
+}
+
+const CLASSES_TEXT = 'Each line has a fitness class, as in TeX: tight (shrunk, with a badness over 12), decent (a badness of 12 or less), loose (stretched, 13 to 99) or very loose (stretched, 100 or more).';
+
+/** A term's rule in a sentence, with the level's number (the rules and the note of the level that brings it in). */
+export function termRule(s: PenaltyLevel, t: TermName): string {
+  const n = s.terms[t];
+  switch (t) {
+    case 'hyphen':
+      return `A line that ends at a hyphenation point is drawn with a hyphen, counted in its width, and adds ${numText(n)}² = ${numText(n * n)} demerits.`;
+    case 'doubleHyphen':
+      return `A line that ends with a hyphen right after a line that did adds ${numText(n)} demerits.`;
+    case 'finalHyphen':
+      return `When the second-to-last line ends with a hyphen, the last line adds ${numText(n)} demerits.`;
+    case 'fitness':
+      return `${CLASSES_TEXT} A line whose class is more than one away from the line before it (tight next to loose, or decent next to very loose) adds ${numText(n)} demerits; the line before the first counts as decent.`;
+    default:
+      return `A last line narrower than a quarter of the column adds ${numText(n)} demerits.`;
+  }
+}
+
+/** The note on the level that brings in one or more terms (AC-58). */
+function newTermNote(level: Level): HTMLElement | null {
+  const s = level.scoring;
+  const terms = newTerms(level);
+  if (!isPenalties(s) || !terms.length) return null;
+  return h('div', { class: 'new-term', role: 'note', 'aria-label': 'New in this level' },
+    ...terms.map((t) => h('p', {}, h('strong', {}, `New: ${TERM_NAMES[t].long}. `), termRule(s, t))));
+}
+
+/** "Rules of this level" (AC-58): the column, the glue, the tolerance and every term with its number. */
+export function rulesOf(level: Level): HTMLElement | null {
+  const s = level.scoring;
+  if (!isPenalties(s)) return null;
+  const u = s.unitsPerEm;
+  return h('details', { class: 'rules' },
+    h('summary', {}, 'Rules of this level'),
+    h('ul', {},
+      h('li', {}, `Column: ${emText(s)} em (${numText(s.width)} units, ${numText(u)} to the em).`),
+      h('li', {}, `A space: ${numText(s.glue.width)} units; it may stretch by ${numText(s.glue.stretch)} and shrink by ${numText(s.glue.shrink)}. A hyphen: ${numText(s.hyphenWidth)} units.`),
+      h('li', {}, `Badness = 100 × |r|³, rounded, at most 10,000. Tolerance: ${numText(s.tolerance)}: a line with a higher badness is not allowed, nor one that would have to shrink past r = −1.`),
+      h('li', {}, 'A line’s demerits: (10 + badness)², plus each term of this level:',
+        h('ul', {}, ...TERM_ORDER.map((t) =>
+          h('li', { 'data-term': t }, h('strong', {}, `${TERM_NAMES[t].long[0].toUpperCase()}${TERM_NAMES[t].long.slice(1)}: `), s.terms[t] > 0 ? termRule(s, t) : 'not in this level.')))),
+      h('li', {}, 'Beside each line, b is its badness, d its demerits, then each term it pays and its total. The last line may stretch freely. Lowest total of demerits wins.'),
+    ),
+  );
 }
 
 /** An open level: `sync` takes the level's state as stored now (another tab changed it); `destroy` ends a drag. */
@@ -217,7 +325,7 @@ export function mountLevel(main: HTMLElement, level: Level, ctx: Ctx): LevelScre
   ctx.trackOnce(`level_start:${level.id}`, 'level_start', { level: level.id });
 
   // ---- the skeleton ------------------------------------------------------------------------------------------
-  const badness = isBadness(scoring) ? scoring : null;
+  const badness = isTypeset(scoring) ? scoring : null;
   const fmt = (x: number) => (badness ? numText(x) : String(x));
   const howto = h('div', { class: 'howto', id: 'howto', role: 'note', 'aria-label': 'How to play' }, ...howtoText(level));
   howto.append(h('p', { class: 'keys' }, 'Keys: Tab to the paragraph, arrows to move, Enter to end a line.'));
@@ -236,7 +344,7 @@ export function mountLevel(main: HTMLElement, level: Level, ctx: Ctx): LevelScre
     class: 'editor',
     tabindex: '0',
     role: 'application',
-    'aria-label': `Paragraph editor, column ${badness ? `${emText(badness)} em` : `${scoring.width} characters`} wide. Left and Right move between words, Up and Down between lines, Enter or Space ends a line after the word.`,
+    'aria-label': `Paragraph editor, column ${badness ? `${emText(badness)} em` : `${scoring.width} characters`} wide. Left and Right move between words${isPenalties(scoring) ? ' and hyphenation points' : ''}, Up and Down between lines, Enter or Space ends a line after the word${isPenalties(scoring) ? ' or at the point' : ''}.`,
     'aria-describedby': 'lb-lines',
   });
   const page = h('div', { class: 'page' });
@@ -267,7 +375,7 @@ export function mountLevel(main: HTMLElement, level: Level, ctx: Ctx): LevelScre
   );
   const play = h('div', { class: 'play' }, page, linesList, plain, tools);
   const reveal = h('section', { class: 'reveal', 'aria-labelledby': 'reveal-title' });
-  const screen = h('section', { class: 'screen level', 'aria-labelledby': 'level-title' }, head, howto, play, reveal, live);
+  const screen = h('section', { class: 'screen level', 'aria-labelledby': 'level-title' }, head, ...[newTermNote(level), howto, rulesOf(level)].filter((x): x is HTMLElement => x !== null), play, reveal, live);
   main.append(screen);
 
   let howtoOpen = firstOpen;
@@ -291,8 +399,8 @@ export function mountLevel(main: HTMLElement, level: Level, ctx: Ctx): LevelScre
     linesList.replaceChildren(
       ...rs.map((r, i) =>
         r.line
-          ? h('li', {}, `Line ${i + 1}: ${r.line.words.join(' ')} (${stateWords(r.line)})`)
-          : h('li', {}, `Not yet set: ${r.words.map((w) => scoring.words[w]).join(' ')}`),
+          ? h('li', {}, `Line ${i + 1}: ${lineText(scoring, r.line.from, r.line.to)} (${stateWords(r.line)})`)
+          : h('li', {}, `Not yet set: ${lineText(scoring, r.words[0], r.words[r.words.length - 1] + 1)}`),
       ),
     );
   }
@@ -326,7 +434,8 @@ export function mountLevel(main: HTMLElement, level: Level, ctx: Ctx): LevelScre
   const say = (msg: string) => {
     live.textContent = msg;
   };
-  const word = (k: number) => `“${scoring.words[k - 1]}”`;
+  // A break position by its word; in World 3 a hyphenation point by the part before it and its word.
+  const word = (k: number) => (isHyphenPoint(scoring, k) ? `“${lineText(scoring, k - 1, k)}” (hyphen point in “${wordAround(scoring, k - 1)}”)` : `“${wordAround(scoring, k - 1)}”`);
   const lineEndingAt = (k: number) => linesOf(scoring, ed.breaks).find((l) => l.to === k);
   const totalWords = () => `Total so far ${fmt(runningTotal())}${anyOver() ? (badness ? ', with a line that is not allowed' : ', with a line over the edge') : ''}.`;
 
@@ -530,7 +639,8 @@ export function mountLevel(main: HTMLElement, level: Level, ctx: Ctx): LevelScre
     cursor = to;
     drawEditor();
     const r = rows().findIndex((row) => row.words.includes(cursor));
-    say(`${scoring.words[cursor]}, line ${r + 1}${ed.breaks.includes(cursor + 1) ? ', ends the line' : ''}`);
+    const at = isHyphenPoint(scoring, cursor + 1) ? `hyphen point in ${wordAround(scoring, cursor)}, after “${lineText(scoring, cursor, cursor + 1)}”` : wordAround(scoring, cursor);
+    say(`${at}, line ${r + 1}${ed.breaks.includes(cursor + 1) ? ', ends the line' : ''}`);
   });
 
   // ---- buttons ---------------------------------------------------------------------------------------------------
@@ -668,7 +778,7 @@ export function mountLevel(main: HTMLElement, level: Level, ctx: Ctx): LevelScre
         return rowEl(level, row, { handles: false, diff: !other.has(keyOf(l)) });
       });
       const sr = h('ol', { class: 'sr-only' },
-        ...lines.map((l, i) => h('li', {}, `Line ${i + 1}: ${l.words.join(' ')} (${stateWords(l)})${other.has(keyOf(l)) ? '' : ', differs from the other setting'}`)));
+        ...lines.map((l, i) => h('li', {}, `Line ${i + 1}: ${lineText(scoring, l.from, l.to)} (${stateWords(l)})${other.has(keyOf(l)) ? '' : ', differs from the other setting'}`)));
       const fig = h('figure', { class: 'setting' },
         h('figcaption', {}, h('span', {}, title), h('span', { class: 'sum' }, `Total ${fmt(sum)}`)),
         h('div', { class: 'page small-page', 'aria-hidden': 'true' }, h('div', { class: 'editor static' }, ...rowsEls)),

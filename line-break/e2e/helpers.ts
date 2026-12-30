@@ -10,6 +10,13 @@ export const optimumOf = (id: string): readonly number[] => {
   return solutionOf(level).optimum.answer;
 };
 
+/** The greedy breaks of a level (positions, 1-based). */
+export const greedyOf = (id: string): readonly number[] => {
+  const level = LEVELS.find((l) => l.id === id);
+  if (!level) throw new Error(id);
+  return solutionOf(level).greedyAnswer;
+};
+
 /** Collects console errors and page errors; `expectNone` fails the test on any. */
 export function watchErrors(page: Page) {
   const errors: string[] = [];
