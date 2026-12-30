@@ -77,4 +77,5 @@ export const DEPLOYED_APP_LABELS: readonly string[] = [
   'us-duty-price-sheet',
   'where-does-it-say',
   'will-it-stop',
+  'worst-case-workshop',
 ];

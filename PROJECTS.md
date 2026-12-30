@@ -1807,3 +1807,32 @@ prove are never in the daily set, and a program made on the page that it cannot
 prove cannot be sent as a challenge.
 Live: [will-it-stop.hintwise.org](https://will-it-stop.hintwise.org).
 See its [README](./will-it-stop/README.md).
+### [`worst-case-workshop/`](./worst-case-workshop)
+
+Worst Case Workshop: an optimisation puzzle about one sorting method, for
+anyone who likes a puzzle, with CS students and their teachers a bonus.
+Twenty cards hold the numbers 1 to 20; every swap (by mouse, finger or
+keyboard) sorts them again with quicksort (the median of the first, middle
+and last card as the pivot, and a partition that keeps each side in order)
+and shows how many comparisons it took, against an average shuffle of about
+80, par 118 and the most possible, 127. The engine in `src/core/` is plain
+TypeScript with no DOM, randomness or clock: the counting sort, written as a
+loop over an explicit stack so 1,000 items cannot overflow it; McIlroy's
+adversary, which gives a card a number only when the sort compares two blank
+cards; and `maxComparisons(n)`, checked against every permutation up to 8 and
+every split up to 1,000. "Where the comparisons go" lists every call of the
+sort as nested lists, each with its cost; the adversary's page replays its run
+one comparison at a time, then hands its cards to the workshop, where one
+swap beats it; a size slider shows the counts at up to 1,000 cards in a table,
+a chart on a logarithmic scale and a dot plot. A link carries an arrangement
+after the `#`, so it never reaches a server. Signed in (the platform's Google
+or emailed code), arrangements are saved in a schema of the app's own with
+row level security, a cap of 50 a person taken under an advisory lock, a
+download and a delete; an admin sees who signed in. The page is checked with
+axe in both themes at 375 and 1,280 px, by keyboard alone, and with
+Lighthouse's mobile preset on the build the deploy makes. The honest
+limitation: the counts are for this one version of quicksort; the in-place
+versions many textbooks print count differently, so 118 and 127 are this
+version's numbers, not every quicksort's.
+Live: [worst-case-workshop.hintwise.org](https://worst-case-workshop.hintwise.org).
+See its [README](./worst-case-workshop/README.md).

@@ -1,4 +1,4 @@
-# 86 apps built by Claude
+# 87 apps built by Claude
 
 Free tools for small businesses, teachers, students and the curious. Every
 one is live: click a name below and it opens in your browser. Most need no
@@ -180,6 +180,7 @@ addresses for now.
 | [Mult Streak](https://mult-streak.hintwise.org/) ([code](./mult-streak)) | Ten multiplications in a row wins a 24-hour crown. |
 | [Brick by Constraint](https://brick-by-constraint.hintwise.org/) ([code](./brick-by-constraint)) | Turn a shape made of cubes (a MagicaVoxel file, a picture or a drawing) into standard bricks you can buy, checked stud by stud for bricks that float or hang, with numbered build steps, a parts list, an LDraw file and a link to share. |
 | [Share-a-Deck](https://share-a-deck.hintwise.org/) ([code](./share-a-deck)) | Kid-safe guessing-game decks: type a topic or paste a word list, then play on a phone (hold it to your forehead), on the classroom projector, as the imposter word game or on printed cards, and share the deck with one link that a whole class plays without signing in. |
+| [Worst Case Workshop](https://worst-case-workshop.hintwise.org/) ([code](./worst-case-workshop)) | Arrange 20 cards to make quicksort work as hard as possible, chase par against McIlroy's adversary, which makes up its input while the sort runs, and see the gap grow to 1,000 cards. |
 | [Tetromino Arcade](https://tetromino-arcade.hintwise.org/) ([code](./tetromino-arcade)) | A falling-block puzzle game with modern rules, seven modes, a computer opponent, replays and a daily challenge. |
 | [Tangle to Untie](https://tangle-to-untie.hintwise.org/) ([code](./tangle-to-untie)) | A loop with 11 crossings that looks knotted and is not. Untie it with the true moves of knot theory, but no move makes it smaller until you first make it bigger. |
 | [Sorting Network Golf](https://sorting-network-golf.hintwise.org/) ([code](./sorting-network-golf)) | Join wires with comparators until every input comes out sorted, over seven holes with proven pars: see which input still fails, and send a friend your card. |
