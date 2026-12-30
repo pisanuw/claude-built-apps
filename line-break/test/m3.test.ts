@@ -265,6 +265,24 @@ describe('R3.1-1: "Delete my data" stays deleted', () => {
     const ctx: ReturnType<typeof makeCtx> = makeCtx(localStore(store), { storage: store, device: localDevice(store, () => 'e'.repeat(32)), account: server.as(() => ctx.cloud.person()?.id ?? null) });
     return { ctx, storage };
   }
+  it('RC.1-1: the delete has no default person; it goes only for the person passed, and only while they are signed in', async () => {
+    const server = new FakeServer();
+    const one = signedPage('#/', new FakeStorage(), server);
+    one.page.ctx.cloud.setPerson(A);
+    one.page.ctx.update((q) => setOptimal(q, L1));
+    await one.page.ctx.cloud.sync();
+    const cloud = one.page.ctx.cloud;
+    // Called with no person (as a caller written against the old default would), it sends nothing, though A is in.
+    await expect((cloud.deleteData as unknown as () => Promise<unknown>).call(cloud)).rejects.toThrow('not signed in');
+    // The person of a screen that is no longer the one signed in: nothing is sent either.
+    await expect(cloud.deleteData(B)).rejects.toThrow('the person changed');
+    expect(server.calls).not.toContain('delete');
+    expect(server.rowsOf(A.id)).toHaveLength(1);
+    // The nearest case: the person signed in, passed, is deleted.
+    expect(await cloud.deleteData(cloud.person())).toEqual({ progress: 1, rules: 0, classes: 0 });
+    expect(server.rowsOf(A.id)).toEqual([]);
+  });
+
   it('another signed-in browser does not write the deleted rows back, and later solves on either device still reach the account', async () => {
     const server = new FakeServer();
     const one = signedPage('#/', new FakeStorage(), server);
@@ -277,7 +295,7 @@ describe('R3.1-1: "Delete my data" stays deleted', () => {
     await flush();
     await flush();
     expect(Object.keys(two.ctx.progress().levels).sort()).toEqual(['w1-01', 'w1-02']);
-    expect(await one.page.ctx.cloud.deleteData()).toEqual({ progress: 2, rules: 0, classes: 0 });
+    expect(await one.page.ctx.cloud.deleteData(one.page.ctx.cloud.person())).toEqual({ progress: 2, rules: 0, classes: 0 });
     expect(server.rowsOf(A.id)).toEqual([]);
     // Device 2 loads again (a new page on the same storage): nothing is written back, and its copy drops the bests.
     const again = device(server, two.storage);
@@ -312,7 +330,7 @@ describe('R3.1-1: "Delete my data" stays deleted', () => {
       await flush();
       await flush();
       expect(two.ctx.progress().levels['w1-01'].saved).toBeTruthy();
-      await one.page.ctx.cloud.deleteData();
+      await one.page.ctx.cloud.deleteData(one.page.ctx.cloud.person());
       // Device 2, not reloaded, sets w1-01 again; the solve's own sync follows.
       two.ctx.update((q) => (again === 'the same answer' ? setOptimal(q, L1) : setGreedy(q, L1)));
       two.ctx.afterSolve('w1-01');
@@ -334,7 +352,7 @@ describe('R3.1-1: "Delete my data" stays deleted', () => {
     two.ctx.cloud.setPerson(A);
     await flush();
     await flush();
-    await one.page.ctx.cloud.deleteData();
+    await one.page.ctx.cloud.deleteData(one.page.ctx.cloud.person());
     one.page.ctx.update((q) => setGreedy(q, L1));
     await one.page.ctx.cloud.sync();
     expect(server.rowsOf(A.id).map((r) => r.answer)).toEqual([S1.greedyAnswer]);
@@ -356,7 +374,7 @@ describe('R3.1-1: "Delete my data" stays deleted', () => {
     two.ctx.cloud.setPerson(A);
     await flush();
     await flush();
-    await one.page.ctx.cloud.deleteData();
+    await one.page.ctx.cloud.deleteData(one.page.ctx.cloud.person());
     server.fail.add('load');
     two.ctx.update((q) => setOptimal(q, L1));
     await two.ctx.cloud.sync();
@@ -391,7 +409,7 @@ describe('R3.1-1: "Delete my data" stays deleted', () => {
     two.ctx.cloud.setPerson(A);
     await flush();
     await flush();
-    await two.ctx.cloud.deleteData();
+    await two.ctx.cloud.deleteData(two.ctx.cloud.person());
     await one.page.ctx.cloud.sync();
     expect(server.rowsOf(A.id)).toEqual([]);
   });
@@ -409,7 +427,7 @@ describe('R3.1-1: "Delete my data" stays deleted', () => {
     const later = device(server, two.storage);
     later.ctx.cloud.setPerson(null);
     later.ctx.update((q) => withLevelState(setGreedy(q, L1), L1, { breaks: [4], moves: 1, history: [] }));
-    await one.page.ctx.cloud.deleteData();
+    await one.page.ctx.cloud.deleteData(one.page.ctx.cloud.person());
     later.ctx.cloud.setPerson(A);
     await flush();
     await flush();
@@ -432,7 +450,7 @@ describe('R3.1-1: "Delete my data" stays deleted', () => {
     later.ctx.cloud.setPerson(null);
     // Signed out, the same level is played on that browser.
     later.ctx.update((q) => withLevelState(setGreedy(q, L1), L1, { breaks: [4], moves: 1, history: [] }));
-    await one.page.ctx.cloud.deleteData();
+    await one.page.ctx.cloud.deleteData(one.page.ctx.cloud.person());
     later.ctx.cloud.setPerson(A);
     await flush();
     await flush();
@@ -447,7 +465,7 @@ describe('R3.1-1: "Delete my data" stays deleted', () => {
     await flush();
     expect(server.waiting).toBe(1);
     server.hold.add('delete');
-    const deleting = p.ctx.cloud.deleteData();
+    const deleting = p.ctx.cloud.deleteData(p.ctx.cloud.person());
     await flush();
     // A sync asked for while the delete is out does not start.
     const before = server.calls.length;
@@ -469,7 +487,7 @@ describe('R3.1-1: "Delete my data" stays deleted', () => {
     await flush();
     await flush();
     server.hold.add('delete');
-    const deleting = p.ctx.cloud.deleteData();
+    const deleting = p.ctx.cloud.deleteData(p.ctx.cloud.person());
     await flush();
     p.ctx.cloud.setPerson(B);
     await flush();
@@ -496,7 +514,7 @@ describe('R3.1-1: "Delete my data" stays deleted', () => {
     const syncing = p.ctx.cloud.sync();
     await flush();
     expect(server.waiting).toBe(1);
-    const deleting = p.ctx.cloud.deleteData();
+    const deleting = p.ctx.cloud.deleteData(p.ctx.cloud.person());
     await flush();
     expect(server.calls).not.toContain('delete');
     server.hold.clear();
@@ -514,7 +532,7 @@ describe('R3.1-1: "Delete my data" stays deleted', () => {
       p.ctx.cloud.setPerson(A);
       await flush();
       expect(server.waiting).toBe(1);
-      const deleting = p.ctx.cloud.deleteData();
+      const deleting = p.ctx.cloud.deleteData(p.ctx.cloud.person());
       await flush();
       // Another tab's sign-in (or sign-out) reaches this tab while the delete waits for Ann's read.
       p.ctx.cloud.setPerson(next === 'Bob' ? B : null);
@@ -545,7 +563,7 @@ describe('R3.1-1: "Delete my data" stays deleted', () => {
     // The newer sync's write lands and it finishes; the older one's write is still out.
     server.releaseNewest();
     await second;
-    const deleting = p.ctx.cloud.deleteData();
+    const deleting = p.ctx.cloud.deleteData(p.ctx.cloud.person());
     await flush();
     expect(server.calls).not.toContain('delete');
     server.hold.clear();
@@ -565,7 +583,7 @@ describe('R3.1-1: "Delete my data" stays deleted', () => {
     server.fail.add('delete');
     server.hold.delete('load');
     // The delete first waits for the sync in progress (R3.2-4 b), here a held read.
-    const deleting = p.ctx.cloud.deleteData();
+    const deleting = p.ctx.cloud.deleteData(p.ctx.cloud.person());
     server.release();
     await expect(deleting).rejects.toThrow();
     await flush();

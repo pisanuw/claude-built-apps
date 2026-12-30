@@ -251,12 +251,14 @@ export class Cloud {
   }
 
   /**
-   * "Delete my data" (AC-53): the account's progress, rule and classes, then the device's copy and any waiting save.
+   * "Delete my data" (AC-53): the account's progress, rule and classes, then the device's copy and any waiting save,
+   * for `pressedBy`, the person of the screen where it was pressed, and only while that person is still signed in.
    * Throws when the account could not be reached; the device's copy is then left as it was.
    */
-  async deleteData(pressedBy: Person | null = this.current): Promise<DeleteCounts> {
-    // The person who pressed it: a caller that waits before calling (the rule's keeper, R5.1-7) passes the person of
-    // the screen, so a change of person during its wait is caught by the check below too (D-95 kept through m5).
+  async deleteData(pressedBy: Person | null): Promise<DeleteCounts> {
+    // The person who pressed it, required (RC.1-1): a caller that waits before calling (the rule's keeper, R5.1-7)
+    // passes the person of the screen, so a change of person during its wait is caught by the check below too (D-95
+    // kept through m5, 663a71c). No default of the person now: that would bring back the gap for such a caller.
     const person = pressedBy;
     const account = this.deps.account;
     if (!person || !account) throw new Error('not signed in');
