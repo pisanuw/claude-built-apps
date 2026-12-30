@@ -89,18 +89,20 @@ browser. The id is sent with each request for a code and each code you type, and
 abuse. The 30-day record of code requests holds it only in hashed form. The id stays after "Sign out" and after
 "Delete my account", until you clear this site's data. The time a code was last emailed to you is kept until your next
 sign-in, or until you clear this site's data. Pressing "Sign in with Google" keeps a one-time value that checks
-Google's answer. It stays after you have signed in, until you sign out or clear this site's data.
+Google's answer. It stays, whether or not you finish signing in, until you clear this site's data or sign out after
+any sign-in.
 
 ## Delete your data
 
-- Clearing this site's data in your browser removes your cards, your best, your light or dark choice and the
-  arrangements saved in this browser.
+- Clearing this site's data in your browser removes your cards, your best, your light or dark choice, the arrangements
+  saved in this browser and what the sign-in keeps in this browser, which signs you out here.
 - "Delete" on a saved row removes that one arrangement, in this browser or in your account.
 - Signed in, "Download my data" gives you a file of the arrangements saved to your account and when you first and
   last used the app. "Delete all my data" removes those, then the arrangements saved in this browser; the cards on
   screen and your best stay.
-- "Delete my account", in the panel that opens from your name at the top of the page, removes your sign-in and
-  everything above that belongs to your account.
+- "Delete my account", in the panel that opens from your name at the top of the page, removes everything above that
+  belongs to your account, and your sign-in; if your sign-in is also used by an app outside HintWise, the sign-in
+  itself stays and the page tells you to email support@hintwise.org.
 
 ## One honest limit
 

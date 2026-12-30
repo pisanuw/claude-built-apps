@@ -18,7 +18,7 @@ import type { Store } from '../src/ui/storage';
 
 /** SPEC section 5, the paragraph under the "Personal data" table (CR-3, Junior, 2026-12-30), copied by hand. */
 const SPEC_SIGN_IN =
-  'Signing in also keeps a few things in this browser. While you are signed in, it keeps your sign-in, until you press "Sign out" or "Delete my account", or the page finds that the sign-in has ended. That is your email address, your account\'s id, the keys that keep you signed in, how you signed in, the account\'s dates (such as when it was made and last signed in), your name and picture address where the account has them and, if you have used Google sign-in, Google\'s own id for you. After you sign in with Google it can also hold a key that Google issued for your basic profile, until the sign-in is next renewed or you sign out. Asking for a code by email keeps a random id for this browser. The id is sent with each request for a code and each code you type, and the sign-in service uses it against abuse. The 30-day record of code requests holds it only in hashed form. The id stays after "Sign out" and after "Delete my account", until you clear this site\'s data. The time a code was last emailed to you is kept until your next sign-in, or until you clear this site\'s data. Pressing "Sign in with Google" keeps a one-time value that checks Google\'s answer. It stays after you have signed in, until you sign out or clear this site\'s data.';
+  'Signing in also keeps a few things in this browser. While you are signed in, it keeps your sign-in, until you press "Sign out" or "Delete my account", or the page finds that the sign-in has ended. That is your email address, your account\'s id, the keys that keep you signed in, how you signed in, the account\'s dates (such as when it was made and last signed in), your name and picture address where the account has them and, if you have used Google sign-in, Google\'s own id for you. After you sign in with Google it can also hold a key that Google issued for your basic profile, until the sign-in is next renewed or you sign out. Asking for a code by email keeps a random id for this browser. The id is sent with each request for a code and each code you type, and the sign-in service uses it against abuse. The 30-day record of code requests holds it only in hashed form. The id stays after "Sign out" and after "Delete my account", until you clear this site\'s data. The time a code was last emailed to you is kept until your next sign-in, or until you clear this site\'s data. Pressing "Sign in with Google" keeps a one-time value that checks Google\'s answer. It stays, whether or not you finish signing in, until you clear this site\'s data or sign out after any sign-in.';
 /** SPEC section 5, row "Your email and name", "Kept until" (CR-3). */
 const SPEC_EMAIL_KEPT =
   'They are kept until you delete your account; a record of each emailed-code request, with the address and IP hashed, is kept for 30 days. This browser also keeps some things for the sign-in, named at the end of this section.';
@@ -76,6 +76,24 @@ describe('CR-3 L-1: what the sign-in keeps in this browser, in the spec\'s words
     expect(flat(section)).toContain(`**Your email and name.** ${SPEC_EMAIL_KEPT}`);
     expect(readme).not.toContain('with your\nemail, until you sign out');
     expect(flat(readme)).not.toContain(OLD_EMAIL_KEPT);
+  });
+
+  it('"Delete your data" agrees with section 5: the shared sign-in can stay, and clearing site data removes the sign-in\'s keys (CR-3 follow-up)', () => {
+    const readme = fs.readFileSync('README.md', 'utf8');
+    const start = readme.indexOf('\n## Delete your data\n');
+    const section = flat(readme.slice(start, readme.indexOf('\n## ', start + 4)));
+    const bullets = section.split(' - ').slice(1);
+    const clear = bullets.find((b) => b.startsWith("Clearing this site's data"))!;
+    expect(clear).toBe(
+      "Clearing this site's data in your browser removes your cards, your best, your light or dark choice, the arrangements saved in this browser and what the sign-in keeps in this browser, which signs you out here.",
+    );
+    const account = bullets.find((b) => b.startsWith('"Delete my account"'))!;
+    expect(account).toBe(
+      '"Delete my account", in the panel that opens from your name at the top of the page, removes everything above that belongs to your account, and your sign-in; if your sign-in is also used by an app outside HintWise, the sign-in itself stays and the page tells you to email support@hintwise.org.',
+    );
+    // The same exception, in the words of the row "Your email and name" (section 5, "Deleted by").
+    expect(account).toContain(PRIVACY_M5[0].sentences[1].slice('"Delete my account" removes them; '.length));
+    expect(section).not.toContain('removes your sign-in and everything');
   });
 });
 
