@@ -201,6 +201,28 @@ function fact(n) { if (n <= 1) { return 1; } return n * fact(n - 1); }`;
     expect(returns(body)).toEqual([]);
   });
 
+  it('array elements with compound assignment, ++ and --, and their stops (D-132: the write checks the index again)', () => {
+    const body = `  const a = [3, 1];
+  a[0] += 4;
+  a[1] *= 5;
+  const before = a[0]++;
+  const after = ++a[1];
+  a[1]--;
+  --a[0];
+  if (a[0] !== 7 || a[1] !== 5 || before !== 7 || after !== 6) { return [1]; }
+  return [];`;
+    expect(returns(body)).toEqual([]);
+    const at = (line: string) => runRule(`function breakLines(p) {\n  const a = [1, 2];\n  ${line}\n  return [];\n}`, [ONE_LINE], BIG)[0];
+    expect(at('a[a.length] += 1;')).toMatchObject({ kind: 'error', line: 3, message: 'Line 3: this has no value yet.' });
+    expect(at('a[a.length]++;')).toMatchObject({ kind: 'error', line: 3, message: 'Line 3: this has no value yet.' });
+    expect(at('const b = [[1]]; b[0]++;')).toMatchObject({ kind: 'error', line: 3, message: 'Line 3: ++ needs a number.' });
+    expect(at('a[0] -= [1];')).toMatchObject({ kind: 'error', line: 3, message: 'Line 3: - needs a number.' });
+    // The index was the length when checked; the value's own pop then shortened the array: no hole is made.
+    expect(at('a[2] = a.pop();')).toMatchObject({ kind: 'error', line: 3, message: 'Line 3: index 2 is outside the array (its length is 1).' });
+    expect(at('const x = a.width;')).toMatchObject({ kind: 'error', line: 3, message: 'Line 3: .width is only for p or a line.' });
+    expect(at('const x = a.n;')).toMatchObject({ kind: 'error', line: 3, message: 'Line 3: .n is only for p.' });
+  });
+
   it('the members of p and the fields of a line', () => {
     const body = `  const l = p.line(0, 5);
   const z = p.line(0, 0);

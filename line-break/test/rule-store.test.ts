@@ -252,6 +252,23 @@ describe('R5.1-6: nothing replaces the account’s rule before it has been read'
   });
 });
 
+describe('S3-3 at sign-in', () => {
+  it('a signed-out rule equal to the account’s, or the starter, is not offered', async () => {
+    for (const device of ['account rule', STARTER_RULE]) {
+      const s = new FakeStorage();
+      s.map.set(RULE_KEY, JSON.stringify({ source: device }));
+      const api = new HeldRules();
+      api.rows.set(A, 'account rule');
+      const { cloud, sign } = fakeCloud();
+      const k = new RuleKeeper(store(s), cloud, api);
+      sign(A);
+      api.next();
+      await flush();
+      expect([k.source(), k.offer()]).toEqual(['account rule', null]);
+    }
+  });
+});
+
 describe('R5.1-7: "Delete my data" stays deleted', () => {
   it('(a) another device’s copy, known to be held by the account, is dropped when the account has no rule, never saved back', async () => {
     const s = new FakeStorage();
