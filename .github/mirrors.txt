@@ -67,3 +67,4 @@ bot-ladder bot-ladder
 brick-by-constraint brick-by-constraint
 term-puzzle-season term-puzzle-season
 tangle-to-untie tangle-to-untie
+two-losing-games two-losing-games

@@ -1636,3 +1636,35 @@ the loop is drawn on a grid, so it looks like a circuit diagram rather than
 the classical rope picture, and the drawing can turn and shift between moves.
 Live: [tangle-to-untie.hintwise.org](https://tangle-to-untie.hintwise.org).
 See its [README](./tangle-to-untie/README.md).
+
+### [`two-losing-games/`](./two-losing-games)
+
+Two Losing Games: two coin games that each lose play chips, and a puzzle, find
+the pattern of switching between them that makes your chips climb (Parrondo's
+paradox). Game A is one coin that wins 49.5% of the time; game B has a secret,
+which the page reveals only after a pattern climbs. Any pattern of A and B up to
+20 letters runs as the average of 1,000 seeded players over 1,000 turns, drawn
+as an inline SVG chart with a table beside it, and every run shows its exact
+drift per 1,000 turns. The drift is worked out in the browser from the Markov
+chain on (chips mod 3, place in the pattern), never estimated from the run, so
+the verdict (Climbs, Sinks, Barely moves) is the same every time. A pattern is
+kept as its strategy form (the shortest repeating unit, rotated), so ABB, BAB
+and ABBABB count as one. Six goals give the puzzle a second act, from "Make your
+chips climb" to "The best there is: +65.2", each with a hint that names no
+pattern. "Why does that work?" explains the trick with B's two coins, a dial for
+the chips divided by 3, a step-by-step player, and a player who sees the dial
+and chooses each turn (+314.5). "Copy link to this pattern" and "Challenge a
+friend" send a run, or a challenge that gives the best drift and not the answer.
+Signed out, the patterns tried stay in the browser. Sign-in (the platform's
+panel: Google, or a code by email) keeps them in Supabase under
+`app_two_losing_games`, with row level security and a trigger that holds a
+person to 500. Before the patterns kept in a browser join an account, the page
+asks that person, so on a shared classroom computer nobody's work lands in the
+next person's account. My data downloads and deletes them, and the admin page
+lists who signed in, with counts and never the patterns. There is no server
+code and no model call; four game events are counted through the platform's
+cookieless analytics. The honest limitation: the winning effect exists only
+because game B's odds depend on your chips; it is a lesson in probability, not
+a way to beat a casino.
+Live: [two-losing-games.hintwise.org](https://two-losing-games.hintwise.org/).
+See its [README](./two-losing-games/README.md).
