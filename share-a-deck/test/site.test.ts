@@ -103,7 +103,7 @@ describe('AC-19 ready to deploy', () => {
     expect(execFileSync('node', ['app-hosts.mjs', '--check'], { cwd: '../platform', encoding: 'utf8' })).toMatch(/is current/);
   });
 
-  it.runIf(MONOREPO)('the CI workflow has a job for the app: lint, typecheck, coverage with the Postgres service, build, the walkthrough', () => {
+  it.runIf(MONOREPO)('the CI workflow has a job for the app: lint, typecheck, coverage with its Postgres, build, the walkthrough', () => {
     const ci = read('../.github/workflows/ci.yml');
     const start = ci.indexOf('\n  share-a-deck:\n');
     expect(start).toBeGreaterThan(0);
@@ -111,8 +111,7 @@ describe('AC-19 ready to deploy', () => {
     const job = ci.slice(start, end);
     expect(job).toMatch(/working-directory: share-a-deck/);
     for (const step of ['npm ci', 'npm run lint', 'npm run typecheck', 'npm run coverage', 'npm run build', 'npm run e2e']) expect(job, step).toContain(`run: ${step}`);
-    expect(job).toMatch(/services:\n\s+postgres:\n\s+image: [^\n]*postgres:17/);
-    expect(job).toMatch(/- 55433:5432/);
+    expect(job).toMatch(/uses: \.\/\.github\/actions\/postgres\n\s+with:\n\s+port: 55433\n/);
     expect(job).toMatch(/SAD_PG_URL: postgres:\/\/postgres:race@127\.0\.0\.1:55433\/postgres/);
     // The race test fails, not skips, in CI without the address.
     expect(read('test/schema-race.test.ts')).toMatch(/it\.runIf\(IN_CI\)\('SAD_PG_URL is set/);

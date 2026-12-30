@@ -2174,20 +2174,13 @@ jobs:
       run:
         working-directory: heard-as-check
     # A throwaway Postgres for test/schema-race.test.ts (two connections; PGlite has one).
-    services:
-      postgres:
-        image: public.ecr.aws/docker/library/postgres:17.6  # Docker Hub refused anonymous pulls from runners on 16 Dec 2026; same official image via ECR Public
-        env:
-          POSTGRES_PASSWORD: race
-        ports:
-          - 55432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 2s
-          --health-timeout 5s
-          --health-retries 30
     steps:
       - uses: actions/checkout@v7
+
+      - name: Start Postgres 17
+        uses: ./.github/actions/postgres
+        with:
+          port: 55432
 
       - uses: actions/setup-node@v7
         with:
@@ -2312,20 +2305,13 @@ jobs:
       run:
         working-directory: term-puzzle-season
     # A throwaway Postgres for test/schema-race.test.ts (AC-11's race: two connections; PGlite has one). S2-4.
-    services:
-      postgres:
-        image: public.ecr.aws/docker/library/postgres:17.6  # Docker Hub refused anonymous pulls from runners on 16 Dec 2026; same official image via ECR Public
-        env:
-          POSTGRES_PASSWORD: race
-        ports:
-          - 55432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 2s
-          --health-timeout 5s
-          --health-retries 30
     steps:
       - uses: actions/checkout@v7
+
+      - name: Start Postgres 17
+        uses: ./.github/actions/postgres
+        with:
+          port: 55432
 
       - uses: actions/setup-node@v7
         with:
@@ -2342,7 +2328,7 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
-      # The unit tests, migration 0001's Postgres tests in PGlite, and the race on the service above.
+      # The unit tests, migration 0001's Postgres tests in PGlite, and the race on the Postgres above.
       - name: Test with coverage
         run: npm run coverage
         env:
@@ -2366,20 +2352,13 @@ jobs:
         working-directory: share-a-deck
     # A throwaway Postgres for test/schema-race.test.ts (AC-14: three reports at once on separate connections; PGlite
     # has one). In CI a missing SAD_PG_URL fails that test instead of skipping it (AC-19).
-    services:
-      postgres:
-        image: public.ecr.aws/docker/library/postgres:17.6  # Docker Hub refused anonymous pulls from runners on 16 Dec 2026; same official image via ECR Public
-        env:
-          POSTGRES_PASSWORD: race
-        ports:
-          - 55433:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 2s
-          --health-timeout 5s
-          --health-retries 30
     steps:
       - uses: actions/checkout@v7
+
+      - name: Start Postgres 17
+        uses: ./.github/actions/postgres
+        with:
+          port: 55433
 
       - uses: actions/setup-node@v7
         with:
@@ -2396,7 +2375,7 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
-      # The unit tests, migration 0001's Postgres tests in PGlite, and the race on the service above.
+      # The unit tests, migration 0001's Postgres tests in PGlite, and the race on the Postgres above.
       - name: Test with coverage
         run: npm run coverage
         env:
@@ -2458,20 +2437,13 @@ jobs:
         working-directory: two-losing-games
     # A throwaway Postgres for test/schema-race.test.ts (the 500 limit with two inserts at once: two connections;
     # PGlite has one). In CI a missing TLG_PG_URL fails that test instead of skipping it.
-    services:
-      postgres:
-        image: public.ecr.aws/docker/library/postgres:17.6  # Docker Hub refused anonymous pulls from runners on 16 Dec 2026; same official image via ECR Public
-        env:
-          POSTGRES_PASSWORD: race
-        ports:
-          - 55434:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 2s
-          --health-timeout 5s
-          --health-retries 30
     steps:
       - uses: actions/checkout@v7
+
+      - name: Start Postgres 17
+        uses: ./.github/actions/postgres
+        with:
+          port: 55434
 
       - uses: actions/setup-node@v7
         with:
@@ -2488,7 +2460,7 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
-      # The engine and page tests, migration 0001's database tests in PGlite, and the race on the service above.
+      # The engine and page tests, migration 0001's database tests in PGlite, and the race on the Postgres above.
       - name: Test with coverage
         run: npm run coverage
         env:
@@ -2551,20 +2523,13 @@ jobs:
     # A throwaway Postgres for test/schema-race.test.ts (20 record_bet calls at once, and the five-a-day bound under
     # two inserts at once: separate connections; PGlite has one). In CI a missing WIS_PG_URL fails that test instead
     # of skipping it.
-    services:
-      postgres:
-        image: public.ecr.aws/docker/library/postgres:17.6  # Docker Hub refused anonymous pulls from runners on 16 Dec 2026; same official image via ECR Public
-        env:
-          POSTGRES_PASSWORD: race
-        ports:
-          - 55437:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 2s
-          --health-timeout 5s
-          --health-retries 30
     steps:
       - uses: actions/checkout@v7
+
+      - name: Start Postgres 17
+        uses: ./.github/actions/postgres
+        with:
+          port: 55437
 
       - uses: actions/setup-node@v7
         with:
@@ -2581,7 +2546,7 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
-      # The referee, bank and page tests, migration 0001's database tests in PGlite, and the races on the service above.
+      # The referee, bank and page tests, migration 0001's database tests in PGlite, and the races on the Postgres above.
       - name: Test with coverage
         run: npm run coverage
         env:
@@ -2721,7 +2686,7 @@ jobs:
         working-directory: accessibility-lens/deploy
 
       - name: Test
-        run: node --test scripts/site-footer.test.mjs scripts/readme-app-count.test.mjs scripts/footer-audit.test.mjs scripts/theme-audit.test.mjs scripts/site-analytics.test.mjs scripts/site-sitemap.test.mjs scripts/domains.test.mjs accessibility-lens/deploy/cloudflare-dns.test.mjs accessibility-lens/deploy/redirect-rule.test.mjs accessibility-lens/deploy/migrate-domains.test.mjs accessibility-lens/deploy/retire-netlify-site.test.mjs accessibility-lens/deploy/render-wait.test.mjs accessibility-lens/deploy/render-service.test.mjs
+        run: node --test scripts/site-footer.test.mjs scripts/readme-app-count.test.mjs scripts/footer-audit.test.mjs scripts/theme-audit.test.mjs scripts/site-analytics.test.mjs scripts/site-sitemap.test.mjs scripts/domains.test.mjs scripts/ci-postgres.test.mjs accessibility-lens/deploy/cloudflare-dns.test.mjs accessibility-lens/deploy/redirect-rule.test.mjs accessibility-lens/deploy/migrate-domains.test.mjs accessibility-lens/deploy/retire-netlify-site.test.mjs accessibility-lens/deploy/render-wait.test.mjs accessibility-lens/deploy/render-service.test.mjs
 
   tangle-to-untie:
     name: tangle-to-untie
