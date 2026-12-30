@@ -1339,6 +1339,86 @@ describe('R2.1-5 the 2-second check counts only while the page is shown', () => 
   });
 });
 
+describe('R2.2-2 time spent hidden does not count toward the 2 seconds', () => {
+  it('shown 100 ms, hidden 1,800 ms, shown: no sentence at 1.9 s after showing, the sentence at 2 s', () => {
+    start({ orientation: () => ({}) });
+    visit('#/starter/animals/phone');
+    press('Turn on tilt');
+    run(100);
+    setHidden(true);
+    // The page's timers move in steps of 100 ms: shown again at 1.9 s, 100 ms before the first 2 seconds would end.
+    run(1800);
+    setHidden(false);
+    run(1900);
+    expect(main().querySelector('.tilt-mode')?.textContent).toBe('Tilt and buttons');
+    expect(main().querySelector('.tilt-words')?.textContent).toBe(TILT_WORDS.on);
+    run(100);
+    expect(main().querySelector('.tilt-words')?.textContent).toBe(TILT_WORDS.silent);
+  });
+
+  it('the nearest case: a page that stays shown gets the sentence at 2 s, not at 1.9 s; a reading after showing keeps tilt on', () => {
+    start({ orientation: () => ({}) });
+    visit('#/starter/animals/phone');
+    press('Turn on tilt');
+    run(1900);
+    expect(main().querySelector('.tilt-words')?.textContent).toBe(TILT_WORDS.on);
+    run(100);
+    expect(main().querySelector('.tilt-words')?.textContent).toBe(TILT_WORDS.silent);
+    visit('#/starter/animals/phone');
+    press('Turn on tilt');
+    setHidden(true);
+    run(10_000);
+    setHidden(false);
+    run(1000);
+    orient(90, 0);
+    run(5000);
+    expect(main().querySelector('.tilt-words')?.textContent).toBe(TILT_WORDS.on);
+  });
+
+  it('another form: hidden and shown twice inside the check; each showing starts a fresh 2 seconds', () => {
+    start({ orientation: () => ({}) });
+    visit('#/starter/animals/phone');
+    press('Turn on tilt');
+    for (let i = 0; i < 2; i++) {
+      run(1500);
+      setHidden(true);
+      run(4000);
+      setHidden(false);
+    }
+    run(1900);
+    expect(main().querySelector('.tilt-words')?.textContent).toBe(TILT_WORDS.on);
+    run(100);
+    expect(main().querySelector('.tilt-words')?.textContent).toBe(TILT_WORDS.silent);
+  });
+
+  it('turning tilt off, a reading, and leaving each remove the visibility listener of the check', () => {
+    const added = vi.spyOn(document, 'addEventListener');
+    const removed = vi.spyOn(document, 'removeEventListener');
+    // Listeners on the document for visibilitychange, added and not removed since.
+    const count = () => added.mock.calls.filter((c) => c[0] === 'visibilitychange').length - removed.mock.calls.filter((c) => c[0] === 'visibilitychange').length;
+    try {
+      start({ orientation: () => ({}) });
+      visit('#/starter/animals/phone');
+      const base = count();
+      press('Turn on tilt');
+      expect(count()).toBe(base + 1);
+      press('Turn off tilt');
+      expect(count()).toBe(base);
+      press('Turn on tilt');
+      orient(90, 0);
+      expect(count()).toBe(base);
+      press('Turn off tilt');
+      press('Turn on tilt');
+      expect(count()).toBe(base + 1);
+      visit('#/');
+      expect(count()).toBeLessThanOrEqual(base);
+    } finally {
+      added.mockRestore();
+      removed.mockRestore();
+    }
+  });
+});
+
 describe('R2.1-6 a late tick still says the marks and ticks', () => {
   it('a tick 2 seconds late past 30 and past 10 says them; a jump past 5 ticks once', () => {
     start({ audio: () => FakeAudio as unknown as AudioContextCtor });

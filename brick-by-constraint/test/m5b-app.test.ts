@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseLayerText, serializeLayerText } from '../src/core/layer-text';
 import type { Model } from '../src/core/model';
 import { brickText, tileGreedy } from '../src/core/tiling';
-import { MemoryModels, waitForSession, type ModelFields } from '../src/lib/models';
+import { MemoryModels, SESSION_MOVED, SessionMoved, waitForSession, type ModelFields } from '../src/lib/models';
 import { sampleNamed } from '../src/samples';
 import { DISCLAIMER, ABOUT } from '../src/ui/about-view';
 import { mountApp, SAVE, START_OVER, START_OVER_YES, UNDO, type AppOptions } from '../src/ui/app';
@@ -768,26 +768,34 @@ describe('findings carried from m5a', () => {
     expect(text('#save-status')).toBe('');
   });
 
-  it('M5a-O1: waitForSession holds the first call until this tab holds the person\'s session, then lets every call through; after its tries it lets the call go', async () => {
+  it('M5a-O1: waitForSession holds a call until this tab holds the person\'s session, checks again before every call, and after its tries makes no call', async () => {
     const mem = new MemoryModels();
     const seen: (string | null)[] = [null, null, 'someone else', ANN.id];
     const pauses: number[] = [];
-    const repo = waitForSession(mem.forPerson(ANN.id), ANN.id, async () => (seen.length > 0 ? (seen.shift() as string | null) : ANN.id), async (ms) => void pauses.push(ms));
+    let now: string | null = ANN.id;
+    const repo = waitForSession(mem.forPerson(ANN.id), ANN.id, async () => (seen.length > 0 ? (seen.shift() as string | null) : now), async (ms) => void pauses.push(ms));
     await repo.touchVisit();
     expect(pauses).toEqual([50, 50, 50]);
     expect(mem.visits.has(ANN.id)).toBe(true);
     await repo.list();
     expect(pauses).toHaveLength(3);
+    // The next call checks again: someone else's session now, then the person's again.
+    now = BOB.id;
+    await expect(repo.deleteMyData()).rejects.toBeInstanceOf(SessionMoved);
+    expect(mem.visits.has(ANN.id)).toBe(true);
+    now = ANN.id;
+    await repo.deleteMyData();
+    expect(mem.visits.has(ANN.id)).toBe(false);
     let asked = 0;
     const never = waitForSession(mem.forPerson(BOB.id), BOB.id, async () => {
       asked += 1;
       return null;
     }, async () => undefined, 5);
-    await never.touchVisit();
+    await expect(never.touchVisit()).rejects.toMatchObject({ code: 'failed', message: SESSION_MOVED });
     expect(asked).toBe(5);
-    expect(mem.visits.has(BOB.id)).toBe(true);
+    expect(mem.visits.has(BOB.id)).toBe(false);
     const throws = waitForSession(mem.forPerson('c'), 'c', () => Promise.reject(new Error('no storage')), async () => undefined, 2);
-    await expect(throws.list()).resolves.toEqual([]);
+    await expect(throws.list()).rejects.toBeInstanceOf(SessionMoved);
   });
 });
 

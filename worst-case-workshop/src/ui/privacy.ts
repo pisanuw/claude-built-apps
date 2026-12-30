@@ -1,0 +1,77 @@
+/**
+ * SPEC section 5, "Personal data": the rows the About page shows word for word under "What is stored" (AC-16 the
+ * milestone 1 rows; milestone 5 adds its rows). Each row's five sentences are, in order: kept until, deleted by, who
+ * can see it, in the export, processors. HANDOFF.md lists the file or migration that bears out each sentence.
+ */
+
+export interface PrivacyRow {
+  name: string;
+  sentences: [keptUntil: string, deletedBy: string, whoSees: string, inExport: string, processors: string];
+}
+
+export const PRIVACY_M1: PrivacyRow[] = [
+  {
+    name: 'Your cards and best in this browser',
+    sentences: [
+      "They are kept in this browser until you clear this site's data.",
+      "Clearing this site's data in your browser removes your cards, your best and your light or dark choice.",
+      'Only people who use this browser can see them, unless you save them to your account or share a link to them.',
+      '"Download my data" holds them only if you saved them to your account.',
+      'Netlify serves the page and, like any web host, sees the address each request comes from; your cards are not sent to it, and they leave this browser only if you save them to your account or share a link to them.',
+    ],
+  },
+  {
+    name: 'Visit counts',
+    sentences: [
+      'They are kept with no set end date.',
+      'They cannot be picked out and deleted for one person, because they hold no name, email or IP address and cannot be linked from one day to the next.',
+      'Nobody sees them as yours: HintWise sees totals, counted without cookies.',
+      'No download holds them, because they are not tied to you.',
+      'Supabase stores the counts.',
+    ],
+  },
+];
+
+/** Milestone 5's rows (AC-33), word for word from SPEC section 5. */
+export const PRIVACY_M5: PrivacyRow[] = [
+  {
+    name: 'Your email and name',
+    sentences: [
+      'They are kept until you delete your account; a record of each emailed-code request, with the address and IP hashed, is kept for 30 days. While you are signed in, this browser also keeps your sign-in, with your email, until you sign out.',
+      '"Delete my account" removes them; if your sign-in is also used by an app outside HintWise, the sign-in itself stays and the page tells you to email support@hintwise.org.',
+      'You and HintWise admins can see your email and your name.',
+      'They are not in the download: they belong to your sign-in, shared by all HintWise apps.',
+      'Supabase stores them (US East); Google signs you in if you choose Google; Resend emails the code; Cloudflare checks the sign-in form when a check is needed.',
+    ],
+  },
+  {
+    name: 'When you used the app',
+    sentences: [
+      'It is kept until you press "Delete all my data" or delete your account.',
+      '"Delete all my data" or "Delete my account" removes it; if you keep using the app signed in, a new visit record starts.',
+      'You and HintWise admins can see when you first and last used the app.',
+      'It is in the download.',
+      'Supabase stores it (US East).',
+    ],
+  },
+  {
+    name: 'Arrangements saved to your account',
+    sentences: [
+      'They are kept until you delete them or your account.',
+      '"Delete" on a row, "Delete all my data" or "Delete my account" removes them.',
+      'You and HintWise admins can see your saved arrangements.',
+      'They are in the download.',
+      'Supabase stores them (US East).',
+    ],
+  },
+  {
+    name: 'Arrangements saved in this browser',
+    sentences: [
+      'They are kept in this browser until you delete them, also after you sign out.',
+      '"Delete" on a row, "Delete all my data" when signed in, or clearing this site\'s data removes them.',
+      'Only people who use this browser can see them.',
+      'They are not in the download, which holds what your account keeps.',
+      'They are not sent anywhere unless you copy them to your account.',
+    ],
+  },
+];
