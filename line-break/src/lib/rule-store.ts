@@ -33,6 +33,9 @@ export interface Recorded {
   readonly total: number;
   readonly steps: number;
   readonly optimal: boolean;
+  /** The ten settings as sent (without p.n), and the variant they were sent as (R5.1-4). */
+  readonly canon?: string;
+  readonly variant?: number;
 }
 
 /** idle; loading: the account's rule is being read; unloaded: it could not be read; saving; unsaved: a save failed. */
@@ -235,7 +238,8 @@ export class RuleKeeper {
   recorded(key: string, hash: string): Recorded | null {
     try {
       const r = JSON.parse(this.read(RECORDED_KEY) ?? 'null') as Partial<Recorded> | null;
-      if (r && r.key === key && r.hash === hash && typeof r.total === 'number' && typeof r.steps === 'number') return { key, hash, total: r.total, steps: r.steps, optimal: r.optimal === true };
+      if (r && r.key === key && r.hash === hash && typeof r.total === 'number' && typeof r.steps === 'number')
+        return { key, hash, total: r.total, steps: r.steps, optimal: r.optimal === true, ...(typeof r.canon === 'string' && Number.isInteger(r.variant) ? { canon: r.canon, variant: r.variant } : {}) };
     } catch {
       // unreadable: none
     }

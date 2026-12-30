@@ -184,15 +184,20 @@ async function postSet(raw: Record<string, unknown>, fields: string[], store: An
   const rec = await store.recordSet(key as string, hash, answer as number[][], steps);
   let recorded: boolean;
   let code: SetPostAnswer['code'];
-  if (rec.ok) recorded = true;
-  else if (rec.error === 'busy' || rec.error === 'full' || rec.error === 'limit') {
+  // The database answers `added: false` for answers this hash already holds, and keeps the steps first sent: the new
+  // steps are not stored, so they are not called recorded (R5.1-4).
+  if (rec.ok && rec.added) recorded = true;
+  else if (rec.ok) {
+    recorded = false;
+    code = 'same';
+  } else if (rec.error === 'busy' || rec.error === 'full' || rec.error === 'limit') {
     recorded = false;
     code = rec.error;
   } else if (rec.error === 'bad_input') return bad('bad_input');
   else throw new StoreUnavailable(`record_answer: ${rec.error}`);
   const h = await setHistogram(store, key as string);
   const mine = { total, steps };
-  const out: SetPostAnswer = { ...h, recorded, ...(code ? { code } : {}), score: total, steps, betterThan: betterThan(total, h.scores), place: placeOf(mine, h.results) };
+  const out: SetPostAnswer = { ...h, recorded, ...(code ? { code } : {}), score: total, steps, betterThan: betterThan(total, h.scores), place: recorded ? placeOf(mine, h.results) : null };
   return { status: 200, body: out };
 }
 

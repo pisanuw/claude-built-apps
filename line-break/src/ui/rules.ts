@@ -62,6 +62,16 @@ const PARAGRAPH_LEVELS: readonly Level[] = RULE_PARAGRAPHS.map((p) => ({
   key: SET_KEY,
 }));
 
+/** The variants of one set of ten settings: one bit for each paragraph, set when its answer ends with p.n. */
+const MAX_VARIANT = 2 ** RULE_PARAGRAPHS.length - 1;
+/** A hash holds at most 20 rows, so 21 variants include one it does not hold. */
+const MAX_VARIANT_TRIES = 21;
+
+/** The ten answers with p.n added to those whose bit is set in `variant` (the same settings, AC-62). */
+export function withVariant(answers: readonly (readonly number[])[], variant: number): number[][] {
+  return answers.map((a, k) => ((variant >> k) & 1 ? [...a, RULE_PARAGRAPHS[k].scoring.words.length] : [...a]));
+}
+
 /** Tests replace the worker and the clock. */
 export const runDeps: { options: RunOptions } = { options: {} };
 
@@ -429,22 +439,39 @@ export function mountRules(main: HTMLElement, ctx: Ctx): Screen {
       showRecorded(rec);
       return;
     }
-    const answer = outcomes.map((o) => (o && o.ok ? o.answer : []));
+    const canon = outcomes.map((o) => (o && o.ok ? o.answer : []));
+    const canonText = JSON.stringify(canon);
+    // The same ten settings again (fewer steps) go as a new variant: the database keeps one row for an answer (R5.1-4).
+    let variant = rec && rec.canon === canonText ? (rec.variant ?? 0) + 1 : 0;
+    let tries = 0;
     sending = true;
     drawSubmit();
     submitView.replaceChildren(h('p', { class: 'hist-state' }, 'Sending your result.'));
-    void ctx.api.submitSet({ key: SET_KEY, answer, steps, hash }).then((r: ApiResult<SetPostAnswer>) => {
-      sending = false;
-      if (closed) return;
-      drawSubmit();
-      if (r.kind !== 'ok') {
-        showFailure(r, submit);
-        return;
-      }
-      const b = r.body;
-      if (b.recorded) keeper.setRecorded({ key: SET_KEY, hash, total: b.score, steps: b.steps, optimal: b.score === SET_OPTIMUM });
-      submitView.replaceChildren(histView(b, b.recorded ? { total: b.score, steps: b.steps } : null, b.recorded ? null : (b.code ?? 'busy')));
-    });
+    const send = () => {
+      void ctx.api.submitSet({ key: SET_KEY, answer: withVariant(canon, variant), steps, hash }).then((r: ApiResult<SetPostAnswer>) => {
+        if (closed) {
+          sending = false;
+          return;
+        }
+        // This hash already holds that variant: the next one, a bounded number of times (a hash holds 20 rows).
+        if (r.kind === 'ok' && !r.body.recorded && r.body.code === 'same' && tries < MAX_VARIANT_TRIES && variant < MAX_VARIANT) {
+          tries++;
+          variant++;
+          send();
+          return;
+        }
+        sending = false;
+        drawSubmit();
+        if (r.kind !== 'ok') {
+          showFailure(r, submit);
+          return;
+        }
+        const b = r.body;
+        if (b.recorded) keeper.setRecorded({ key: SET_KEY, hash, total: b.score, steps: b.steps, optimal: b.score === SET_OPTIMUM, canon: canonText, variant });
+        submitView.replaceChildren(histView(b, b.recorded ? { total: b.score, steps: b.steps } : null, b.recorded ? null : (b.code ?? 'busy')));
+      });
+    };
+    send();
   };
   submitBtn.addEventListener('click', submit);
 

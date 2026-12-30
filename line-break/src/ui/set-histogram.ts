@@ -15,9 +15,10 @@ export const SET_TEXT = {
   busy: 'Your setting is not counted yet; it will be sent again.',
   full: 'World 4 has as many results as it can hold. Your result still counts for you.',
   limit: 'World 4 has counted 20 of your results; this one is not counted.',
+  same: 'These ten settings are already counted for this browser, with the steps first sent; this run’s steps are not counted.',
 } as const;
 
-export type SetNote = 'busy' | 'full' | 'limit';
+export type SetNote = 'busy' | 'full' | 'limit' | 'same';
 
 const num = (n: number) => n.toLocaleString('en-US');
 const plural = (n: number, one: string, many = `${one}s`) => `${num(n)} ${n === 1 ? one : many}`;

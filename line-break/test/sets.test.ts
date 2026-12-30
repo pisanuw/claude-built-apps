@@ -85,9 +85,9 @@ describe('AC-67: the submission the function takes', () => {
     expect(parse(await post(ok({ answer: [...OPT, []] }), store))).toEqual({ error: 'not_allowed' });
     expect(parse(await post(ok({ answer: OPT.map((a, i) => (i === 0 ? 'x' : a)) }), store))).toEqual({ error: 'not_allowed' });
     expect(parse(await post(ok({ answer: OPT.map((a, i) => (i === 2 ? [...a].reverse() : a)) }), store))).toEqual({ error: 'not_allowed' });
-    // With p.n at the end, an answer is still allowed by the page's runner, but the server takes positions below p.n only.
-    expect(parse(await post(ok({ answer: OPT.map((a, i) => (i === 0 ? [...a, LEVELS[0].words.length] : a)) }), store))).toEqual({ error: 'not_allowed' });
     expect(store.rows).toEqual([]);
+    // With p.n at the end, an answer is the same setting (AC-62), as the page's runner says too (R5.1-4).
+    expect(parse(await post(ok({ answer: OPT.map((a, i) => (i === 0 ? [...a, LEVELS[0].words.length] : a)) }), store))).toMatchObject({ recorded: true, score: SET_OPTIMUM });
   });
 
   it('refuses steps that are not a whole number from 0 to 1,000,000,000, and a bad hash; an old set key is 409', async () => {
@@ -195,6 +195,27 @@ describe('AC-67 and AC-19: the handler with its live store, against PGlite with 
     expect([two.count, two.place, two.recorded]).toEqual([2, 2, true]);
     const get = parse<SetHistogram>(await call({ method: 'GET', path: `/api/answers?level=${SET_KEY}` }, live()));
     expect(get).toMatchObject({ count: 2, omitted: 0, drawn: 2 });
+  });
+
+  it('R5.1-4: the same ten settings with fewer steps are not called recorded; sent as a variant (a list ending with p.n) they are, and count', async () => {
+    const P = (k: number) => RULE_PARAGRAPHS[k].scoring.words.length;
+    expect(parse<SetPostAnswer>(await post(ok({ steps: 700_000 }), live()))).toMatchObject({ recorded: true, place: 1 });
+    expect(parse<SetPostAnswer>(await post(ok({ hash: hash(2), steps: 650_000 }), live()))).toMatchObject({ recorded: true, place: 1 });
+    // Player 1 again, the same answers at 500,000: the database keeps the row it has (700,000).
+    const same = parse<SetPostAnswer>(await post(ok({ steps: 500_000 }), live()));
+    expect(same).toMatchObject({ recorded: false, code: 'same', score: SET_OPTIMUM, steps: 500_000, place: null, count: 2 });
+    expect(same.results).toEqual([{ total: SET_OPTIMUM, steps: 650_000, count: 1 }, { total: SET_OPTIMUM, steps: 700_000, count: 1 }]);
+    // The same settings, the first list ending with p.n: a new answer, scored the same, recorded with its steps.
+    const variant = OPT.map((a, k) => (k === 0 ? [...a, P(0)] : a));
+    const again = parse<SetPostAnswer>(await post(ok({ answer: variant, steps: 500_000 }), live()));
+    expect(again).toMatchObject({ recorded: true, score: SET_OPTIMUM, steps: 500_000, place: 1, count: 2 });
+    const get = parse<SetHistogram>(await call({ method: 'GET', path: `/api/answers?level=${SET_KEY}` }, live()));
+    expect(get.results).toEqual([{ total: SET_OPTIMUM, steps: 500_000, count: 1 }, { total: SET_OPTIMUM, steps: 650_000, count: 1 }]);
+    // A better total is recorded as before (the nearest case the code got right).
+    expect(parse<SetPostAnswer>(await post(ok({ hash: hash(3), answer: LOOK, steps: 1 }), live()))).toMatchObject({ recorded: true, place: 3 });
+    // p.n anywhere else, or twice, is still not an answer.
+    expect((await post(ok({ answer: OPT.map((a, k) => (k === 0 ? [...a, P(0), P(0)] : a)) }), live())).status).toBe(400);
+    expect((await post(ok({ answer: OPT.map((a, k) => (k === 0 ? [P(0), ...a] : a)) }), live())).status).toBe(400);
   });
 
   it('returns the database’s limit (a 21st different result of one hash) as recorded: false', async () => {

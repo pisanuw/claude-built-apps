@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { all, control, FakeApi, FakeStorage, flush, go, key, mount, type Page } from './helpers/page';
 import { FakeServer } from './helpers/account';
 import { FakeClock, FakeWorker } from './helpers/rules';
-import { indent, RULES_TEXT, runDeps } from '../src/ui/rules';
+import { indent, RULES_TEXT, runDeps, withVariant } from '../src/ui/rules';
 import { mountLazyRules } from '../src/ui/app';
 import { STARTER_RULE } from '../src/rules/starter';
 import { STEP_LIMIT } from '../src/rules/limits';
@@ -403,7 +403,8 @@ describe('AC-67: Submit', () => {
     expect(box.querySelector('.hist-facts')?.textContent).toBe('Your place: 2 of 6 (by total demerits, then steps) · Better than 50% of players · 6 players counted');
     expect(box.textContent).toContain(SET_TEXT.stepsNote);
     expect(box.querySelectorAll('.score-bars li.you')).toHaveLength(1);
-    expect(JSON.parse(page.storage.map.get(RECORDED_KEY) ?? 'null')).toEqual({ key: SET_KEY, hash: page.ctx.device.hashFor(SET_KEY), total: SET_OPTIMUM, steps: 10_000, optimal: true });
+    const OPT_TEXT = JSON.stringify(RULE_PARAGRAPHS.map((p) => [...p.optimalAnswer]));
+    expect(JSON.parse(page.storage.map.get(RECORDED_KEY) ?? 'null')).toEqual({ key: SET_KEY, hash: page.ctx.device.hashFor(SET_KEY), total: SET_OPTIMUM, steps: 10_000, optimal: true, canon: OPT_TEXT, variant: 0 });
     // The same result again: not posted; the recorded best's place is read and shown.
     api.autoSet = { get: { kind: 'ok', body: histogram({ omitted: 3, drawn: 5 }) } };
     control('Submit').click();
@@ -417,13 +418,48 @@ describe('AC-67: Submit', () => {
     control('Submit').click();
     await flush();
     expect(api.submits).toHaveLength(1);
-    // Equal demerits with fewer steps is better: posted.
+    // Equal demerits with fewer steps is better: posted, as the next variant of the same settings (R5.1-4): the first
+    // paragraph's list ends with p.n, which the server drops before scoring.
     await runAll((i) => okResult(i, true, 999));
     api.autoSet = { post: { kind: 'ok', body: posted(histogram(), { steps: 9_990 }) } };
     control('Submit').click();
     await flush();
     expect(api.submits).toHaveLength(2);
     expect(api.submits[1].steps).toBe(9_990);
+    expect(api.submits[1].answer).toEqual(withVariant(RULE_PARAGRAPHS.map((p) => p.optimalAnswer), 1));
+    expect(api.submits[1].answer[0].at(-1)).toBe(RULE_PARAGRAPHS[0].scoring.words.length);
+    expect(JSON.parse(page.storage.map.get(RECORDED_KEY) ?? 'null')).toMatchObject({ steps: 9_990, canon: OPT_TEXT, variant: 1 });
+  });
+
+  it('R5.1-4: an answer the hash already holds is not kept as the best; the page sends the next variant, and says so if none is taken', async () => {
+    const api = new FakeApi();
+    page = mount('#/rules', new FakeStorage(), api);
+    await loaded();
+    await runAll((i) => okResult(i, true, 1000));
+    // The server holds variants 0 and 1 already (another session of this browser sent them): two answers "same".
+    api.autoSet = null;
+    control('Submit').click();
+    await flush();
+    api.answer({ kind: 'ok', body: posted(histogram(), { recorded: false, code: 'same', place: null }) });
+    await flush();
+    api.answer({ kind: 'ok', body: posted(histogram(), { recorded: false, code: 'same', place: null }) });
+    await flush();
+    expect(page.storage.map.get(RECORDED_KEY)).toBeUndefined();
+    expect(document.querySelector('.set-histogram')).toBeNull();
+    api.answer({ kind: 'ok', body: posted(histogram(), { steps: 10_000 }) });
+    await flush();
+    expect(api.submits.map((b) => b.answer)).toEqual([0, 1, 2].map((v) => withVariant(RULE_PARAGRAPHS.map((p) => p.optimalAnswer), v)));
+    expect(JSON.parse(page.storage.map.get(RECORDED_KEY) ?? 'null')).toMatchObject({ steps: 10_000, variant: 2 });
+    expect(document.querySelector('.set-histogram .hist-facts')?.textContent).toContain('Your place');
+    // Every variant taken (the server says "same" 21 times): no best kept, and the words say why.
+    page.storage.map.delete(RECORDED_KEY);
+    api.autoSet = { post: { kind: 'ok', body: posted(histogram(), { recorded: false, code: 'same', place: null }) } };
+    control('Submit').click();
+    for (let k = 0; k < 30; k++) await flush();
+    expect(api.submits).toHaveLength(3 + 22);
+    expect(page.storage.map.get(RECORDED_KEY)).toBeUndefined();
+    expect(document.querySelector('.set-histogram .hist-note')?.textContent).toBe(SET_TEXT.same);
+    expect(document.querySelector('.set-histogram .hist-facts')?.textContent).not.toContain('Your place');
   });
 
   it('“limit”, “full” and “busy” are said with the criterion’s words; after “busy”, Submit sends it again', async () => {
