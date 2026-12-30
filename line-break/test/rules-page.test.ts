@@ -5,7 +5,7 @@
  * results table and the error line the new person's), a run with a fake worker (the table, a row's view, "Stop", the
  * backstop on a fake clock), and "Submit" with each of the server's answers.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { all, control, FakeApi, FakeStorage, flush, go, key, mount, type Page } from './helpers/page';
 import { FakeServer } from './helpers/account';
 import { FakeClock, FakeWorker } from './helpers/rules';
@@ -902,6 +902,43 @@ describe('AC-70: a World 4 result in a class', () => {
     expect(JSON.parse(storage.map.get('line-break:class') ?? 'null').best).toEqual({ key: SET_KEY, total: SET_OPTIMUM, steps: 10_000, canon: OPT_CANON, variant: 0 });
     expect(control('Share')).toBeTruthy();
     expect(control('Save picture')).toBeTruthy();
+  });
+
+  it('R6.1-3: the picture of a run that is not better draws the recorded best’s settings, not this run’s', async () => {
+    const rects: string[][] = [];
+    let cur: string[] = [];
+    const ctx2d = { fillStyle: '', font: '', textAlign: 'left', textBaseline: 'alphabetic', fillRect(x: number, y: number, w: number, hh: number) { cur.push(`${this.fillStyle} ${x} ${y} ${w} ${hh}`); }, fillText() {} };
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation((() => ctx2d) as never);
+    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(function (cb: BlobCallback) {
+      cb(new Blob(['png'], { type: 'image/png' }));
+    });
+    Object.assign(URL, { createObjectURL: () => 'blob:x', revokeObjectURL: () => undefined });
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    const picture = async () => {
+      cur = [];
+      control('Save picture').click();
+      await flush();
+      await flush();
+      rects.push(cur);
+    };
+    const api = new FakeApi();
+    page = mount('#/rules', new FakeStorage(), api);
+    await loaded();
+    await runAll((i) => okResult(i, true, 1000));
+    api.autoSet = { post: { kind: 'ok', body: posted({ class_recorded: undefined, class: undefined }) }, get: { kind: 'ok', body: histogram() } };
+    control('Submit').click();
+    await flush();
+    await picture();
+    // A worse run (greedy): not posted; the recorded best (the optimum) is shown, and its picture is the optimum's.
+    await runAll((i) => okResult(i, false, 10));
+    control('Submit').click();
+    await flush();
+    await flush();
+    expect(api.submits).toHaveLength(1);
+    await picture();
+    expect(rects[1].length).toBeGreaterThan(20);
+    expect(rects[1]).toEqual(rects[0]);
+    vi.restoreAllMocks();
   });
 
   it('D-154: the same ten settings with fewer steps go to the class as the next variant; a class "same" sends the next one for the class alone', async () => {

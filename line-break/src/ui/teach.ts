@@ -26,6 +26,7 @@ export const TEACH_TEXT = {
   what: 'Make one link for your class. Students open it, get a made-up nickname and play with no account. You see a table of each nickname’s first score on each level, and their best World 4 result.',
   signIn: 'Making a class link needs you to sign in, so that only you see your class’s results.',
   loading: 'Loading',
+  updated: 'Updated.',
   listFailed: 'Could not reach your classes. Try again.',
   empty: 'No classes yet.',
   nameLabel: 'Class name',
@@ -245,6 +246,7 @@ export function mountTeach(main: HTMLElement, ctx: Ctx, classId?: string, win: W
   function mountResults(id: string): void {
     let results: ClassResults | null = null;
     let asking: string | null = null;
+    let refreshing = false;
     const status = h('p', { class: 'small', role: 'status' });
     const backLink = h('p', { class: 'crumb' }, h('a', { href: '#/teach' }, 'Your classes'));
 
@@ -254,8 +256,16 @@ export function mountTeach(main: HTMLElement, ctx: Ctx, classId?: string, win: W
       const t = tableOf(results);
       const csv = h('button', { type: 'button', class: 'button' }, 'Download CSV');
       csv.addEventListener('click', () => csvIo.download(`line-break-class.csv`, tableCsv(t)));
+      // Reads the class again, for members who joined or played since the page opened (Manager's observation 1).
+      const refresh = h('button', { type: 'button', class: 'button', 'data-refresh': '' }, 'Refresh');
+      refresh.addEventListener('click', () => {
+        if (refreshing) return;
+        refreshing = true;
+        status.textContent = TEACH_TEXT.loading;
+        load();
+      });
       const parts: HTMLElement[] = [backLink, title(results.name)];
-      if (!t.rows.length) parts.push(h('p', {}, TEACH_TEXT.nobody), status);
+      if (!t.rows.length) parts.push(h('p', {}, TEACH_TEXT.nobody), h('p', { class: 'buttons' }, refresh), status);
       else {
         const head = h('tr', {}, h('th', { scope: 'col' }, 'Nickname'), ...t.levels.map((l) => h('th', { scope: 'col' }, h('abbr', { title: l.title }, `${l.world}-${l.number}`))), ...(t.world4 ? [h('th', { scope: 'col' }, 'World 4')] : []), h('th', { scope: 'col' }, h('span', { class: 'sr-only' }, 'Remove')));
         const body = t.rows.map((r) => {
@@ -283,12 +293,13 @@ export function mountTeach(main: HTMLElement, ctx: Ctx, classId?: string, win: W
           h('p', {}, `${t.rows.length.toLocaleString('en-US')} ${t.rows.length === 1 ? 'member' : 'members'}. Each score is the member’s first setting of the level in this class; for World 4, their best result. Column 1-3 is World 1, level 3.`),
           h('div', { class: 'table-box', role: 'region', 'aria-label': `Results of ${results.name}. ${TEACH_TEXT.scrolls}`, tabindex: '0' },
             h('table', { class: 'class-table' }, h('caption', { class: 'sr-only' }, `First scores in ${results.name}`), h('thead', {}, head), h('tbody', {}, ...body))),
-          h('p', { class: 'buttons' }, csv),
+          h('p', { class: 'buttons' }, csv, refresh),
           status,
         );
       }
       section.replaceChildren(...parts);
-      if (focus) {
+      if (focus === 'refresh') (section.querySelector('[data-refresh]') as HTMLElement).focus();
+      else if (focus) {
         const [kind, mid] = focus.split(':');
         const el = section.querySelector(kind === 'yes' ? `[data-yes="${mid}"]` : `[data-rm="${mid}"]`) as HTMLElement | null;
         if (el) el.focus();
@@ -327,10 +338,15 @@ export function mountTeach(main: HTMLElement, ctx: Ctx, classId?: string, win: W
             return;
           }
           results = r;
-          drawResults();
+          if (refreshing) {
+            refreshing = false;
+            drawResults('refresh');
+            status.textContent = TEACH_TEXT.updated;
+          } else drawResults();
         },
         () => {
           if (closed) return;
+          refreshing = false;
           const focusWas = hadFocus();
           const again = h('button', { type: 'button', class: 'button' }, 'Try again');
           again.addEventListener('click', load);

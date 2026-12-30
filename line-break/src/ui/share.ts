@@ -147,7 +147,12 @@ export interface ShareDeps {
   /** Gives the canvas's picture as a file (tests replace it: jsdom has no canvas). */
   readonly toBlob?: (canvas: HTMLCanvasElement) => Promise<Blob | null>;
   readonly url?: Pick<typeof URL, 'createObjectURL' | 'revokeObjectURL'>;
+  /** Runs a function later (tests pass their own, so no test waits on the clock). */
+  readonly later?: (f: () => void, ms: number) => void;
 }
+
+/** How long the picture's address stays valid after the click: WebKit and older Firefox fetch it after `click()` returns (R6.1-4), as `me.ts` and `teach.ts` wait. */
+export const REVOKE_MS = 10_000;
 
 const canvasBlob = (canvas: HTMLCanvasElement) => new Promise<Blob | null>((resolve) => canvas.toBlob((b) => resolve(b), 'image/png'));
 
@@ -217,7 +222,7 @@ export function renderShare(facts: () => ShareFacts, deps: ShareDeps = {}): HTML
     doc.body.append(a);
     a.click();
     a.remove();
-    setTimeout(() => url.revokeObjectURL(href), 0);
+    (deps.later ?? ((f, ms) => void setTimeout(f, ms)))(() => url.revokeObjectURL(href), REVOKE_MS);
     status.textContent = SHARE_TEXT.saved;
   });
   return box;

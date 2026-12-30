@@ -28,7 +28,7 @@ import { CLASS_TEXT as JOIN_TEXT, NAME_TRIES } from '../src/ui/class';
 import { CLASS_TEXT } from '../src/ui/histogram';
 import { csvIo, TEACH_TEXT } from '../src/ui/teach';
 import { mountLazyTeach } from '../src/ui/app';
-import { renderShare, SHARE_TEXT } from '../src/ui/share';
+import { renderShare, REVOKE_MS, SHARE_TEXT } from '../src/ui/share';
 import { STORED, renderAbout } from '../src/ui/about';
 import { classKeptAsk, classKeptDone, ME_TEXT } from '../src/ui/me';
 import { localDevice } from '../src/lib/device';
@@ -129,9 +129,16 @@ describe('AC-69: a class link', () => {
     expect(NOUNS).toContain(n);
     expect(document.querySelector('main')?.textContent).toContain(JOIN_TEXT.sees);
     expect(document.querySelector('main')?.textContent).toContain(JOIN_TEXT.keeps);
+    // Manager's observation 3.
+    expect(document.querySelector('main')?.textContent).toContain(JOIN_TEXT.before);
     expect(all('main input, main textarea, main [contenteditable]')).toEqual([]);
     control('Another name').click();
     expect(document.querySelector('.nickname')?.textContent).toBe(pairText(3, 4));
+    // R6.1-6: the new name is in a polite live region holding the name's line alone (not the button), so it is heard.
+    const say = document.querySelector('.nickname')?.closest('[aria-live]') as HTMLElement;
+    expect(say.getAttribute('aria-live')).toBe('polite');
+    expect(say.getAttribute('aria-atomic')).toBe('true');
+    expect(say.textContent).toBe(`Your nickname: ${pairText(3, 4)}`);
     expect(classes.calls).toEqual([`info ${CODE}`]);
     expect(bar().hidden).toBe(true);
   });
@@ -146,6 +153,8 @@ describe('AC-69: a class link', () => {
     expect(document.querySelector('h1')?.textContent).toBe('Class: Period 3');
     expect(document.activeElement).toBe(document.querySelector('h1'));
     expect(bar().textContent).toContain(`In class Period 3: ${pairText(0, 0)}`);
+    // Manager's observation 2: the sentence is one run, so a narrow screen does not split it at the name.
+    expect(bar().querySelector('.class-what')?.textContent).toBe(`In class Period 3: ${pairText(0, 0)}`);
     expect(control('Leave class', bar())).toBeTruthy();
     for (const hash2 of ['#/', '#/level/w1-01', '#/about', '#/me', '#/nowhere']) {
       go(hash2);
@@ -381,6 +390,8 @@ describe('AC-70: the reveal in a class', () => {
     solve();
     await settle();
     expect(document.querySelector('.class-slot')?.textContent).toContain(CLASS_TEXT.gone);
+    // Manager's observation 4: the class's rule is not said under the farewell.
+    expect(document.querySelector('.class-slot .only-first')).toBeNull();
     expect(storage.map.has(CLASS_KEY)).toBe(false);
     expect(bar().textContent).toBe(JOIN_TEXT.gone);
     expect(p.ctx.classes.current()).toBeNull();
@@ -824,6 +835,26 @@ describe('AC-71: one class’s results', () => {
     expect(box.querySelector('table')).not.toBeNull();
   });
 
+  it('Manager’s observation 1: “Refresh” reads the class again, shows who joined since, keeps the focus and says “Updated.”', async () => {
+    const teach = new FakeTeach();
+    teach.results_ = { name: 'Period 3', members: [] };
+    await resultsPage(teach);
+    expect(document.body.textContent).toContain(TEACH_TEXT.nobody);
+    teach.results_ = results();
+    control('Refresh').click();
+    await settle();
+    expect(all('.class-table tbody tr')).toHaveLength(2);
+    expect(document.activeElement?.textContent).toBe('Refresh');
+    expect(document.querySelector('.teach [role="status"]')?.textContent).toBe(TEACH_TEXT.updated);
+    expect(teach.calls.filter((c) => c.startsWith('results'))).toHaveLength(2);
+    // A failed read says so and keeps the table.
+    teach.fail.add('results');
+    control('Refresh').click();
+    await settle();
+    expect(all('.class-table tbody tr')).toHaveLength(2);
+    expect(document.body.textContent).toContain(TEACH_TEXT.unreachable);
+  });
+
   it('“Download CSV” gives the same table', async () => {
     const teach = new FakeTeach();
     teach.results_ = results();
@@ -936,10 +967,13 @@ describe('AC-72 and AC-73: Share and Save picture', () => {
     canvas.getContext = (() => ctx2d) as never;
     const urls: string[] = [];
     const clicks: string[] = [];
+    const revoked: string[] = [];
+    const later: { f: () => void; ms: number }[] = [];
     const b = renderShare(facts, {
       canvas: () => canvas,
       toBlob: async () => new Blob(['png'], { type: 'image/png' }),
-      url: { createObjectURL: () => (urls.push('blob:x'), 'blob:x'), revokeObjectURL: () => undefined },
+      url: { createObjectURL: () => (urls.push('blob:x'), 'blob:x'), revokeObjectURL: (u: string) => void revoked.push(u) },
+      later: (f, ms) => void later.push({ f, ms }),
     });
     document.body.append(b);
     const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
@@ -950,6 +984,12 @@ describe('AC-72 and AC-73: Share and Save picture', () => {
     expect([canvas.width, canvas.height]).toEqual([1200, 630]);
     expect(drawn).toContain('Line Break');
     expect(clicks).toEqual(['blob:x line-break-world-1-level-1.png']);
+    // R6.1-4: the address is revoked 10 s after the click, not on the next tick.
+    expect(revoked).toEqual([]);
+    expect(later.map((l) => l.ms)).toEqual([REVOKE_MS]);
+    expect(REVOKE_MS).toBe(10_000);
+    later[0].f();
+    expect(revoked).toEqual(['blob:x']);
     expect(b.querySelector('.share-status')?.textContent).toBe(SHARE_TEXT.saved);
     click.mockRestore();
     // no 2D context, or no file: said
@@ -982,6 +1022,91 @@ describe('AC-72 and AC-73: Share and Save picture', () => {
     expect(text).toBe(`Line Break, World 1, level 1: ${S1.greedyTotal}; the best possible is ${S1.optimum.total}. Better than 0% of players. https://line-break.hintwise.org/#/level/w1-01`);
     expect(control('Save picture')).toBeTruthy();
     Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true });
+  });
+});
+
+describe('AC-72 and AC-73 (Manager’s REJECT), R6.1-3 and R6.1-7: the facts shared are the score’s own', () => {
+  const scores = [{ score: S1.optimum.total, count: 3 }, { score: S1.greedyTotal, count: 9 }];
+  const histOf = (sc: { score: number; count: number }[]): Histogram => ({ optimum: S1.optimum.total, greedy: S1.greedyTotal, bins: binsOf(S1.optimum.total, S1.greedyTotal, sc), scores: sc, count: sc.reduce((n, x) => n + x.count, 0), moves: [], omitted: 0, drawn: sc.length });
+  let writeText: ReturnType<typeof vi.fn>;
+  let drawn: { text: string; x: number }[];
+  beforeEach(() => {
+    writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    drawn = [];
+    const ctx2d = { fillStyle: '', font: '', textAlign: 'left', textBaseline: 'alphabetic', fillRect() {}, fillText(text: string, x: number) { drawn.push({ text, x }); } };
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation((() => ctx2d) as never);
+    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(function (cb: BlobCallback) {
+      cb(new Blob(['png'], { type: 'image/png' }));
+    });
+    Object.assign(URL, { createObjectURL: () => 'blob:x', revokeObjectURL: () => undefined });
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+  });
+  afterEach(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true });
+  });
+  const shared = async () => {
+    writeText.mockClear();
+    control('Share').click();
+    await settle();
+    return (writeText.mock.calls as unknown as string[][])[0]?.[0] ?? '';
+  };
+  const picture = async () => {
+    drawn = [];
+    control('Save picture').click();
+    await settle();
+    return drawn;
+  };
+  const setOnPage = (answer: readonly number[]) => {
+    for (const k of answer) clickWord(k - 1);
+    control('Set it').click();
+  };
+  const tryAgainLevel = () => all('.reveal .buttons button').find((b) => b.textContent === 'Try again') as HTMLElement;
+
+  it('the Manager’s walk: set greedy, Try again, set the optimum: Share and Save picture carry the optimum’s place and bin, not the first answer’s', async () => {
+    const api = new FakeApi();
+    api.auto = { post: { kind: 'ok', body: { ...histOf(scores), recorded: true, score: S1.greedyTotal, betterThan: 0 } }, get: { kind: 'ok', body: histOf(scores) } };
+    page = mount('#/level/w1-01', new FakeStorage(), api);
+    setOnPage(S1.greedyAnswer);
+    await settle();
+    expect(await shared()).toContain(`: ${S1.greedyTotal}; the best possible is ${S1.optimum.total}. Better than 0% of players.`);
+    tryAgainLevel().click();
+    await settle();
+    // The setting comes back as it was: its breaks are taken out, then the optimum's placed.
+    for (const k of S1.greedyAnswer) clickWord(k - 1);
+    setOnPage(S1.optimum.answer);
+    await settle();
+    // 85 is better than the 9 greedy answers of 12: 75 %, by AC-16's rule.
+    expect(await shared()).toBe(`Line Break, World 1, level 1: ${S1.optimum.total}; the best possible is ${S1.optimum.total}. Optimal! Better than 75% of players. https://line-break.hintwise.org/#/level/w1-01`);
+    const d = await picture();
+    expect(d.map((x) => x.text)).toContain('Better than 75% of players');
+    // "You" stands over the first bin, the optimum's, where "best" is written.
+    const you = d.find((x) => x.text === 'You');
+    expect(you?.x).toBe(d.find((x) => x.text === 'best')?.x);
+  });
+
+  it('a view that is not the histogram (not available after Try again) leaves "Better than" out; so does a histogram of one answer (D-147)', async () => {
+    const api = new FakeApi();
+    api.auto = { post: { kind: 'ok', body: { ...histOf(scores), recorded: true, score: S1.greedyTotal, betterThan: 0 } }, get: { kind: 'unavailable' } };
+    page = mount('#/level/w1-01', new FakeStorage(), api);
+    setOnPage(S1.greedyAnswer);
+    await settle();
+    tryAgainLevel().click();
+    await settle();
+    // The setting comes back as it was: its breaks are taken out, then the optimum's placed.
+    for (const k of S1.greedyAnswer) clickWord(k - 1);
+    setOnPage(S1.optimum.answer);
+    await settle();
+    expect(await shared()).not.toContain('Better than');
+    expect((await picture()).map((x) => x.text)).toContain('No histogram yet');
+    page.app.destroy();
+    // The player's own answer alone: no percentage (R6.1-7's second mutant).
+    const one = new FakeApi();
+    one.auto = { post: { kind: 'ok', body: { ...histOf([{ score: S1.greedyTotal, count: 1 }]), recorded: true, score: S1.greedyTotal, betterThan: 0 } } };
+    page = mount('#/level/w1-01', new FakeStorage(), one);
+    setOnPage(S1.greedyAnswer);
+    await settle();
+    expect(await shared()).not.toContain('Better than');
   });
 });
 

@@ -25,6 +25,7 @@ export const CLASS_TEXT = {
   full: 'This class is full.',
   sees:
     'Your instructor will see this nickname and, for each level, your first setting in the class with its score and moves, and your best World 4 result. Your classmates see only results grouped together, with no nickname. No name, email address or account is sent.',
+  before: 'Levels you set before joining count in the class once you set them again.',
   keeps:
     'This browser keeps the class, your nickname and a code made from its device id until you leave the class. If this browser’s data is cleared, only your instructor can remove you.',
   other: 'You are already in another class. To join this one, use “Leave class” at the top of the page first; your nickname and answers in that class are removed.',
@@ -89,8 +90,10 @@ export function mountClass(main: HTMLElement, code: string, ctx: Ctx): Screen {
       section.replaceChildren(
         title(`Join the class ${name}`),
         h('p', { class: 'lead' }, 'Play Line Break with your class. You need no account: you get a made-up nickname.'),
-        h('p', { class: 'nickname-line' }, 'Your nickname: ', nameEl, ' ', another),
+        // A polite live region around the name alone, so "Another name" and a taken name's swap are heard (R6.1-6).
+        h('p', { class: 'nickname-line' }, h('span', { class: 'nickname-say', 'aria-live': 'polite', 'aria-atomic': 'true' }, 'Your nickname: ', nameEl), ' ', another),
         h('p', {}, CLASS_TEXT.sees),
+        h('p', {}, CLASS_TEXT.before),
         h('p', { class: 'small' }, CLASS_TEXT.keeps),
         h('p', { class: 'buttons' }, join),
         status,
@@ -209,7 +212,8 @@ export function mountClassBar(bar: HTMLElement, ctx: Ctx): () => void {
       (bar.querySelector(asking ? '.leave-yes' : '.leave') as HTMLElement | null)?.focus();
     });
     leave.classList.add('leave');
-    const parts: HTMLElement[] = [h('p', { class: 'class-line' }, 'In class ', h('strong', {}, note.name), ': ', nickname, ' ', leave)];
+    // One text run, so a narrow screen wraps it as a sentence, not at the name (Manager's observation 2).
+    const parts: HTMLElement[] = [h('p', { class: 'class-line' }, h('span', { class: 'class-what' }, 'In class ', h('strong', {}, note.name), ': ', nickname), ' ', leave)];
     if (asking) {
       const yes = h('button', { type: 'button', class: 'button small danger leave-yes', 'aria-disabled': String(leaving) }, leaving ? 'Leaving' : 'Yes, leave the class');
       const no = h('button', { type: 'button', class: 'button small' }, 'Stay');

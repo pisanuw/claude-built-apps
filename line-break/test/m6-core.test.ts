@@ -191,6 +191,70 @@ describe('AC-69: the class this browser joined', () => {
     expect(k.isKey(null)).toBe(true);
   });
 
+  it('R6.1-7: markFirst changes only the pending first answer with the same breaks and moves', () => {
+    const storage = new MemStorage();
+    const k = new ClassKeeper(() => storage as unknown as Storage, fakeCloud().cloud);
+    k.join(NOTE);
+    k.setFirst('abcdefgh', 'w1-01.k', [3, 6], 5);
+    // A late answer about another setting with the same breaks and other moves: the stored one stays pending.
+    k.markFirst('abcdefgh', 'w1-01.k', { answer: [3, 6], moves: 6, state: 'pending' }, 'recorded');
+    expect(k.first('w1-01.k')?.state).toBe('pending');
+    k.markFirst('abcdefgh', 'w1-01.k', { answer: [3, 7], moves: 5, state: 'pending' }, 'recorded');
+    expect(k.first('w1-01.k')?.state).toBe('pending');
+    k.markFirst('abcdefgh', 'w1-01.k', { answer: [3, 6], moves: 5, state: 'pending' }, 'refused', 'full');
+    expect(k.first('w1-01.k')).toEqual({ answer: [3, 6], moves: 5, state: 'refused', code: 'full' });
+    // Once settled, a later answer about it changes nothing.
+    k.markFirst('abcdefgh', 'w1-01.k', { answer: [3, 6], moves: 5, state: 'pending' }, 'recorded');
+    expect(k.first('w1-01.k')?.state).toBe('refused');
+  });
+
+  it('R6.1-2: another person’s note found at the first state, or at a sign-in from nobody, is removed and the device id renewed; one’s own is kept', () => {
+    const storage = new MemStorage();
+    const other = JSON.stringify({ ...NOTE, levels: {} });
+    storage.setItem(classKey('A'), other);
+    let renewed = 0;
+    const c = fakeCloud();
+    const k = new ClassKeeper(() => storage as unknown as Storage, c.cloud, () => void renewed++);
+    expect(renewed).toBe(0);
+    c.nobody();
+    expect(storage.map.has(classKey('A'))).toBe(false);
+    expect(renewed).toBe(1);
+    storage.setItem(classKey('A'), other);
+    c.set('B');
+    expect(storage.map.has(classKey('A'))).toBe(false);
+    expect(k.current()).toBeNull();
+    expect(renewed).toBe(2);
+    // Nothing to remove: no renewal. A's own note at A's sign-in is kept.
+    c.set(null);
+    storage.setItem(classKey('A'), other);
+    const c2 = fakeCloud();
+    let renewed2 = 0;
+    const k2 = new ClassKeeper(() => storage as unknown as Storage, c2.cloud, () => void renewed2++);
+    c2.set('A');
+    expect(k2.current()?.code).toBe('abcdefgh');
+    expect(renewed2).toBe(0);
+  });
+
+  it('R6.1-5: a write storage refused is read before the older stored note, and so is a refused removal', () => {
+    const storage = new MemStorage();
+    const k = new ClassKeeper(() => storage as unknown as Storage, fakeCloud().cloud);
+    k.join(NOTE);
+    const set = storage.setItem.bind(storage);
+    const remove = storage.removeItem.bind(storage);
+    storage.setItem = () => {
+      throw new DOMException('full', 'QuotaExceededError');
+    };
+    k.setFirst('abcdefgh', 'w1-01.k', [3, 6], 5);
+    expect(k.first('w1-01.k')?.state).toBe('pending');
+    storage.removeItem = () => {
+      throw new Error('blocked');
+    };
+    k.forget('abcdefgh', 'left');
+    expect(k.current()).toBeNull();
+    storage.setItem = set;
+    storage.removeItem = remove;
+  });
+
   it('keeps the note for the page while storage throws', () => {
     const throwing = { getItem: () => { throw new Error('blocked'); }, setItem: () => { throw new Error('blocked'); }, removeItem: () => { throw new Error('blocked'); } };
     const k = new ClassKeeper(() => throwing as unknown as Storage, fakeCloud().cloud);

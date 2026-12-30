@@ -730,19 +730,23 @@ export function mountLevel(main: HTMLElement, level: Level, ctx: Ctx): LevelScre
   const classSlot = h('div', { class: 'hist-slot class-slot', 'aria-live': 'polite' });
   let histToken = 0;
   let closed = false;
-  /** Everyone's histogram as last drawn with the player's counted answer in it, for "Share" and "Save picture". */
-  let shown: { histogram: Histogram; you: number; betterThan: number } | null = null;
+  /**
+   * Everyone's histogram as last drawn, for "Share" and "Save picture"; null while another view is shown (loading, not
+   * available, changed) and below two answers (AC-17, D-147).
+   */
+  let shown: Histogram | null = null;
   const showHist = (token: number, view: HistogramView) => {
     if (token !== histToken || closed) return;
     histSlot.setAttribute('aria-busy', String(view.kind === 'loading'));
     histSlot.replaceChildren(renderHistogram(view));
-    if (view.kind === 'data') shown = view.you !== null && view.betterThan !== null && view.histogram.count >= 2 ? { histogram: view.histogram, you: view.you, betterThan: view.betterThan } : null;
+    shown = view.kind === 'data' && view.histogram.count >= 2 ? view.histogram : null;
   };
   const showClass = (token: number, view: HistogramView | null) => {
     if (token !== histToken || closed) return;
     classSlot.hidden = view === null;
     classSlot.setAttribute('aria-busy', String(view?.kind === 'loading'));
-    classSlot.replaceChildren(...(view ? [renderHistogram(view, 'class'), h('p', { class: 'only-first' }, CLASS_TEXT.onlyFirst)] : []));
+    // After "You are no longer in this class." the class's rule is not said under it (Manager's observation 4).
+    classSlot.replaceChildren(...(view ? [renderHistogram(view, 'class'), ...(view.kind === 'gone' ? [] : [h('p', { class: 'only-first' }, CLASS_TEXT.onlyFirst)])] : []));
   };
   // The server's answer changes only the first answer still stored; it writes nothing when that is gone (R1b.1-2).
   const setFirst = (first: FirstAnswer, state: FirstAnswer['state'], code?: string) =>
@@ -974,7 +978,9 @@ export function mountLevel(main: HTMLElement, level: Level, ctx: Ctx): LevelScre
       optimum: sol.optimum.total,
       unit: badness ? 'demerits' : null,
       fullness: [fullnessOf(mine, scoring.width)],
-      histogram: shown ? { optimum: shown.histogram.optimum, greedy: shown.histogram.greedy, scores: shown.histogram.scores, you: shown.you, betterThan: shown.betterThan } : null,
+      // "Better than" and the "You" bin are those of the score shared, by AC-16's rule against everyone's answers: after
+      // "Try again", the setting on screen, not the first answer counted (R6.1-3, AC-72, AC-73).
+      histogram: shown ? { optimum: shown.optimum, greedy: shown.greedy, scores: shown.scores, you: myTotal, betterThan: betterThan(myTotal, shown.scores) } : null,
     };
   }
 
