@@ -5,7 +5,7 @@
  *
  * The words are kind or neutral, short enough for a phone's table, and none is on the written list of excluded words
  * below (words that can hurt or mock a person: about looks, size, intelligence, mood, colour of skin, or an animal used
- * as an insult). test/classes.test.ts checks the lengths, that each list has 64 different words, and the excluded list.
+ * as an insult). test/m6-core.test.ts checks the lengths, that each list has 64 different words, and the excluded list.
  */
 
 export const ADJECTIVES: readonly string[] = [

@@ -12,7 +12,7 @@ const ANON_KEY =
   'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFya3R4bHJseWNlZmZ5b3pkd2hxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzY4ODEwMTAsImV4cCI6MjA5MjQ1NzAxMH0.Vuku-irT3kAHZYibK23q6dpyOEqV_Eg5zB78I3dyshE';
 const PREVIEW = Number(process.env.LB_PREVIEW_PORT ?? 4191);
 const LIVE = Number(process.env.LB_LIVE_PORT ?? 4192);
-const LIVE_SPECS = /(^|[\\/])m3-live\.spec\.ts$/;
+const LIVE_SPECS = /(^|[\\/])m[36]-live\.spec\.ts$/;
 const phone = { ...devices['Desktop Chrome'], viewport: { width: 375, height: 667 }, hasTouch: true };
 const desktop = { ...devices['Desktop Chrome'], viewport: { width: 1280, height: 800 } };
 

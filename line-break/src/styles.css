@@ -435,6 +435,8 @@ h2 { font-size: 1.2rem; margin: 1.75rem 0 0.5rem; }
 .teach .link-box { min-height: 44px; min-width: 0; flex: 1 1 16rem; max-width: 30rem; padding: 0 0.5rem; box-sizing: border-box; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); font: 0.9rem var(--mono); }
 .teach .confirm { margin: 0.5rem 0; }
 .teach-signin { display: flex; flex-wrap: wrap; gap: 0.75rem; margin: 1rem 0; }
+/* The box is the containing block of the visually hidden words in its cells, so they scroll with it, not the page. */
+.teach .table-box { position: relative; }
 .class-table { border-collapse: collapse; font-size: 0.92rem; }
 .class-table th, .class-table td { padding: 0.3rem 0.6rem; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; vertical-align: top; }
 .class-table th[scope='row'] { text-align: left; font-family: var(--mono); }
