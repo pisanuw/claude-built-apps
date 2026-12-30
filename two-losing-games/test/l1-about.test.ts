@@ -23,21 +23,21 @@ async function about(signIn: boolean) {
 
 /** The words that must be in About's item and the README's line: what is kept, and when each goes (RL1.1-1). */
 const KEPT = [
-  // Standing requirement 16's three, and when they go.
-  'the keys that keep you signed in',
+  // Standing requirement 16's three.
   'your email address',
-  'your name',
-  // What else the stored sign-in holds.
+  'your name and picture address (if your sign-in has them)',
+  'the keys that keep you signed in, sent with your requests to supabase',
+  // What else the stored sign-in holds (RL1.1-1, CR-6).
   "your account's id",
-  'how you signed in and its dates',
-  "the address of your Google picture and Google's id for you",
+  'how and when you signed in',
+  "google's id for you if you have used google sign-in",
   // The one-time PKCE value.
   'a one-time value that checks its answer, until it is used or you sign out',
   // The random id: sent, and kept after "Sign out".
   'a random id for this browser, sent with each request for a code and each code you type',
-  'it stays after "Sign out", until you clear the browser\'s data',
-  // The code-request time goes at the next sign-in, not when the browser is cleared.
-  'the time you last asked for a code, until you next sign in',
+  'it stays after "sign out", until you clear the browser\'s data',
+  // The code-request time goes when a sign-in succeeds (auth.ts forgetCodeAsked), not when the browser is cleared.
+  'the time you last asked for a code, until the code or another way signs you in',
   'until it is read or the tab closes',
 ];
 /** Words the code does not bear out (RL1.1-1). */
@@ -50,8 +50,7 @@ describe("standing requirement 16 and RL1.1-1: the sign-in's own browser data, a
     const device = items.find((li) => li.textContent!.startsWith('On this device when you sign in.'))!;
     const text = device.textContent!.toLowerCase();
     for (const words of KEPT) expect(text, words).toContain(words.toLowerCase());
-    expect(device.textContent).toContain('"Sign out" removes it.');
-    expect(device.textContent).toContain('sent with your requests to Supabase');
+    expect(device.textContent).toContain('"Sign out" removes all of it.');
     for (const bad of UNTRUE) expect(device.textContent).not.toMatch(bad);
     // Beside it, the 30-day record, in the next item.
     expect(items[items.indexOf(device) + 1].textContent).toMatch(/^A record of each request for a sign-in code\..*30 days/);
@@ -66,8 +65,7 @@ describe("standing requirement 16 and RL1.1-1: the sign-in's own browser data, a
     const readme = readFileSync('README.md', 'utf8').replace(/\s+/g, ' ');
     const device = readme.slice(readme.indexOf('- **On this device**'), readme.indexOf('- **A record of each request')).toLowerCase();
     for (const words of KEPT) expect(device, words).toContain(words.toLowerCase());
-    expect(device).toContain('"sign out" removes it');
-    expect(device).toContain('sent with your requests to supabase');
+    expect(device).toContain('"sign out" removes all of it');
     for (const bad of UNTRUE) expect(device).not.toMatch(bad);
     expect(readme).toContain('- **A record of each request for a sign-in code**, with the address and network scrambled, for 30 days.');
   });

@@ -60,14 +60,13 @@ If you sign in (with Google, or with a code sent to your email), also:
 - **When you first and last used the app signed in**: at Supabase (US East), until you delete them (they are recorded
   again if you come back signed in).
 - **On this device**:
-  - your sign-in, as the sign-in service sends it: the keys that keep you signed in (sent with your requests to
-    Supabase), and your account's id, your email address, how you signed in and its dates (such as when you last
-    signed in); with Google sign-in, also your name, the address of your Google picture and Google's id for you.
-    "Sign out" removes it;
+  - your sign-in, as the sign-in service sends it: your email address, your name and picture address (if your sign-in
+    has them), your account's id, how and when you signed in, Google's id for you if you have used Google sign-in, and
+    the keys that keep you signed in, sent with your requests to Supabase. "Sign out" removes all of it;
   - while a sign-in is under way, a one-time value that checks its answer, until it is used or you sign out;
   - a random id for this browser, sent with each request for a code and each code you type, which the sign-in service
     uses against abuse; it stays after "Sign out", until you clear the browser's data;
-  - the time you last asked for a code, until you next sign in;
+  - the time you last asked for a code, until the code or another way signs you in;
   - the last pattern you ran while a sign-in takes you away from the page, until it is read or the tab closes.
 - **A record of each request for a sign-in code**, with the address and network scrambled, for 30 days.
 
