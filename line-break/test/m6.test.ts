@@ -30,7 +30,7 @@ import { csvIo, TEACH_TEXT } from '../src/ui/teach';
 import { mountLazyTeach } from '../src/ui/app';
 import { renderShare, REVOKE_MS, SHARE_TEXT } from '../src/ui/share';
 import { STORED, renderAbout } from '../src/ui/about';
-import { classKeptAsk, classKeptDone, ME_TEXT } from '../src/ui/me';
+import { classDeletedDone, classKeptAsk, classKeptAskDelete, classKeptDone, ME_TEXT } from '../src/ui/me';
 import { localDevice } from '../src/lib/device';
 import { mountSoundButton, Sound, type SoundName } from '../src/lib/sound';
 import type { ShareFacts } from '../src/core/share';
@@ -489,11 +489,48 @@ describe('AC-70: the reveal in a class', () => {
     storage.map.set(classKey(ANN.id), JSON.stringify({ code: CODE, name: 'Period 3', adjective: 0, noun: 0, hash: 'e'.repeat(64), levels: { [L1.key]: { answer: [...S1.optimum.answer], moves: 5, state: 'recorded' } } }));
     const note = storage.map.get(classKey(ANN.id));
     control('Delete my data').click();
-    expect(document.querySelector('.confirm:not([hidden]) p')?.textContent).toBe(`${ME_TEXT.deleteWhat} ${classKeptAsk('Period 3')}`);
+    expect(document.querySelector('.confirm:not([hidden]) p')?.textContent).toBe(`${ME_TEXT.deleteWhat} ${classKeptAskDelete('Period 3')}`);
     control('Yes, delete my data').click();
     await settle();
     expect(document.body.textContent).toContain(classKeptDone('Period 3'));
     expect(storage.map.get(classKey(ANN.id))).toBe(note);
+  });
+
+  it('M6-O2: an instructor in their own class: “Delete my data” deletes it, says so and forgets it; another’s class is kept and said kept', async () => {
+    const run = async (own: boolean) => {
+      const storage = new FakeStorage();
+      const server = new FakeServer();
+      const classes = new FakeClasses();
+      const holder: { p: Page | null } = { p: null };
+      const p = mount(`#/class/${CODE}`, storage, new FakeApi(), undefined, { account: server.as(() => holder.p?.ctx.cloud.person()?.id ?? null), accountControl: () => document.createElement('details'), classApi: classes, random: seq(0) });
+      holder.p = p;
+      page = p;
+      p.ctx.cloud.setPerson(ANN);
+      await settle();
+      control('Join').click();
+      await settle();
+      // Ann owns one class; when it is the one she joined, the delete removes it (class_info then says not_found).
+      server.ownedClasses = 1;
+      server.onDeleteClasses = () => {
+        if (own) classes.name = null;
+      };
+      go('#/me');
+      await settle();
+      control('Delete my data').click();
+      control('Yes, delete my data').click();
+      await settle();
+      return { storage, classes, text: document.body.textContent ?? '' };
+    };
+    const mine = await run(true);
+    expect(mine.text).toContain(classDeletedDone('Period 3'));
+    expect(mine.text).not.toContain(classKeptDone('Period 3'));
+    expect(mine.storage.map.has(classKey(ANN.id))).toBe(false);
+    expect(bar().textContent).not.toContain('In class');
+    page?.app.destroy();
+    const theirs = await run(false);
+    expect(theirs.text).toContain(classKeptDone('Period 3'));
+    expect(theirs.storage.map.has(classKey(ANN.id))).toBe(true);
+    expect(theirs.classes.calls.filter((c) => c.startsWith('info')).length).toBe(2);
   });
 
   describe('R6.1-2 and R6.2-1: a session that ended unseen, and one that could not be read at this load', () => {

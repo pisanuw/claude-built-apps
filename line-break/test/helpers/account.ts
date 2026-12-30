@@ -17,6 +17,9 @@ export class FakeServer {
   readonly calls: Call[] = [];
   readonly admins = new Set<string>();
   users: AdminUser[] = [];
+  /** The classes the signed-in person owns, which "Delete my data" deletes; `onDeleteClasses` runs then (M6-O2). */
+  ownedClasses = 0;
+  onDeleteClasses: () => void = () => undefined;
   stats: Omit<AdminStats, never> = { keys: [], other_keys: 0, other_rows: 0, total_rows: 0, class_rows: 0, today_rows: 0, classes: 0, members: 0 };
   /** Calls that fail as an unreachable database does. */
   readonly fail = new Set<Call>();
@@ -96,7 +99,10 @@ export class FakeServer {
         const rules = this.rules.has(id) ? 1 : 0;
         this.rows.delete(id);
         this.rules.delete(id);
-        return { progress, rules, classes: 0 };
+        const classes = this.ownedClasses;
+        if (classes) this.onDeleteClasses();
+        this.ownedClasses = 0;
+        return { progress, rules, classes };
       },
       adminUsers: async () => {
         await this.step('adminUsers');

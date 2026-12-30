@@ -45,7 +45,8 @@ export interface RunEvents {
   ready?(): void;
 }
 
-export type StopWhy = 'stop' | 'backstop' | 'fault' | 'load';
+/** `load`: the script did not load in time; `unloaded`: it failed to load (offline, or not found), R6.2-2. */
+export type StopWhy = 'stop' | 'backstop' | 'fault' | 'load' | 'unloaded';
 
 export interface RunOptions {
   readonly worker?: () => WorkerLike;
@@ -74,7 +75,8 @@ export class RuleRun {
     // From then the backstop runs, before each paragraph and between them too (R5.1-12).
     this.timer = this.clock.setTimeout(() => this.end('load'), opts.loadMs ?? LOAD_MS);
     w.addEventListener('message', (e: MessageEvent<WorkerMessage>) => this.onMessage(e.data));
-    w.addEventListener('error', () => this.end('fault'));
+    // An error before `ready` is the script failing to load, not a fault of the run (R6.2-2, D-163).
+    w.addEventListener('error', () => this.end(this.loaded ? 'fault' : 'unloaded'));
     w.postMessage({ type: 'run', source, paragraphs, limit: opts.limit ?? STEP_LIMIT });
   }
 

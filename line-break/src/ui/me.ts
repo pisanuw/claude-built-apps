@@ -33,6 +33,10 @@ export const ME_TEXT = {
 export const classKeptAsk = (name: string): string =>
   `Your class ${name} is kept on this browser, with your nickname and your first settings there; to remove them, use “Leave class” at the top of the page.`;
 export const classKeptDone = (name: string): string => `Your class ${name} is kept on this browser; “Leave class” at the top of the page removes it.`;
+/** "Delete my data" deletes the person's own classes: the class joined here goes too when it is one of them (M6-O2, D-164). */
+export const classKeptAskDelete = (name: string): string =>
+  `Your class ${name} is kept on this browser, with your nickname and your first settings there, unless it is one of your own classes, which are deleted; to leave it, use “Leave class” at the top of the page.`;
+export const classDeletedDone = (name: string): string => `Your class ${name} was one of yours, so it was deleted, and this browser has forgotten it.`;
 
 const plural = (n: number, one: string, many: string, none: string) => (n === 0 ? none : n === 1 ? `1 ${one}` : `${numText(n)} ${many}`);
 
@@ -203,18 +207,27 @@ export function mountMe(main: HTMLElement, ctx: Ctx): Screen {
     h('h2', {}, 'Your data'),
     h('p', {}, 'The file holds your progress, your saved rule, your classes, when you first and last came, and your sign-in’s email address and name, as JSON.'),
     h('div', { class: 'me-action' }, download),
-    confirmable('Delete my data', () => withClass(ME_TEXT.deleteWhat, classKeptAsk), 'Yes, delete my data', (done, busy) => {
+    confirmable('Delete my data', () => withClass(ME_TEXT.deleteWhat, classKeptAskDelete), 'Yes, delete my data', (done, busy) => {
       busy(true);
       message.textContent = 'Deleting.';
       // The rule's keeper waits for a save already out and starts none until the delete is answered (R5.1-7).
       ctx.rules.whileDeleting(() => cloud.deleteData()).then(
-        (counts) => {
+        async (counts) => {
           // This browser's copy of the rule goes with the account's (AC-65), whatever screen is open now.
           if (cloud.person()?.id === person.id) ctx.rules.clearDevice();
+          // When classes were deleted, the class joined here may have been one of them: asked, and forgotten if gone
+          // (M6-O2). Not reached (offline, preview): kept, and the next class answer's `not_member` forgets it.
+          const note = ctx.classes.current();
+          let gone = false;
+          if (note && counts.classes > 0) {
+            const r = await ctx.classApi.info(note.code);
+            gone = r.kind === 'error' && r.code === 'not_found';
+            if (gone) ctx.classes.forget(note.code);
+          }
           if (destroyed) return;
           busy(false);
           done();
-          message.textContent = withClass(deletedText(counts), classKeptDone);
+          message.textContent = note && gone ? `${deletedText(counts)} ${classDeletedDone(note.name)}` : withClass(deletedText(counts), classKeptDone);
         },
         () => {
           if (destroyed) return;

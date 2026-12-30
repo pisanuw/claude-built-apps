@@ -103,6 +103,14 @@ describe('AC-66: the run in a worker', () => {
     const stopped = setup(undefined, false);
     stopped.run.stop();
     expect(stopped.log).toEqual(['stopped null stop']);
+    // R6.2-2: an error before `ready` is the script failing to load (offline, not found), not a fault; after it, a fault.
+    const failed = setup(undefined, false);
+    failed.worker.fail();
+    expect(failed.log).toEqual(['stopped null unloaded']);
+    expect(failed.worker.terminated).toBe(true);
+    const loaded = setup();
+    loaded.worker.fail();
+    expect(loaded.log).toEqual(['stopped null fault']);
     // A worker that sends a paragraph without `ready` (an older script) counts as loaded.
     const old = setup(undefined, false);
     old.worker.say({ type: 'start', index: 0 });

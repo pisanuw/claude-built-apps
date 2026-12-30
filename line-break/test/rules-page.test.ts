@@ -503,6 +503,12 @@ describe('Fix round 1: the editor, the end of a run, Reset and Submit (R5.1-10, 
     control('Run').click();
     workers[2].say({ type: 'ready' });
     expect(document.querySelector('.run-status')?.textContent).toBe('Running.');
+    // R6.2-2: a script that fails to load outright gets the connection words, not the browser's failure.
+    control('Stop').click();
+    control('Run').click();
+    workers[3].fail();
+    expect(document.querySelector('.run-status')?.textContent).toBe(RULES_TEXT.loadFailed);
+    expect(document.querySelector('.run-status')?.textContent).not.toBe(RULES_TEXT.fault);
   });
 });
 

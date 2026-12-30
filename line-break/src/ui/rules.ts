@@ -46,6 +46,7 @@ export const RULES_TEXT = {
   noStart: 'The run was stopped on this device: it did not start within 10 seconds. No score.',
   deletedElsewhere: 'Your saved rule was deleted from your account on another device. The rule shown is the work kept in this browser; it is saved to your account again when you run it or leave the editor.',
   noLoad: 'The run could not start: the part of the game that runs rules did not load within 60 seconds. Check your connection and press Run again.',
+  loadFailed: 'The run could not start: the part of the game that runs rules did not load. Check your connection and press Run again.',
   loadingRunner: 'Loading the part of the game that runs rules.',
   notBetter: 'This run does not beat your recorded best, so it is not sent.',
   unavailable: "Other players' results are not available right now.",
@@ -459,15 +460,17 @@ export function mountRules(main: HTMLElement, ctx: Ctx): Screen {
         runStatus.textContent =
           why === 'load'
             ? RULES_TEXT.noLoad
-            : why === 'backstop'
-              ? index !== null
-                ? `The run was stopped on this device: paragraph ${index + 1} took more than ${BACKSTOP_MS / 1000} seconds.`
-                : done === 0
-                  ? RULES_TEXT.noStart
-                  : `The run was stopped on this device: paragraph ${done + 1} did not start within ${BACKSTOP_MS / 1000} seconds. No score.`
-              : why === 'fault'
-                ? RULES_TEXT.fault
-                : RULES_TEXT.stopped;
+            : why === 'unloaded'
+              ? RULES_TEXT.loadFailed
+              : why === 'backstop'
+                ? index !== null
+                  ? `The run was stopped on this device: paragraph ${index + 1} took more than ${BACKSTOP_MS / 1000} seconds.`
+                  : done === 0
+                    ? RULES_TEXT.noStart
+                    : `The run was stopped on this device: paragraph ${done + 1} did not start within ${BACKSTOP_MS / 1000} seconds. No score.`
+                : why === 'fault'
+                  ? RULES_TEXT.fault
+                  : RULES_TEXT.stopped;
         setRunning(false);
         drawTable();
       },
