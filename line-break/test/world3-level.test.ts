@@ -7,7 +7,7 @@
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import { LEVELS, levelById, solutionOf } from '../src/levels';
-import { dpTable, isHyphenPoint, lineText, linesOf, wordAround } from '../src/core/model';
+import { bareWord, dpTable, isHyphenPoint, lineText, linesOf, wordAround } from '../src/core/model';
 import { rowsOf, wordInNextRow } from '../src/core/editor';
 import { TERM_ORDER, type PenaltyLevel } from '../src/core/penalties';
 import { handle } from '../src/server/api';
@@ -80,6 +80,55 @@ describe('AC-57: hyphenation points in the editor', () => {
     // Up and Down measure along the row with spaces only between words.
     const rows = rowsOf(S1, [VUL + 1]);
     expect(wordInNextRow(S1, rows, VUL + 1, -1)).toBe(0);
+  });
+
+  it('R4.1-3: a hyphen point is announced by its word and part without the punctuation around them', () => {
+    // The finding's two: w3-02's "cemetery," and w3-01's "“Whenever".
+    for (const [id, part, whole] of [['w3-02', 'ceme-', 'cemetery'], ['w3-01', 'When-', 'Whenever']] as const) {
+      page?.app.destroy();
+      page = mount(`#/level/${id}`);
+      const s = levelById(id)!.scoring as PenaltyLevel;
+      const k = s.words.findIndex((_w, i) => isHyphenPoint(s, i + 1) && bareWord(lineText(s, i, i + 1), true) === part);
+      expect(k).toBeGreaterThanOrEqual(0);
+      editor().focus();
+      for (let i = 0; i < k; i++) key(editor(), 'ArrowRight');
+      expect(live()).toMatch(new RegExp(`^hyphen point in ${whole}, after “${part}”, line \\d+$`));
+      key(editor(), 'Enter');
+      expect(live()).toContain(`now ends with “${part}” (hyphen point in “${whole}”)`);
+    }
+    // The nearest case the old code got right: "vulnerable" has no punctuation and reads as before.
+    expect(bareWord(wordAround(S1, VUL))).toBe('vulnerable');
+  });
+
+  it('R4.1-3: every hyphen point of every World 3 level is announced with letters only at the ends', () => {
+    let points = 0;
+    let punctuated = 0;
+    for (const l of LEVELS.filter((x) => x.world === 3)) {
+      const s = l.scoring as PenaltyLevel;
+      for (let i = 0; i < s.words.length; i++) {
+        if (!isHyphenPoint(s, i + 1)) continue;
+        points++;
+        const raw = wordAround(s, i);
+        if (raw !== bareWord(raw)) punctuated++;
+        expect(bareWord(raw)).toMatch(/^\p{L}(.*\p{L})?$/u);
+        expect(bareWord(lineText(s, i, i + 1), true)).toMatch(/^\p{L}.*-$/u);
+      }
+    }
+    expect(points).toBeGreaterThan(200);
+    // The words the finding counted (31 hyphenated words carry punctuation) are among them.
+    expect(punctuated).toBeGreaterThan(30);
+  });
+
+  it('bareWord trims the marks at both ends, keeps inner ones, and keeps a part\'s hyphen', () => {
+    expect(bareWord('“Whenever,')).toBe('Whenever');
+    expect(bareWord('anyone,”')).toBe('anyone');
+    expect(bareWord('don’t.')).toBe('don’t');
+    expect(bareWord('Æsop’s')).toBe('Æsop’s');
+    expect(bareWord('“When-', true)).toBe('When-');
+    expect(bareWord('ceme-', true)).toBe('ceme-');
+    expect(bareWord('—')).toBe('—');
+    // Linear: a long run of marks costs its length once (no pattern backtracking).
+    expect(bareWord(`${'.'.repeat(100_000)}a${'.'.repeat(100_000)}`)).toBe('a');
   });
 
   it('a marker drags to a hyphenation point, as to a word', () => {
@@ -212,17 +261,17 @@ describe('AC-59: the reveal, the function and the table on World 3', () => {
     const s = level.scoring as PenaltyLevel;
     const t = dpTable(s);
     const rows = all('.dp-table tbody tr');
-    expect(all('.dp-table thead th').map((th) => th.textContent)).toEqual(['Position', 'Word', 'Fitness', 'Hyphen', 'Best total', 'From', 'On the best path']);
+    expect(all('.dp-table thead th').map((th) => th.textContent)).toEqual(['Position', 'Word', 'Best total', 'On the best path', 'From', 'Fitness', 'Hyphen']);
     expect(rows).toHaveLength(t?.rows.length ?? -1);
     t?.rows.forEach((r, i) => {
       expect([...rows[i].querySelectorAll('td')].map((c) => c.textContent)).toEqual([
         r.position === s.words.length ? `${r.position} (end)` : String(r.position),
         lineText(s, r.position - 1, r.position),
+        numText(r.total),
+        r.onPath ? '★ yes' : 'no',
+        r.from === 0 ? '0 (start)' : `${r.from} (${r.fromFitness})`,
         r.fitness,
         r.hyphen ? 'yes' : 'no',
-        numText(r.total),
-        r.from === 0 ? '0 (start)' : `${r.from} (${r.fromFitness})`,
-        r.onPath ? '★ yes' : 'no',
       ]);
     });
     // A position appears once for each class a line ending there can have.

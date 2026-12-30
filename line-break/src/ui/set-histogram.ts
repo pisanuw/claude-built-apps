@@ -5,7 +5,7 @@
  */
 import { binsOf, rangeTextWith } from '../core/histogram';
 import type { SetHistogram } from '../server/sets';
-import { placeOf } from '../server/sets';
+import { placeAmong } from '../server/sets';
 import { bars, moveBuckets } from './histogram';
 import { h } from './dom';
 
@@ -50,7 +50,8 @@ export function renderSetHistogram(hist: SetHistogram, you: { total: number; ste
   const counted = you !== null && hist.results.some((r) => r.total === you.total && r.steps === you.steps);
   const results = you !== null && !counted ? [...hist.results, { ...you, count: 1 }] : hist.results;
   const scores = you !== null && !counted ? [...hist.scores.filter((s) => s.score !== you.total), { score: you.total, count: (hist.scores.find((s) => s.score === you.total)?.count ?? 0) + 1 }] : hist.scores;
-  const count = results.reduce((s, r) => s + r.count, 0);
+  // Counted from the totals: the answer's `results` hold only the optimal bests and those at this result's total.
+  const count = scores.reduce((s, r) => s + r.count, 0);
   if (count < 2) {
     box.append(h('p', { class: 'hist-state first' }, you !== null && count === 1 ? words.first : `${plural(count, 'result')} counted`));
     box.append(h('p', { class: 'small steps-note' }, SET_TEXT.stepsNote));
@@ -62,7 +63,7 @@ export function renderSetHistogram(hist: SetHistogram, you: { total: number; ste
   if (you !== null) {
     const higher = scores.reduce((s, x) => s + (x.score > you.total ? x.count : 0), 0);
     facts.append(
-      h('strong', {}, `Your place: ${num(placeOf(you, results))} of ${num(count)}`),
+      h('strong', {}, `Your place: ${num(placeAmong(you, scores, results))} of ${num(count)}`),
       ' (by total demerits, then steps) · ',
       h('strong', {}, `Better than ${Math.floor((100 * higher) / count)}% of ${scope === 'class' ? 'your class' : 'players'}`),
       ' · ',

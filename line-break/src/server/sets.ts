@@ -46,7 +46,10 @@ export interface SetHistogram {
   readonly bins: readonly Bin[];
   /** Each player's best total with how many players have it (for the bins and "better than"). */
   readonly scores: readonly ScoreCount[];
-  /** Each player's best (total and steps) with how many players have it (for the place). */
+  /**
+   * Each player's best (total and steps) with how many players have it: as sent, only at the optimum (the steps chart)
+   * and at the total the request names (its place), by `trimResults`.
+   */
   readonly results: readonly (SetResult & { readonly count: number })[];
   /** The players counted. */
   readonly count: number;
@@ -106,6 +109,28 @@ export function placeOf(mine: SetResult, results: readonly (SetResult & { count:
   let ahead = 0;
   for (const r of results) if (better(r, mine)) ahead += r.count;
   return ahead + 1;
+}
+
+/**
+ * The place of a result from the bests by total (`scores`) and the bests at its own total (`results`): 1 + the players
+ * with a lower total + those with the same total and fewer steps. Exact when `results` holds every best at that total,
+ * which `trimResults` keeps (R5.1-11).
+ */
+export function placeAmong(mine: SetResult, scores: readonly ScoreCount[], results: readonly (SetResult & { count: number })[]): number {
+  let ahead = 0;
+  for (const s of scores) if (s.score < mine.total) ahead += s.count;
+  for (const r of results) if (r.total === mine.total && r.steps < mine.steps) ahead += r.count;
+  return ahead + 1;
+}
+
+/**
+ * The histogram as sent (R5.1-11): `results` holds one entry for each player's different (total, steps), about one a
+ * player (216 KB of the 245 KB response at the set key's cap). The page needs them only for the steps chart (optimal
+ * totals) and for the place of one result, its own (`keep`: the total just submitted, or the device's recorded best a
+ * GET names). Every other entry is left out; `scores`, `bins` and `count` still count every player.
+ */
+export function trimResults<T extends SetHistogram>(h: T, keep: number | null): T {
+  return { ...h, results: h.results.filter((r) => r.total === h.optimum || r.total === keep) };
 }
 
 /** The histogram of the rows `set_answers` listed. */

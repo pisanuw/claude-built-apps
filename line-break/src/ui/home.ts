@@ -42,7 +42,7 @@ export function renderHome(ctx: Ctx): HTMLElement {
         const st = standingOf(l, progress.levels[l.id]);
         const status =
           st.kind === 'solved'
-            ? h('span', { class: `mark mark-${st.mark}` }, h('span', { class: 'mark-icon', 'aria-hidden': 'true' }, st.mark === 'optimal' ? '★' : st.mark === 'better' ? '▲' : '●'), ` ${MARK_TEXT[st.mark]} · best ${st.total}`)
+            ? h('span', { class: `mark mark-${st.mark}` }, h('span', { class: 'mark-icon', 'aria-hidden': 'true' }, st.mark === 'optimal' ? '★' : st.mark === 'better' ? '▲' : '●'), ` ${MARK_TEXT[st.mark]} · best ${st.total.toLocaleString('en-US')}`)
             : st.kind === 'changed'
               ? h('span', { class: 'changed' }, 'This level has changed')
               : h('span', { class: 'unplayed' }, 'Not set yet');

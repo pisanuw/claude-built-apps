@@ -13,6 +13,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { all, clickWord, control, FakeApi, FakeStorage, flush, go, mount, type Page } from './helpers/page';
+import { storedSignIn } from '../src/lib/stored-session';
 import { FakeServer } from './helpers/account';
 import { parseRoute, hrefOf } from '../src/core/router';
 import { levelById, LEVELS, solutionOf } from '../src/levels';
@@ -30,7 +31,7 @@ import { csvIo, TEACH_TEXT } from '../src/ui/teach';
 import { mountLazyTeach } from '../src/ui/app';
 import { renderShare, REVOKE_MS, SHARE_TEXT } from '../src/ui/share';
 import { STORED, renderAbout } from '../src/ui/about';
-import { classDeletedDone, classKeptAsk, classKeptAskDelete, classKeptDone, ME_TEXT } from '../src/ui/me';
+import { classDeletedDone, classKeptAsk, classKeptAskDelete, classKeptDone, classUnknownDone, io as meIo, ME_TEXT } from '../src/ui/me';
 import { localDevice } from '../src/lib/device';
 import { mountSoundButton, Sound, type SoundName } from '../src/lib/sound';
 import type { ShareFacts } from '../src/core/share';
@@ -533,6 +534,75 @@ describe('AC-70: the reveal in a class', () => {
     expect(theirs.classes.calls.filter((c) => c.startsWith('info')).length).toBe(2);
   });
 
+  /** Ann joins a class, owns `owned` classes, then presses "Delete my data"; `down` loses `class_info` after the delete. */
+  async function deleteWithClass(opts: { own: boolean; owned: number; down: boolean }) {
+    const storage = new FakeStorage();
+    const server = new FakeServer();
+    const classes = new FakeClasses();
+    const holder: { p: Page | null } = { p: null };
+    const p = mount(`#/class/${CODE}`, storage, new FakeApi(), undefined, { account: server.as(() => holder.p?.ctx.cloud.person()?.id ?? null), accountControl: () => document.createElement('details'), classApi: classes, random: seq(0) });
+    holder.p = p;
+    page = p;
+    p.ctx.cloud.setPerson(ANN);
+    await settle();
+    control('Join').click();
+    await settle();
+    server.ownedClasses = opts.owned;
+    server.onDeleteClasses = () => {
+      if (opts.own) classes.name = null;
+      if (opts.down) classes.down = true;
+    };
+    go('#/me');
+    await settle();
+    const before = classes.calls.length;
+    control('Delete my data').click();
+    control('Yes, delete my data').click();
+    await settle();
+    return { storage, infos: classes.calls.slice(before).filter((c) => c.startsWith('info')).length, text: document.querySelector('.me-message')?.textContent ?? '' };
+  }
+
+  it('R6.3-2: after a delete that removed classes, a class_info that cannot be reached says what may have happened, not “kept”', async () => {
+    const lost = await deleteWithClass({ own: true, owned: 1, down: true });
+    expect(lost.infos).toBe(1);
+    expect(lost.text).toContain(classUnknownDone('Period 3'));
+    expect(lost.text).not.toContain(classKeptDone('Period 3'));
+    expect(lost.text).not.toContain(classDeletedDone('Period 3'));
+    // Nothing is forgotten on a guess: "Leave class" (whose not_found forgets it) or the next class answer settles it.
+    expect(lost.storage.map.has(classKey(ANN.id))).toBe(true);
+    page?.app.destroy();
+    // The nearest cases the old code got right: reached and gone, reached and there.
+    const gone = await deleteWithClass({ own: true, owned: 1, down: false });
+    expect(gone.text).toContain(classDeletedDone('Period 3'));
+    page?.app.destroy();
+    const there = await deleteWithClass({ own: false, owned: 1, down: false });
+    expect(there.text).toContain(classKeptDone('Period 3'));
+  });
+
+  it('R6.3-2: with no classes deleted, class_info is not asked, and the class is said kept', async () => {
+    const r = await deleteWithClass({ own: false, owned: 0, down: true });
+    expect(r.infos).toBe(0);
+    expect(r.text).toContain(classKeptDone('Period 3'));
+    expect(r.text).not.toContain(classUnknownDone('Period 3'));
+  });
+
+  it('M3-D2: signed out on the page with a kept session it could not check, #/me says so and offers Try again; with none, it does not', async () => {
+    const reload = vi.spyOn(meIo, 'reload').mockImplementation(() => undefined);
+    try {
+      page = mount('#/me', new FakeStorage(), new FakeApi(), undefined, { storedSignIn: () => ANN.id });
+      const note = document.querySelector('.unchecked') as HTMLElement;
+      expect(note.textContent).toContain(ME_TEXT.unchecked);
+      expect(document.body.textContent).toContain(ME_TEXT.signedOut);
+      control('Try again', note).click();
+      expect(reload).toHaveBeenCalledTimes(1);
+      page.app.destroy();
+      page = mount('#/me', new FakeStorage(), new FakeApi(), undefined, { storedSignIn: () => null });
+      expect(document.querySelector('.unchecked')).toBeNull();
+      expect(document.body.textContent).not.toContain(ME_TEXT.unchecked);
+    } finally {
+      reload.mockRestore();
+    }
+  });
+
   describe('R6.1-2 and R6.2-1: a session that ended unseen, and one that could not be read at this load', () => {
     const NOTE_OF = (hash: string) => JSON.stringify({ code: CODE, name: 'Period 3', adjective: 0, noun: 0, hash, levels: {} });
     function browser() {
@@ -544,7 +614,9 @@ describe('AC-70: the reveal in a class', () => {
       const open = (first: typeof ANN | null, hash = `#/class/${CODE}`) => {
         const holder: { p: Page | null } = { p: null };
         const device = localDevice(() => storage as unknown as Storage, () => (++ids).toString(16).padStart(32, '0'));
-        const p = mount(hash, storage, new FakeApi(), device, { account: server.as(() => holder.p?.ctx.cloud.person()?.id ?? null), classApi: classes, random: seq(0.5 / 64, 0.5 / 64) });
+        // The live build's reader of the session auth-js keeps (src/lib/stored-session.ts), over this browser's storage.
+        const kept = storedSignIn(() => storage as unknown as Storage, { url: 'https://auth.hintwise.org', anonKey: 'anon' });
+        const p = mount(hash, storage, new FakeApi(), device, { account: server.as(() => holder.p?.ctx.cloud.person()?.id ?? null), classApi: classes, random: seq(0.5 / 64, 0.5 / 64), storedSignIn: kept });
         holder.p = p;
         page = p;
         pages.push(p);
@@ -613,6 +685,41 @@ describe('AC-70: the reveal in a class', () => {
       const p3 = b.open(BOB);
       expect(b.storage.map.has(classKey(ANN.id))).toBe(false);
       expect(p3.ctx.device.id()).not.toBe(before);
+    });
+
+    /** auth-js's stored session for a person, as it keeps it when a refresh fails for want of a connection. */
+    const keepSession = (b: ReturnType<typeof browser>, who: typeof ANN) =>
+      b.storage.map.set('sb-auth-auth-token', JSON.stringify({ access_token: 'expired', refresh_token: 'r', expires_at: 1, user: { id: who.id, email: who.email } }));
+
+    it('R6.3-1: a member shown as nobody (their kept session unread) who joins their own class stays one member, with the same device id', async () => {
+      const b = browser();
+      b.open(ANN);
+      await b.join();
+      expect(b.classes.members.size).toBe(1);
+      page?.app.destroy();
+      // The next load: the refresh fails offline, so the page shows nobody; auth-js keeps Ann's session in storage.
+      keepSession(b, ANN);
+      const p2 = b.open(null);
+      const id = p2.ctx.device.id();
+      await b.join();
+      expect(p2.ctx.device.id()).toBe(id);
+      expect(b.classes.members.size).toBe(1);
+    });
+
+    it('R6.3-1, the nearest cases: no kept session, or another person\'s kept session, still renews the device id before the join', async () => {
+      for (const kept of [null, BOB] as const) {
+        const b = browser();
+        b.open(ANN);
+        await b.join();
+        page?.app.destroy();
+        if (kept) keepSession(b, kept);
+        const p2 = b.open(null);
+        const id = p2.ctx.device.id();
+        await b.join();
+        expect(p2.ctx.device.id()).not.toBe(id);
+        expect(b.classes.members.size).toBe(2);
+        page?.app.destroy();
+      }
     });
 
     it('R6.2-1: a signed-out visitor after a real unseen end joins with a hash that is not the stale one; the note stays', async () => {

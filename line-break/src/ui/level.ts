@@ -12,7 +12,7 @@
  * level's numbers are under "Rules of this level"; the level that brings in a term says so in a note.
  */
 import { clampMove, clear, moveBreak, newEditor, readiness, rowsOf, toggle, undo, wordInNextRow, type EditorState, type Row } from '../core/editor';
-import { allowed, endPosition, gapBefore, isBadnessLine, isHyphenPoint, isPenalties, isPenaltyLine, isTypeset, lineText, linesOf, markOf, MARK_TEXT, score, wordAround, type AnyLine, type Mark, type Scoring } from '../core/model';
+import { allowed, endPosition, gapBefore, isBadnessLine, isHyphenPoint, isPenalties, isPenaltyLine, isTypeset, lineText, linesOf, markOf, MARK_TEXT, score, wordAround, bareWord, type AnyLine, type Mark, type Scoring } from '../core/model';
 import type { BadnessLine } from '../core/badness';
 import type { Typeset } from '../core/model';
 import { TERM_ORDER, type PenaltyLevel, type TermName } from '../core/penalties';
@@ -296,7 +296,7 @@ export function rulesOf(level: Level): HTMLElement | null {
       h('li', {}, `Badness = 100 × |r|³, rounded, at most 10,000. Tolerance: ${numText(s.tolerance)}: a line with a higher badness is not allowed, nor one that would have to shrink past r = −1.`),
       h('li', {}, 'A line’s demerits: (10 + badness)², plus each term of this level:',
         h('ul', {}, ...TERM_ORDER.map((t) =>
-          h('li', { 'data-term': t }, h('strong', {}, `${TERM_NAMES[t].long[0].toUpperCase()}${TERM_NAMES[t].long.slice(1)}: `), s.terms[t] > 0 ? termRule(s, t) : 'not in this level.')))),
+          h('li', { 'data-term': t }, h('strong', {}, `${TERM_NAMES[t].long[0].toUpperCase()}${TERM_NAMES[t].long.slice(1)}`), s.terms[t] > 0 ? ` (“${TERM_NAMES[t].short}” beside a line): ${termRule(s, t)}` : ': not in this level.')))),
       h('li', {}, 'Beside each line, b is its badness, d its demerits, then each term it pays and its total. The last line may stretch freely. Lowest total of demerits wins.'),
     ),
   );
@@ -438,7 +438,7 @@ export function mountLevel(main: HTMLElement, level: Level, ctx: Ctx): LevelScre
     live.textContent = msg;
   };
   // A break position by its word; in World 3 a hyphenation point by the part before it and its word.
-  const word = (k: number) => (isHyphenPoint(scoring, k) ? `“${lineText(scoring, k - 1, k)}” (hyphen point in “${wordAround(scoring, k - 1)}”)` : `“${wordAround(scoring, k - 1)}”`);
+  const word = (k: number) => (isHyphenPoint(scoring, k) ? `“${bareWord(lineText(scoring, k - 1, k), true)}” (hyphen point in “${bareWord(wordAround(scoring, k - 1))}”)` : `“${wordAround(scoring, k - 1)}”`);
   const lineEndingAt = (k: number) => linesOf(scoring, ed.breaks).find((l) => l.to === k);
   const totalWords = () => `Total so far ${fmt(runningTotal())}${anyOver() ? (badness ? ', with a line that is not allowed' : ', with a line over the edge') : ''}.`;
 
@@ -653,7 +653,7 @@ export function mountLevel(main: HTMLElement, level: Level, ctx: Ctx): LevelScre
     cursor = to;
     drawEditor();
     const r = rows().findIndex((row) => row.words.includes(cursor));
-    const at = isHyphenPoint(scoring, cursor + 1) ? `hyphen point in ${wordAround(scoring, cursor)}, after “${lineText(scoring, cursor, cursor + 1)}”` : wordAround(scoring, cursor);
+    const at = isHyphenPoint(scoring, cursor + 1) ? `hyphen point in ${bareWord(wordAround(scoring, cursor))}, after “${bareWord(lineText(scoring, cursor, cursor + 1), true)}”` : wordAround(scoring, cursor);
     say(`${at}, line ${r + 1}${ed.breaks.includes(cursor + 1) ? ', ends the line' : ''}`);
   });
 

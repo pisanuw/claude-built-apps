@@ -116,6 +116,13 @@ hw-theme-toggle:not([hidden]) { display: inline-flex; flex: none; width: 44px; h
   .top-bar .brand-mark { display: none; }
   .top-link { padding: 0 0.25rem; }
 }
+/* Below 320 px (a phone zoomed in, or a very small one) the bar's six controls still fit without a sideways scroll
+   (R2.F1-3). */
+@media (max-width: 319.98px) {
+  .top-bar { gap: 0.125rem; padding-left: 0.25rem; padding-right: 0.25rem; }
+  .top-bar .brand { font-size: 1rem; }
+  .top-link { padding: 0 0.125rem; }
+}
 
 main { flex: 1; width: 100%; max-width: 64rem; margin: 0 auto; padding: 1.25rem 1rem 3rem; box-sizing: border-box; }
 h1, h2 { font-family: var(--mono); font-weight: 600; letter-spacing: -0.01em; line-height: 1.2; }
@@ -176,7 +183,7 @@ h2 { font-size: 1.2rem; margin: 1.75rem 0 0.5rem; }
    makes W characters (each 0.6 em in IBM Plex Mono), 1 more for an overfull line's start, and the margin fit the
    page's width (a container query). */
 .page { --w: 30; container-type: inline-size; max-width: 52rem; margin: 1rem 0 0.75rem; padding: 0.5rem 0.75rem; background: var(--paper); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 1px 0 var(--line); overflow: hidden; }
-.editor { --margin: 4.5rem; font-family: var(--mono); font-size: clamp(10px, calc((100cqw - var(--margin) - 2px) / ((var(--w) + 1) * 0.6)), 21px); line-height: 1.4; }
+.editor { --margin: 4.5rem; font-family: var(--mono); font-size: clamp(8px, calc((100cqw - var(--margin) - 2px) / ((var(--w) + 1) * 0.6)), 21px); line-height: 1.4; }
 .editor:focus-visible { outline: 3px solid var(--focus); outline-offset: 6px; border-radius: 4px; }
 .row { position: relative; display: grid; grid-template-columns: calc((var(--w) + 1) * 1ch) var(--margin); align-items: center; min-height: 44px; cursor: pointer; }
 .txt { position: relative; white-space: nowrap; padding: 0.35rem 0; }
@@ -274,7 +281,7 @@ h2 { font-size: 1.2rem; margin: 1.75rem 0 0.5rem; }
    widths with kerning and ligatures off, and each set line's spaces are widened or narrowed by its word-spacing, so an
    allowed line ends at the ruled edge. The margin holds a gauge and the badness. */
 .serif { font-family: 'IBM Plex Serif', Georgia, serif; text-rendering: geometricPrecision; font-kerning: none; font-variant-ligatures: none; font-feature-settings: 'kern' 0, 'liga' 0, 'clig' 0, 'calt' 0; letter-spacing: 0; }
-.editor.serif { --margin: 4.25rem; font-size: clamp(10px, calc((100cqw - var(--margin) - 2px) / (var(--wem) + 0.5)), 22px); line-height: 1.45; }
+.editor.serif { --margin: 4.25rem; font-size: clamp(8px, calc((100cqw - var(--margin) - 2px) / (var(--wem) + 0.5)), 22px); line-height: 1.45; }
 .editor.serif .row { grid-template-columns: calc((var(--wem) + 0.5) * 1em) var(--margin); }
 .editor.serif .row::after { left: calc(var(--wem) * 1em); }
 .editor.serif .row-over .txt { background: linear-gradient(to right, transparent calc(var(--wem) * 1em), var(--over-bg) calc(var(--wem) * 1em)); }
@@ -290,9 +297,12 @@ h2 { font-size: 1.2rem; margin: 1.75rem 0 0.5rem; }
    go under each line, at the column's right edge, and the paragraph takes the page's whole width. */
 @container (max-width: 34rem) {
   /* 24 px after the column hold a set line's end marker (22 px), so none of it is cut off by the page (D-59). */
-  .editor.serif { --margin: 0px; font-size: clamp(10px, calc((100cqw - 26px) / var(--wem)), 22px); }
+  .editor.serif { --margin: 0px; font-size: clamp(8px, calc((100cqw - 26px) / var(--wem)), 22px); }
   .editor.serif .row { grid-template-columns: calc(var(--wem) * 1em + 24px); }
-  .editor.serif .cost { flex-direction: row; justify-content: flex-end; align-items: center; gap: 0.4rem; width: calc(var(--wem) * 1em); box-sizing: border-box; padding: 0 0.4rem 0.2rem 0; min-height: 0.9rem; }
+  /* The line's numbers fill the column up to its ruled edge and stop there: the row's cell less the marker's 24 px.
+     (A width in em here would count the margin's own font, larger than the paragraph's at 320 px, and the numbers
+     ran through the rule: M4-O1.) */
+  .editor.serif .cost { flex-direction: row; justify-content: flex-end; align-items: center; gap: 0.4rem; width: auto; margin-right: 24px; box-sizing: border-box; padding: 0 0.4rem 0.2rem 0; min-height: 0.9rem; }
   .editor.serif .cost-badness .c1 { width: 4.5rem; }
   /* An overfull row wraps at its cell's width, and its marker (no width of its own) follows the last word: the text
      stops 22 px short of the cell, so the marker ends inside it and the page cuts none of it (R2.F1-2, D-74). */
@@ -413,6 +423,7 @@ h2 { font-size: 1.2rem; margin: 1.75rem 0 0.5rem; }
 .results tr.selected { background: var(--diff); }
 .results tfoot th, .results tfoot td { font-weight: 600; border-bottom: 0; }
 .results td.result { min-width: 12rem; }
+@media (max-width: 420px) { .results td.result { min-width: 9.5rem; } }
 .link-button { min-height: 44px; padding: 0.25rem 0; background: none; border: 0; color: var(--accent); font: inherit; font-weight: 600; text-align: left; text-decoration: underline; cursor: pointer; }
 .rule-view { margin: 1rem 0; }
 .results-empty { color: var(--muted); }

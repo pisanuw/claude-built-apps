@@ -318,10 +318,10 @@ export function mountRules(main: HTMLElement, ctx: Ctx): Screen {
       const cls = o && o.ok ? (o.total === p.optimum ? 'optimal' : 'gap') : o ? 'failed' : 'waiting';
       return h('tr', { class: `result-${cls}${selected === i ? ' selected' : ''}` },
         h('th', { scope: 'row' }, show),
+        h('td', { class: 'result' }, o && o.ok && o.total === p.optimum ? h('span', { class: 'mark mark-optimal' }, h('span', { class: 'mark-icon', 'aria-hidden': 'true' }, '★'), ' Optimal') : resultText(o, i)),
         h('td', { class: 'num' }, o && o.ok ? num(o.total) : '—'),
         h('td', { class: 'num' }, num(p.optimum)),
         h('td', { class: 'num' }, o && o.steps !== null ? num(o.steps) : '—'),
-        h('td', { class: 'result' }, o && o.ok && o.total === p.optimum ? h('span', { class: 'mark mark-optimal' }, h('span', { class: 'mark-icon', 'aria-hidden': 'true' }, '★'), ' Optimal') : resultText(o, i)),
       );
     });
     const t = totals();
@@ -331,14 +331,14 @@ export function mountRules(main: HTMLElement, ctx: Ctx): Screen {
       h('div', { class: 'table-box', tabindex: '0', role: 'region', 'aria-label': 'Results, scrolls sideways' },
         h('table', { class: 'results' },
           h('caption', {}, 'Your rule on the ten paragraphs'),
-          h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Paragraph'), h('th', { scope: 'col' }, 'Demerits'), h('th', { scope: 'col' }, 'Optimum'), h('th', { scope: 'col' }, 'Steps'), h('th', { scope: 'col' }, 'Result'))),
+          h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Paragraph'), h('th', { scope: 'col' }, 'Result'), h('th', { scope: 'col' }, 'Demerits'), h('th', { scope: 'col' }, 'Optimum'), h('th', { scope: 'col' }, 'Steps'))),
           h('tbody', {}, ...rows),
           h('tfoot', {}, h('tr', {},
             h('th', { scope: 'row' }, 'Total'),
+            h('td', { class: 'result' }, done ? (allOk() ? (t.total === SET_OPTIMUM ? 'Optimal on all ten' : `Optimal on ${optimal} of 10; ${num(t.total - SET_OPTIMUM)} over the optimum in all`) : `${outcomes.filter((o) => o && o.ok).length} of 10 allowed`) : ''),
             h('td', { class: 'num' }, done && allOk() ? num(t.total) : '—'),
             h('td', { class: 'num' }, num(SET_OPTIMUM)),
             h('td', { class: 'num' }, num(outcomes.reduce((s, o) => s + (o && o.steps !== null ? o.steps : 0), 0))),
-            h('td', { class: 'result' }, done ? (allOk() ? (t.total === SET_OPTIMUM ? 'Optimal on all ten' : `Optimal on ${optimal} of 10; ${num(t.total - SET_OPTIMUM)} over the optimum in all`) : `${outcomes.filter((o) => o && o.ok).length} of 10 allowed`) : ''),
           )),
         ),
       ),
@@ -536,7 +536,7 @@ export function mountRules(main: HTMLElement, ctx: Ctx): Screen {
   const showRecorded = (rec: Best | null, inClass: { code: string; best: Best | null } | null) => {
     const said = rec ? h('p', {}, RULES_TEXT.notBetter, ` Your recorded best: ${num(rec.total)} demerits in ${num(rec.steps)} steps.`) : h('p', {}, RULES_TEXT.notBetter);
     submitView.replaceChildren(said, h('p', { class: 'hist-state' }, "Loading other players' results"));
-    void ctx.api.getSet(SET_KEY, inClass?.code).then((r) => {
+    void ctx.api.getSet(SET_KEY, inClass?.code, rec?.total).then((r) => {
       if (closed) return;
       if (r.kind !== 'ok') {
         showFailure(r, () => showRecorded(rec, inClass));

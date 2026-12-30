@@ -10,7 +10,7 @@ import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import { handle, type ApiRequest } from '../src/server/api';
 import { MAX_BODY_BYTES, type AnswerStore } from '../src/server/answers';
-import { placeOf, setHistogramOf, setTotal, type SetHistogram, type SetPostAnswer } from '../src/server/sets';
+import { placeAmong, placeOf, setHistogramOf, setTotal, trimResults, type SetHistogram, type SetPostAnswer } from '../src/server/sets';
 import { restStore } from '../src/server/store';
 import { binsOf } from '../src/core/histogram';
 import { RULE_PARAGRAPHS, SET_GREEDY, SET_KEY, SET_OPTIMUM } from '../src/levels/world4';
@@ -140,8 +140,48 @@ describe('AC-67: World 4’s histogram', () => {
     expect([slow.place, slow.count]).toEqual([3, 5]);
     const get = parse<SetHistogram>(await call({ method: 'GET', path: `/api/answers?level=${SET_KEY}` }, store));
     expect(get).toMatchObject({ kind: 'set', count: 5 });
-    expect(placeOf({ total: LOOK_TOTAL, steps: 3000 }, get.results)).toBe(4);
-    expect(placeOf({ total: SET_GREEDY, steps: 1 }, get.results)).toBe(5);
+    expect(placeAmong({ total: LOOK_TOTAL, steps: 3000 }, get.scores, get.results)).toBe(4);
+    expect(placeAmong({ total: SET_GREEDY, steps: 1 }, get.scores, get.results)).toBe(5);
+  });
+
+  it('R5.1-11: the answer sends only the bests the page uses (optimal, and at the total it names); the place stays exact', async () => {
+    const store = new MemoryStore();
+    // Six players at the greedy total with different steps, two optimal, one at the lookahead's total.
+    for (let i = 0; i < 6; i++) store.seed(SET_KEY, hash(10 + i), GREEDY, null, 1000 + i * 10);
+    store.seed(SET_KEY, hash(20), OPT, null, 5000);
+    store.seed(SET_KEY, hash(21), OPT, null, 7000);
+    store.seed(SET_KEY, hash(22), LOOK, null, 4000);
+    const full = setHistogramOf(await store.setAnswers(SET_KEY, 5000) as never);
+    // A GET with no best: the optimal bests only; with best=<greedy total>, those at that total as well.
+    const plain = parse<SetHistogram>(await call({ method: 'GET', path: `/api/answers?level=${SET_KEY}` }, store));
+    expect(plain.results.map((r) => r.total)).toEqual([SET_OPTIMUM, SET_OPTIMUM]);
+    expect(plain.scores).toEqual(full.scores);
+    expect(plain.count).toBe(9);
+    const named = parse<SetHistogram>(await call({ method: 'GET', path: `/api/answers?level=${SET_KEY}&best=${SET_GREEDY}` }, store));
+    expect(named.results).toEqual(full.results.filter((r) => r.total === SET_OPTIMUM || r.total === SET_GREEDY));
+    // The place from the trimmed answer equals the place from every best, at each step count around the six.
+    for (const steps of [999, 1000, 1025, 1050, 1051]) expect(placeAmong({ total: SET_GREEDY, steps }, named.scores, named.results)).toBe(placeOf({ total: SET_GREEDY, steps }, full.results));
+    // A POST sends the bests at its own total, and the server's place is from every best.
+    const r = parse<SetPostAnswer>(await post(ok({ answer: GREEDY, hash: hash(30), steps: 1035 }), store));
+    expect(r.results.every((x) => x.total === SET_OPTIMUM || x.total === SET_GREEDY)).toBe(true);
+    expect(r.results.filter((x) => x.total === SET_GREEDY)).toHaveLength(7);
+    expect(r.place).toBe(placeOf({ total: SET_GREEDY, steps: 1035 }, full.results));
+    // `best` is a total in digits, once, and only with a set key.
+    for (const q of ['&best=-1', '&best=1e5', '&best=1&best=2', `&best=${'9'.repeat(16)}`]) expect((await call({ method: 'GET', path: `/api/answers?level=${SET_KEY}${q}` }, store)).status).toBe(400);
+    expect((await call({ method: 'GET', path: `/api/answers?level=w1-01.00000000&best=5` }, store)).status).toBe(400);
+  });
+
+  it('R5.1-11: at the set key\'s cap with realistic results the answer is a seventh of what it was', () => {
+    // 5,000 players, each paragraph set optimally or greedily at random, every player with their own step count.
+    let seed = 7;
+    const rnd = () => (seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31;
+    const rows = Array.from({ length: 5000 }, (_, i) => ({ player: i, answer: OPT.map((o, k) => (rnd() < 0.5 ? o : GREEDY[k])), steps: 10_000 + Math.floor(rnd() * 5_000_000) }));
+    const h = setHistogramOf({ ok: true, omitted: 0, rows });
+    const before = JSON.stringify(h).length;
+    const after = JSON.stringify(trimResults(h, h.scores[h.scores.length >> 1].score)).length;
+    expect(before).toBeGreaterThan(200_000);
+    expect(after).toBeLessThan(before / 7);
+    expect(after).toBeLessThan(40_000);
   });
 
   it('counts only each player’s 3 newest results, and leaves out rows that are not ten allowed answers (written straight to the database)', () => {

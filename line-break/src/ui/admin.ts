@@ -11,7 +11,7 @@ import { h } from './dom';
 import { numText } from './level';
 
 export const NOBODY = 'Nobody has signed in yet.';
-export const ADMIN_FAILED = 'The admin figures could not be loaded: the database did not answer.';
+export const ADMIN_FAILED = 'The admin figures could not be loaded. Try again.';
 
 /** A time from the database as "2026-12-28 14:05 UTC" (or the text as it came when it is not a time). */
 export function utcText(iso: string): string {
@@ -90,9 +90,13 @@ export function mountAdmin(main: HTMLElement, ctx: Ctx): Screen {
       if (focus) (main.querySelector('h1') as HTMLElement).focus();
       return;
     }
+    // A way on from every state, the empty one included (AC-77): the figures read again.
+    const refresh = h('button', { type: 'button', class: 'button' }, 'Refresh');
+    refresh.addEventListener('click', () => void load(true));
     main.replaceChildren(
       h('section', { class: 'screen admin', 'aria-labelledby': 'admin-title' },
         h('h1', { id: 'admin-title', tabindex: '-1' }, 'Admin'),
+        h('p', {}, refresh),
         h('h2', {}, `People (${numText(users.length)})`),
         peopleTable(users),
         ...statsPart(stats),

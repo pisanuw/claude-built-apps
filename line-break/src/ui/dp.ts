@@ -51,10 +51,11 @@ export function renderDpPanel(level: Level, deps: DpDeps): HTMLElement {
       h('thead', {}, h('tr', {},
         h('th', { scope: 'col' }, 'Position'),
         h('th', { scope: 'col' }, 'Word'),
-        ...(w3 ? [h('th', { scope: 'col' }, 'Fitness'), h('th', { scope: 'col' }, 'Hyphen')] : []),
         h('th', { scope: 'col' }, 'Best total'),
+        h('th', { scope: 'col' }, 'On the best path'),
         h('th', { scope: 'col' }, 'From'),
-        h('th', { scope: 'col' }, 'On the best path'))),
+        // World 3's two columns last, so a phone shows the position, its word, its total and the path first (M4-O1).
+        ...(w3 ? [h('th', { scope: 'col' }, 'Fitness'), h('th', { scope: 'col' }, 'Hyphen')] : []))),
       tbody,
     ),
   );
@@ -78,10 +79,10 @@ export function renderDpPanel(level: Level, deps: DpDeps): HTMLElement {
     return h('tr', { class: r.onPath ? 'on-path' : '', 'data-k': String(r.position), 'data-id': idOf(r) },
       h('td', {}, r.position === n ? `${n} (end)` : String(r.position)),
       h('td', {}, w3 ? lineText(s, r.position - 1, r.position) : s.words[r.position - 1]),
-      ...(w3 ? [h('td', {}, r.fitness ?? ''), h('td', {}, r.hyphen ? 'yes' : 'no')] : []),
       h('td', { class: 'num' }, deps.fmt(r.total)),
-      h('td', {}, r.from === 0 ? '0 (start)' : w3 ? `${r.from} (${r.fromFitness})` : String(r.from)),
       h('td', {}, r.onPath ? h('span', {}, h('span', { 'aria-hidden': 'true' }, '★ '), 'yes') : 'no'),
+      h('td', {}, r.from === 0 ? '0 (start)' : w3 ? `${r.from} (${r.fromFitness})` : String(r.from)),
+      ...(w3 ? [h('td', {}, r.fitness ?? ''), h('td', {}, r.hyphen ? 'yes' : 'no')] : []),
     );
   }
 

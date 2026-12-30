@@ -171,8 +171,8 @@ describe('AC-46, AC-47: "Show how it was found"', () => {
         r.position === B1.words.length ? `${r.position} (end)` : String(r.position),
         B1.words[r.position - 1],
         numText(r.total),
-        r.from === 0 ? '0 (start)' : String(r.from),
         r.onPath ? '★ yes' : 'no',
+        r.from === 0 ? '0 (start)' : String(r.from),
       ]);
     });
     expect(document.querySelector('.dp-path')?.textContent).toContain(`total ${numText(SOL.optimum.total)}`);

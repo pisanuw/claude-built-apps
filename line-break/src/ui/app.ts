@@ -23,12 +23,13 @@ import { ClassKeeper } from '../lib/class-store';
 import { httpClassApi, type ClassApi } from '../lib/class-api';
 import type { TeachApi } from '../lib/teach-api';
 import { Sound } from '../lib/sound';
+import { storedSignIn } from '../lib/stored-session';
 import { mountClass, mountClassBar } from './class';
 import { h } from './dom';
 import { renderHome } from './home';
 import { mountLevel } from './level';
 import { renderAbout } from './about';
-import { mountMe } from './me';
+import { io as pageIo, mountMe } from './me';
 import { mountAdmin } from './admin';
 
 export interface Ctx {
@@ -62,6 +63,11 @@ export interface Ctx {
   readonly sound: Sound;
   /** Random numbers for the offered nicknames. */
   readonly random: () => number;
+  /**
+   * The user id of a sign-in session this browser keeps, read from storage, or null. While the page shows nobody, a
+   * kept session means that person's sign-in could not be checked at this load (R6.3-1, M3-D2).
+   */
+  readonly storedSignIn: () => string | null;
 }
 
 export interface CtxDeps {
@@ -80,6 +86,7 @@ export interface CtxDeps {
   teach?: TeachApi | null;
   sound?: Sound;
   random?: () => number;
+  storedSignIn?: () => string | null;
 }
 
 /** `store` is the signed-out copy; each signed-in person's copy is `storeFor(userId)`. */
@@ -96,8 +103,10 @@ export function makeCtx(store: Store, deps: CtxDeps = {}): Ctx {
   });
   // Made before the app listens to the cloud, so a change of person reaches the rule's copies before any screen draws.
   const rules = new RuleKeeper(storage, cloud, deps.rules ?? null);
-  const classes = new ClassKeeper(storage, cloud, () => void device.renew());
+  const signedInHere = deps.storedSignIn ?? storedSignIn(storage);
+  const classes = new ClassKeeper(storage, cloud, () => void device.renew(), signedInHere);
   const ctx: Ctx = {
+    storedSignIn: signedInHere,
     rules,
     classes,
     classApi: deps.classApi ?? httpClassApi(),
@@ -255,6 +264,16 @@ const TITLES: Record<Route['name'], string> = {
   notfound: 'Not here · Line Break',
 };
 
+/**
+ * Until the sign-in state is known every screen but the static home says "Loading" (R3.1-2). That normally takes a
+ * moment; with a kept session whose refresh cannot reach the server (offline, the auth host down) the library retries
+ * for up to about half a minute (M3-D2). After LOADING_SLOW_MS, or at once when the browser says it is offline, the
+ * screen says why and offers "Try again" (AC-77).
+ */
+export const LOADING_SLOW_MS = 8_000;
+export const LOADING_SLOW =
+  'Still checking your sign-in. The connection may be down: the game opens as soon as the check ends, and your progress in this browser is kept.';
+
 export const NOT_SAVED = 'Not saved to your account yet.';
 export const SAVING = 'Saving to your account.';
 
@@ -303,10 +322,25 @@ export function mountApp(main: HTMLElement, ctx: Ctx, win: Window = window): App
   let drawn = false;
   /** Whose copy the screen shows: undefined until the sign-in state is known, null for nobody. */
   let shown: string | null | undefined;
+  let slowTimer: ReturnType<typeof setTimeout> | null = null;
+  const stopSlow = () => {
+    if (slowTimer !== null) clearTimeout(slowTimer);
+    slowTimer = null;
+  };
+  /** The loading screen's second sentence and its way on (M3-D2, AC-77). */
+  const showSlow = () => {
+    slowTimer = null;
+    if (cloud.isKnown() || main.querySelector('.loading-slow')) return;
+    const again = h('button', { type: 'button', class: 'button' }, 'Try again');
+    again.addEventListener('click', () => pageIo.reload());
+    const box = h('div', { class: 'note loading-slow', role: 'status' }, h('p', {}, LOADING_SLOW), again);
+    (main.querySelector('section') ?? main).append(box);
+  };
   const draw = (focus = true) => {
     current = parseRoute(win.location.hash);
     screen?.destroy();
     screen = null;
+    stopSlow();
     // Until the sign-in state is known, nothing is drawn from a copy, written or tracked (R3.1-2, D-82): a signed-in
     // player's first draw would otherwise come from the signed-out copy. The static first screen stays on the home
     // route; any other route says "Loading".
@@ -314,6 +348,8 @@ export function mountApp(main: HTMLElement, ctx: Ctx, win: Window = window): App
       win.document.title = current.name === 'level' ? `${levelById(current.id)?.title ?? 'Level'} · Line Break` : TITLES[current.name];
       if (current.name !== 'home' || !main.querySelector('h1'))
         main.replaceChildren(h('section', { class: 'screen loading', 'aria-labelledby': 'loading-title' }, h('h1', { id: 'loading-title', tabindex: '-1' }, 'Loading'), h('p', { role: 'status' }, 'Loading')));
+      if (win.navigator?.onLine === false) showSlow();
+      else slowTimer = setTimeout(showSlow, LOADING_SLOW_MS);
       return;
     }
     drawn = true;
@@ -391,6 +427,7 @@ export function mountApp(main: HTMLElement, ctx: Ctx, win: Window = window): App
     route: () => current,
     destroy: () => {
       off();
+      stopSlow();
       win.removeEventListener('hashchange', onHash);
       win.removeEventListener('storage', onStorage);
       screen?.destroy();

@@ -21,7 +21,7 @@ import { score } from '../core/model';
 import { betterThan, binsOf, type Bin, type ScoreCount } from '../core/histogram';
 import { idOfKey, LEVEL_KEY_PATTERN } from '../core/key';
 import { levelById, solutionOf, type Level } from '../levels';
-import { isCurrentSetKey, isSetKey, placeOf, SET_FIELDS, SET_MAX_ROWS, setHistogramOf, setTotal, type RecordSetResult, type SetAnswersResult, type SetHistogram, type SetPostAnswer } from './sets';
+import { isCurrentSetKey, isSetKey, placeOf, SET_FIELDS, SET_MAX_ROWS, setHistogramOf, setTotal, trimResults, type RecordSetResult, type SetAnswersResult, type SetHistogram, type SetPostAnswer } from './sets';
 import { LIMITS } from '../core/limits';
 import { CLASS_CODE, classOutcome, classPartOf, type ClassCode, type ClassPart, type RecordClassResult } from './classes';
 
@@ -265,7 +265,8 @@ async function postSet(raw: Record<string, unknown>, fields: string[], cls: Clas
   const h = await setHistogram(store, key as string);
   const mine = { total, steps };
   const out: SetPostAnswer = {
-    ...h,
+    // Only the bests the page uses: the optimal ones and those at this total (R5.1-11).
+    ...trimResults(h, total),
     recorded,
     ...(code ? { code } : {}),
     score: total,
@@ -279,14 +280,18 @@ async function postSet(raw: Record<string, unknown>, fields: string[], cls: Clas
 
 /** `GET /api/answers?level=<key>`, and with `&class=<code>` the class's histogram too (AC-70). */
 export async function getAnswers(query: URLSearchParams, store: AnswerStore): Promise<AnswersOutcome> {
-  const extra = [...query.keys()].filter((k) => k !== 'level' && k !== 'class');
-  if (extra.length || query.getAll('level').length !== 1 || query.getAll('class').length > 1) return bad('fields');
+  const extra = [...query.keys()].filter((k) => k !== 'level' && k !== 'class' && k !== 'best');
+  if (extra.length || query.getAll('level').length !== 1 || query.getAll('class').length > 1 || query.getAll('best').length > 1) return bad('fields');
   const code = query.get('class');
   if (code !== null && !CLASS_CODE.test(code)) return bad('bad_class');
+  // World 4 only: the total of this device's recorded best, whose place the page shows without posting (R5.1-11).
+  const bestText = query.get('best');
+  if (bestText !== null && !/^[0-9]{1,15}$/.test(bestText)) return bad('bad_best');
   const asked = query.get('level');
+  if (bestText !== null && !isSetKey(asked)) return bad('fields');
   if (isSetKey(asked)) {
     if (!isCurrentSetKey(asked)) return { status: 409, body: { error: 'level_changed' } };
-    const h = await setHistogram(store, asked);
+    const h = trimResults(await setHistogram(store, asked), bestText === null ? null : Number(bestText));
     if (code === null) return { status: 200, body: h };
     const c = await classSetHistogram(store, code, asked);
     return { status: 200, body: { ...h, class: c, ...(c ? {} : { class_code: 'not_found' as const }) } };

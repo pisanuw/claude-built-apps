@@ -999,6 +999,12 @@ describe('AC-53: #/me', () => {
     control('Yes, delete my data').click();
     await flush();
     expect(text()).toContain(ME_TEXT.deleteFailed);
+    // R3.F2-1: a refusal of an expired sign-in (D-99) comes from a server that answered, so the words name no cause.
+    for (const t of [ME_TEXT.deleteFailed, ME_TEXT.downloadFailed]) {
+      expect(t).not.toMatch(/did not answer|database|server|connection/);
+      expect(t).toMatch(/Try again\.$/);
+    }
+    expect(ME_TEXT.deleteFailed).toContain('Nothing was deleted.');
     expect(server.rowsOf(A.id)).toHaveLength(2);
     server.fail.delete('delete');
     const deviceBefore = storage.map.get(DEVICE_KEY);

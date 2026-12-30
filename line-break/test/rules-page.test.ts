@@ -283,20 +283,20 @@ describe('AC-66: Run, the table, Stop and the backstop', () => {
     expect(control('Reset to the starter').getAttribute('aria-disabled')).toBe('true');
     w.say({ type: 'start', index: 0 });
     expect(document.querySelector('.run-status')?.textContent).toBe('Running paragraph 1 of 10.');
-    expect(cell(1, 3)).toBe('Waiting');
+    expect(cell(1, 0)).toBe('Waiting');
     w.say({ type: 'done', index: 0, result: okResult(0, true, 41121), ms: 1 });
-    expect([cell(0, 0), cell(0, 1), cell(0, 2), cell(0, 3)]).toEqual([RULE_PARAGRAPHS[0].optimum.toLocaleString('en-US'), RULE_PARAGRAPHS[0].optimum.toLocaleString('en-US'), '41,121', '★ Optimal']);
+    expect([cell(0, 1), cell(0, 2), cell(0, 3), cell(0, 0)]).toEqual([RULE_PARAGRAPHS[0].optimum.toLocaleString('en-US'), RULE_PARAGRAPHS[0].optimum.toLocaleString('en-US'), '41,121', '★ Optimal']);
     for (let i = 1; i < 10; i++) {
       w.say({ type: 'start', index: i });
       w.say({ type: 'done', index: i, result: i === 3 ? { ok: false, kind: 'not_allowed', message: 'Line 2 of the setting is overfull, so the setting is not allowed.', steps: 50, line: 2, answer: [1] } : okResult(i, i % 2 === 0, 10), ms: 1 });
     }
     w.say({ type: 'end' });
     expect(document.querySelector('.run-status')?.textContent).toBe('Done: 9 of 10 paragraphs allowed.');
-    expect(cell(1, 3)).toBe(`${(RULE_PARAGRAPHS[1].greedy - RULE_PARAGRAPHS[1].optimum).toLocaleString('en-US')} over the optimum`);
-    expect(cell(3, 3)).toBe('Line 2 of the setting is overfull, so the setting is not allowed.');
-    expect(cell(3, 0)).toBe('—');
+    expect(cell(1, 0)).toBe(`${(RULE_PARAGRAPHS[1].greedy - RULE_PARAGRAPHS[1].optimum).toLocaleString('en-US')} over the optimum`);
+    expect(cell(3, 0)).toBe('Line 2 of the setting is overfull, so the setting is not allowed.');
+    expect(cell(3, 1)).toBe('—');
     const foot = all('table.results tfoot td').map((c) => c.textContent);
-    expect(foot).toEqual(['—', SET_OPTIMUM.toLocaleString('en-US'), (41121 + 50 + 8 * 10).toLocaleString('en-US'), '9 of 10 allowed']);
+    expect(foot).toEqual(['9 of 10 allowed', '—', SET_OPTIMUM.toLocaleString('en-US'), (41121 + 50 + 8 * 10).toLocaleString('en-US')]);
     expect(control('Submit').getAttribute('aria-disabled')).toBe('true');
     expect((control('Run') as HTMLButtonElement).hidden).toBe(false);
     expect(w.terminated).toBe(true);
@@ -328,7 +328,7 @@ describe('AC-66: Run, the table, Stop and the backstop', () => {
     control('Stop').click();
     expect(w.terminated).toBe(true);
     expect(document.querySelector('.run-status')?.textContent).toBe('Stopped.');
-    expect(cell(0, 3)).toBe('★ Optimal');
+    expect(cell(0, 0)).toBe('★ Optimal');
     expect(all('table.results tbody td.result').slice(1).map((c) => c.textContent)).toEqual(Array(9).fill('Not run'));
     expect(control('Submit').getAttribute('aria-disabled')).toBe('true');
     expect(document.activeElement).toBe(control('Run'));
@@ -347,9 +347,9 @@ describe('AC-66: Run, the table, Stop and the backstop', () => {
     clock.advance(1);
     expect(w.terminated).toBe(true);
     expect(document.querySelector('.run-status')?.textContent).toBe('The run was stopped on this device: paragraph 2 took more than 10 seconds.');
-    expect(cell(1, 3)).toBe(RULES_TEXT.stoppedHere);
-    expect([cell(1, 0), cell(1, 2)]).toEqual(['—', '—']);
-    expect(cell(2, 3)).toBe('Not run');
+    expect(cell(1, 0)).toBe(RULES_TEXT.stoppedHere);
+    expect([cell(1, 1), cell(1, 3)]).toEqual(['—', '—']);
+    expect(cell(2, 0)).toBe('Not run');
   });
 
   it('the worker’s own syntax refusal and a fault are said', async () => {
@@ -362,7 +362,7 @@ describe('AC-66: Run, the table, Stop and the backstop', () => {
     workers[1].say({ type: 'start', index: 0 });
     workers[1].fail();
     expect(document.querySelector('.run-status')?.textContent).toBe(RULES_TEXT.fault);
-    expect(cell(0, 3)).toBe(RULES_TEXT.fault);
+    expect(cell(0, 0)).toBe(RULES_TEXT.fault);
     // A second press while a run is going starts nothing.
     control('Run').click();
     control('Run').click();
@@ -565,6 +565,8 @@ describe('AC-67: Submit', () => {
     await flush();
     expect(api.submits).toHaveLength(1);
     expect(api.setGets).toEqual([SET_KEY]);
+    // The read names the recorded best's total, so the answer holds the bests its place needs (R5.1-11).
+    expect(api.setGetBests).toEqual([SET_OPTIMUM]);
     expect(document.querySelector('.submit-view')?.textContent).toContain(`${RULES_TEXT.notBetter} Your recorded best: ${SET_OPTIMUM.toLocaleString('en-US')} demerits in 10,000 steps.`);
     expect(document.querySelector('.set-histogram .hist-drawn')?.textContent).toBe('Drawn from the newest 5 results.');
     // A worse result: not posted either.

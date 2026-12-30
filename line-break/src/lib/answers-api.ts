@@ -58,7 +58,8 @@ export interface AnswersApi {
   get(levelKey: string, classCode?: string): Promise<ApiResult<LevelReply>>;
   /** World 4: a submission, and the set key's histogram. */
   submitSet(body: SetSubmissionBody, cls?: ClassFields): Promise<ApiResult<SetPostAnswer>>;
-  getSet(setKey: string, classCode?: string): Promise<ApiResult<SetHistogram>>;
+  /** `best`: the total of this device's recorded best, so that the answer holds what its place needs (R5.1-11). */
+  getSet(setKey: string, classCode?: string, best?: number): Promise<ApiResult<SetHistogram>>;
 }
 
 export const API_TIMEOUT_MS = 10_000;
@@ -85,6 +86,6 @@ export function httpAnswersApi(f: typeof fetch = (...a) => fetch(...a), timeoutM
     post: (body, cls) => send<PostAnswer>('/api/answers', { method: 'POST', headers: { 'content-type': 'application/json' }, body: firstAnswerJson(body, cls) }),
     get: (levelKey, classCode) => send<LevelReply>(`/api/answers?level=${encodeURIComponent(levelKey)}${classQuery(classCode)}`, { method: 'GET' }),
     submitSet: (body, cls) => send<SetPostAnswer>('/api/answers', { method: 'POST', headers: { 'content-type': 'application/json' }, body: setSubmissionJson(body, cls) }),
-    getSet: (setKey, classCode) => send<SetHistogram>(`/api/answers?level=${encodeURIComponent(setKey)}${classQuery(classCode)}`, { method: 'GET' }),
+    getSet: (setKey, classCode, best) => send<SetHistogram>(`/api/answers?level=${encodeURIComponent(setKey)}${classQuery(classCode)}${best === undefined ? '' : `&best=${best}`}`, { method: 'GET' }),
   };
 }

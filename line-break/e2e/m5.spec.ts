@@ -107,14 +107,14 @@ test('AC-66: Run sets the ten paragraphs in a worker; the table shows demerits, 
     const r = expected[i];
     if (!r.ok) throw new Error('the starter is allowed');
     const cells = rows.nth(i).locator('td');
-    await expect(cells.nth(0)).toHaveText(r.total.toLocaleString('en-US'));
-    await expect(cells.nth(1)).toHaveText(RULE_PARAGRAPHS[i].optimum.toLocaleString('en-US'));
-    await expect(cells.nth(2)).toHaveText(r.steps.toLocaleString('en-US'));
-    await expect(cells.nth(3)).toHaveText(r.total === RULE_PARAGRAPHS[i].optimum ? '★ Optimal' : `${(r.total - RULE_PARAGRAPHS[i].optimum).toLocaleString('en-US')} over the optimum`);
+    await expect(cells.nth(1)).toHaveText(r.total.toLocaleString('en-US'));
+    await expect(cells.nth(2)).toHaveText(RULE_PARAGRAPHS[i].optimum.toLocaleString('en-US'));
+    await expect(cells.nth(3)).toHaveText(r.steps.toLocaleString('en-US'));
+    await expect(cells.nth(0)).toHaveText(r.total === RULE_PARAGRAPHS[i].optimum ? '★ Optimal' : `${(r.total - RULE_PARAGRAPHS[i].optimum).toLocaleString('en-US')} over the optimum`);
   }
   const total = expected.reduce((s, r) => s + (r.ok ? r.total : 0), 0);
-  await expect(page.locator('table.results tfoot td').first()).toHaveText(total.toLocaleString('en-US'));
-  await expect(page.locator('table.results tfoot td').nth(1)).toHaveText(SET_OPTIMUM.toLocaleString('en-US'));
+  await expect(page.locator('table.results tfoot td').nth(1)).toHaveText(total.toLocaleString('en-US'));
+  await expect(page.locator('table.results tfoot td').nth(2)).toHaveText(SET_OPTIMUM.toLocaleString('en-US'));
   // A row: the paragraph set by the rule beside the optimal setting.
   await page.getByRole('button', { name: '7. The family of Dashwood' }).click();
   await expect(page.getByRole('heading', { level: 3, name: '7. The family of Dashwood' })).toBeFocused();

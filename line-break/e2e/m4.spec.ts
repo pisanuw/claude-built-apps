@@ -179,7 +179,7 @@ test('AC-59: a World 3 reveal shows its histogram and mark, the table steps by k
   const show = page.getByRole('button', { name: 'Show how it was found' });
   await show.focus();
   await page.keyboard.press('Enter');
-  await expect(page.locator('.dp-table thead th')).toHaveText(['Position', 'Word', 'Fitness', 'Hyphen', 'Best total', 'From', 'On the best path']);
+  await expect(page.locator('.dp-table thead th')).toHaveText(['Position', 'Word', 'Best total', 'On the best path', 'From', 'Fitness', 'Hyphen']);
   await page.getByRole('button', { name: 'Step ▶' }).focus();
   await page.keyboard.press('Enter');
   await expect(page.locator('.dp-status')).toHaveText(/^Row 1 of \d+$/);

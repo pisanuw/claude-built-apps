@@ -19,8 +19,12 @@ export const ME_TEXT = {
   cleared: 'This browser’s progress is cleared.',
   deleteWhat:
     'This deletes your progress on every level, your saved rule and your classes (with their members and their answers) from your account, and this browser’s copy. Your sign-in record (your email address, name, and when you first and last came) stays until you delete your account. It cannot be undone.',
-  deleteFailed: 'Your data could not be deleted: the database did not answer. Nothing was deleted. Try again.',
-  downloadFailed: 'Your data could not be downloaded: the database did not answer. Try again.',
+  // No cause is named: an expired sign-in (D-99) is refused by a server that did answer (R3.F2-1).
+  deleteFailed: 'Your data could not be deleted. Nothing was deleted. Try again.',
+  downloadFailed: 'Your data could not be downloaded. Try again.',
+  /** Signed out on the page, but this browser still keeps a sign-in session it could not check (M3-D2). */
+  unchecked:
+    'Your sign-in could not be checked just now (the connection may be down), so this page shows what this browser keeps for nobody signed in. Your account and its progress are safe. Try again once you are back online.',
   loading: 'Loading your progress from your account.',
   nothing: 'Nothing solved yet.',
 } as const;
@@ -37,6 +41,8 @@ export const classKeptDone = (name: string): string => `Your class ${name} is ke
 export const classKeptAskDelete = (name: string): string =>
   `Your class ${name} is kept on this browser, with your nickname and your first settings there, unless it is one of your own classes, which are deleted; to leave it, use “Leave class” at the top of the page.`;
 export const classDeletedDone = (name: string): string => `Your class ${name} was one of yours, so it was deleted, and this browser has forgotten it.`;
+/** The check could not be made (offline, the database down): what may have happened, and the way to clear it (R6.3-2). */
+export const classUnknownDone = (name: string): string => `If ${name} was one of your own classes, it was deleted; “Leave class” at the top of the page clears it from this browser.`;
 
 const plural = (n: number, one: string, many: string, none: string) => (n === 0 ? none : n === 1 ? `1 ${one}` : `${numText(n)} ${many}`);
 
@@ -54,6 +60,10 @@ export const io = {
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  },
+  /** "Try again" when the sign-in could not be checked: the page loads again and asks once more. */
+  reload(): void {
+    window.location.reload();
   },
 };
 
@@ -161,6 +171,11 @@ export function mountMe(main: HTMLElement, ctx: Ctx): Screen {
       message.textContent = text;
     };
     showHere = here;
+    if (ctx.storedSignIn()) {
+      const again = h('button', { type: 'button', class: 'button' }, 'Try again');
+      again.addEventListener('click', () => io.reload());
+      section.append(h('div', { class: 'note unchecked', role: 'status' }, h('p', {}, ME_TEXT.unchecked), again));
+    }
     section.append(
       h('p', {}, ME_TEXT.signedOut, ' ', ME_TEXT.signInToKeep),
       listSlot,
@@ -219,16 +234,22 @@ export function mountMe(main: HTMLElement, ctx: Ctx): Screen {
           // When classes were deleted, the class joined here may have been one of them: asked, and forgotten if gone
           // (M6-O2). Not reached (offline, preview): kept, and the next class answer's `not_member` forgets it.
           const note = ctx.classes.current();
-          let gone = false;
+          // 'kept': the class answered; 'gone': it is not there; 'unknown': no answer (offline, the database down).
+          let fate: 'kept' | 'gone' | 'unknown' = 'kept';
           if (note && counts.classes > 0) {
             const r = await ctx.classApi.info(note.code);
-            gone = r.kind === 'error' && r.code === 'not_found';
-            if (gone) ctx.classes.forget(note.code);
+            fate = r.kind === 'ok' ? 'kept' : r.kind === 'error' && r.code === 'not_found' ? 'gone' : r.kind === 'error' ? 'kept' : 'unknown';
+            if (fate === 'gone') ctx.classes.forget(note.code);
           }
           if (destroyed) return;
           busy(false);
           done();
-          message.textContent = note && gone ? `${deletedText(counts)} ${classDeletedDone(note.name)}` : withClass(deletedText(counts), classKeptDone);
+          message.textContent =
+            note && fate === 'gone'
+              ? `${deletedText(counts)} ${classDeletedDone(note.name)}`
+              : note && fate === 'unknown'
+                ? `${deletedText(counts)} ${classUnknownDone(note.name)}`
+                : withClass(deletedText(counts), classKeptDone);
         },
         () => {
           if (destroyed) return;

@@ -32,15 +32,18 @@ export class FakeApi implements AnswersApi {
   submitClasses: (ClassFields | undefined)[] = [];
   setGets: string[] = [];
   setGetClasses: (string | undefined)[] = [];
+  /** The recorded best's total each World 4 read named (R5.1-11). */
+  setGetBests: (number | undefined)[] = [];
   autoSet: { post?: ApiResult<SetPostAnswer>; get?: ApiResult<SetHistogram> } | null = null;
   submitSet(body: SetSubmissionBody, cls?: ClassFields): Promise<ApiResult<SetPostAnswer>> {
     this.submits.push(body);
     this.submitClasses.push(cls);
     return this.next(this.autoSet?.post);
   }
-  getSet(key: string, classCode?: string): Promise<ApiResult<SetHistogram>> {
+  getSet(key: string, classCode?: string, best?: number): Promise<ApiResult<SetHistogram>> {
     this.setGets.push(key);
     this.setGetClasses.push(classCode);
+    this.setGetBests.push(best);
     return this.next(this.autoSet?.get);
   }
   private next<T>(auto: ApiResult<T> | undefined): Promise<ApiResult<T>> {

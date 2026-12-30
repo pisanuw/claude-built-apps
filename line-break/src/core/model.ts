@@ -61,6 +61,22 @@ export function wordAround(s: Scoring, i: number): string {
   return s.words.slice(a, b).join('');
 }
 
+const isLetter = (c: string) => /\p{L}/u.test(c);
+
+/**
+ * A word or a part without the punctuation before and after its letters (R4.1-3), for the hyphen-point announcements:
+ * "“Whenever," is read as "Whenever". `keepEnd` keeps the end as it is (a part that ends in its hyphen). Two index
+ * walks, so a long run of marks costs its length once.
+ */
+export function bareWord(text: string, keepEnd = false): string {
+  const chars = [...text];
+  let a = 0;
+  let b = chars.length;
+  while (a < b && !isLetter(chars[a])) a++;
+  if (!keepEnd) while (b > a && !isLetter(chars[b - 1])) b--;
+  return a < b ? chars.slice(a, b).join('') : text;
+}
+
 /** The line from `from` to `to`; in World 3 its terms are counted after a line of class `prev` (decent by default). */
 export const lineOf = (s: Scoring, from: number, to: number, index: number, prev: Fitness = 'decent'): AnyLine =>
   isPenalties(s) ? pen.lineOf(s, from, to, index, prev) : isBadness(s) ? bad.lineOf(s, from, to, index) : mono.lineOf(s, from, to, index);

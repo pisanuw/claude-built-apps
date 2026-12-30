@@ -115,6 +115,8 @@ export class ClassKeeper {
     private readonly storage: () => Storage | null,
     cloud: Cloud,
     private readonly renew: () => void = () => undefined,
+    /** The user id of a sign-in session kept in this browser that the page could not read (src/lib/stored-session.ts). */
+    private readonly storedSignIn: () => string | null = () => null,
   ) {
     cloud.on((e) => {
       if (e === 'person') this.onPerson(cloud.person()?.id ?? null);
@@ -126,9 +128,12 @@ export class ClassKeeper {
   /**
    * Before a join: when this browser holds another person's class note, the device id is renewed, so the member hash
    * made from it is not that person's (R6.2-1). The note itself stays: if their session comes back, so does their class.
+   * A note of the person whose session this browser still keeps, unread at this load, is not another person's: that
+   * person is the one at the screen, and their join keeps their own member (R6.3-1).
    */
   renewBeforeJoin(): void {
-    if (this.personKeys().some((k) => k !== classKey(this.person))) this.renew();
+    const kept = this.person ? null : this.storedSignIn();
+    if (this.personKeys().some((k) => k !== classKey(this.person) && (kept === null || k !== classKey(kept)))) this.renew();
   }
 
   // ---- storage, with the page's own copy while storage cannot be used ---------------------------------------------
