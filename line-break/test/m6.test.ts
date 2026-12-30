@@ -462,7 +462,8 @@ describe('AC-70: the reveal in a class', () => {
     // About says the same (R6.1-1), and what a session ending unseen leaves (R6.1-2).
     expect(STORED.browser).toContain('“Clear it” and “Delete my data” leave it');
     expect(STORED.classNote).toContain('“Clear it” and “Delete my data” on Your progress leave it, and you stay in the class');
-    expect(STORED.classNote).toContain('then it is forgotten, and this browser gets a new device id');
+    expect(STORED.classNote).toContain('someone else signs in here (then it is forgotten, and this browser gets a new device id)');
+    expect(STORED.classNote).toContain('a class joined here while nobody is signed in meanwhile gets a new device id first');
     // The nearest case: no class, and the words name none.
     page?.app.destroy();
     page = mount('#/me');
@@ -495,54 +496,104 @@ describe('AC-70: the reveal in a class', () => {
     expect(storage.map.get(classKey(ANN.id))).toBe(note);
   });
 
-  it('R6.1-2: another person’s class note left by a session that ended unseen is dropped, with a new device id, so the next person joins as their own member', async () => {
-    const storage = new FakeStorage();
-    let ids = 0;
-    const device = () => localDevice(() => storage as unknown as Storage, () => (++ids).toString(16).padStart(32, '0'));
-    const classes = new FakeClasses();
-    const server = new FakeServer();
-    const open = (first: typeof ANN | null) => {
-      const holder: { p: Page | null } = { p: null };
-      const p = mount(`#/class/${CODE}`, storage, new FakeApi(), device(), { account: server.as(() => holder.p?.ctx.cloud.person()?.id ?? null), classApi: classes, random: seq(0.5 / 64, 0.5 / 64) });
-      holder.p = p;
-      page = p;
-      p.ctx.cloud.setPerson(first);
-      return p;
-    };
-    // Page 1: Ann signs in and joins. Her session then ends with no page open: her note stays in storage.
-    open(ANN);
-    await settle();
-    control('Join').click();
-    await settle();
-    const annHash = [...classes.members.keys()][0];
-    page?.app.destroy();
-    expect(storage.map.has(classKey(ANN.id))).toBe(true);
-    // Page 2: the first state is nobody; then Bob signs in and joins.
-    const p2 = open(null);
-    expect(storage.map.has(classKey(ANN.id))).toBe(false);
-    p2.ctx.cloud.setPerson(BOB);
-    go(`#/class/${CODE}`);
-    await settle();
-    control('Join').click();
-    await settle();
-    expect(classes.members.size).toBe(2);
-    expect(memberHash(p2.ctx.device.id(), CODE)).not.toBe(annHash);
-    // Another form: Bob is the page's first state (no nobody before); Ann's note is dropped as well.
-    page?.app.destroy();
-    storage.map.set(classKey(ANN.id), JSON.stringify({ code: CODE, name: 'Period 3', adjective: 0, noun: 0, hash: annHash, levels: {} }));
-    const idBefore = localDevice(() => storage as unknown as Storage, () => 'x'.repeat(32)).id();
-    const p3 = open(BOB);
-    expect(storage.map.has(classKey(ANN.id))).toBe(false);
-    expect(p3.ctx.device.id()).not.toBe(idBefore);
-    // The nearest case: Ann's own note when Ann signs in again is kept, and the id is not renewed.
-    page?.app.destroy();
-    storage.map.clear();
-    storage.map.set(classKey(ANN.id), JSON.stringify({ code: CODE, name: 'Period 3', adjective: 0, noun: 0, hash: annHash, levels: {} }));
-    const p4 = open(ANN);
-    const id4 = p4.ctx.device.id();
-    p4.ctx.cloud.setPerson(ANN);
-    expect(storage.map.has(classKey(ANN.id))).toBe(true);
-    expect(p4.ctx.device.id()).toBe(id4);
+  describe('R6.1-2 and R6.2-1: a session that ended unseen, and one that could not be read at this load', () => {
+    const NOTE_OF = (hash: string) => JSON.stringify({ code: CODE, name: 'Period 3', adjective: 0, noun: 0, hash, levels: {} });
+    function browser() {
+      const storage = new FakeStorage();
+      let ids = 0;
+      const classes = new FakeClasses();
+      const server = new FakeServer();
+      const pages: Page[] = [];
+      const open = (first: typeof ANN | null, hash = `#/class/${CODE}`) => {
+        const holder: { p: Page | null } = { p: null };
+        const device = localDevice(() => storage as unknown as Storage, () => (++ids).toString(16).padStart(32, '0'));
+        const p = mount(hash, storage, new FakeApi(), device, { account: server.as(() => holder.p?.ctx.cloud.person()?.id ?? null), classApi: classes, random: seq(0.5 / 64, 0.5 / 64) });
+        holder.p = p;
+        page = p;
+        pages.push(p);
+        p.ctx.cloud.setPerson(first);
+        return p;
+      };
+      const join = async () => {
+        await settle();
+        control('Join').click();
+        await settle();
+      };
+      return { storage, classes, open, join, pages };
+    }
+
+    it('R6.2-1: a signed-in member whose session cannot be read at a load (nobody first, then the same person) keeps the class and the device id', async () => {
+      const b = browser();
+      b.open(ANN);
+      await b.join();
+      const note = b.storage.map.get(classKey(ANN.id));
+      page?.app.destroy();
+      // The next load: the refresh fails, so the first state is nobody; later it works, and Ann is back.
+      const p2 = b.open(null, '#/');
+      const id = p2.ctx.device.id();
+      expect(b.storage.map.get(classKey(ANN.id))).toBe(note);
+      p2.ctx.cloud.setPerson(ANN);
+      expect(b.storage.map.get(classKey(ANN.id))).toBe(note);
+      expect(p2.ctx.device.id()).toBe(id);
+      expect(bar().textContent).toContain('In class Period 3');
+      go(`#/class/${CODE}`);
+      await settle();
+      expect(document.body.textContent).not.toContain('Join the class');
+      expect(b.classes.members.size).toBe(1);
+    });
+
+    it('R6.2-1, the second-tab form: a tab that loads with the session unreadable leaves the signed-in tab’s class alone', async () => {
+      const b = browser();
+      const tab1 = b.open(ANN);
+      await b.join();
+      const note = b.storage.map.get(classKey(ANN.id));
+      // Tab 2, on the same storage, starts at nobody; tab 1 hears the storage event.
+      const tab2 = b.open(null, '#/');
+      tab1.ctx.classes.changed();
+      expect(b.storage.map.get(classKey(ANN.id))).toBe(note);
+      expect(tab1.ctx.classes.current()?.code).toBe(CODE);
+      expect(tab2.ctx.classes.current()).toBeNull();
+      tab2.app.destroy();
+    });
+
+    it('R6.1-2: after a real unseen end, Bob signing in removes Ann’s note with a new id, and joins as his own member', async () => {
+      const b = browser();
+      b.open(ANN);
+      await b.join();
+      const annHash = [...b.classes.members.keys()][0];
+      page?.app.destroy();
+      const p2 = b.open(null);
+      p2.ctx.cloud.setPerson(BOB);
+      expect(b.storage.map.has(classKey(ANN.id))).toBe(false);
+      go(`#/class/${CODE}`);
+      await b.join();
+      expect(b.classes.members.size).toBe(2);
+      expect(memberHash(p2.ctx.device.id(), CODE)).not.toBe(annHash);
+      // Another form: Bob as the page's first state.
+      page?.app.destroy();
+      b.storage.map.set(classKey(ANN.id), NOTE_OF(annHash));
+      const before = localDevice(() => b.storage as unknown as Storage, () => 'x'.repeat(32)).id();
+      const p3 = b.open(BOB);
+      expect(b.storage.map.has(classKey(ANN.id))).toBe(false);
+      expect(p3.ctx.device.id()).not.toBe(before);
+    });
+
+    it('R6.2-1: a signed-out visitor after a real unseen end joins with a hash that is not the stale one; the note stays', async () => {
+      const b = browser();
+      b.open(ANN);
+      await b.join();
+      const annHash = [...b.classes.members.keys()][0];
+      const note = b.storage.map.get(classKey(ANN.id));
+      page?.app.destroy();
+      const p2 = b.open(null);
+      await b.join();
+      expect(b.classes.members.size).toBe(2);
+      const visitorHash = [...b.classes.members.keys()][1];
+      expect(visitorHash).not.toBe(annHash);
+      expect(visitorHash).toBe(memberHash(p2.ctx.device.id(), CODE));
+      expect(b.storage.map.get(classKey(ANN.id))).toBe(note);
+      expect(bar().textContent).toContain('In class Period 3');
+    });
   });
 
   it('R6.1-5: storage that can be read but not written still keeps the first class answer for the page, and sends it for the class', async () => {

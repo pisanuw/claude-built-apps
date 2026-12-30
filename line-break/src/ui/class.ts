@@ -108,6 +108,8 @@ export function mountClass(main: HTMLElement, code: string, ctx: Ctx): Screen {
     button.setAttribute('aria-disabled', 'true');
     button.textContent = 'Joining';
     status.replaceChildren();
+    // Another person's class note on this browser: a new device id first, so this member is not theirs (R6.2-1).
+    ctx.classes.renewBeforeJoin();
     const hash = memberHash(ctx.device.id(), code);
     const tried: Pair[] = [];
     let done = false;

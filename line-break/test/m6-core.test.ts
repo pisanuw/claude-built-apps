@@ -208,28 +208,36 @@ describe('AC-69: the class this browser joined', () => {
     expect(k.first('w1-01.k')?.state).toBe('refused');
   });
 
-  it('R6.1-2: another person’s note found at the first state, or at a sign-in from nobody, is removed and the device id renewed; one’s own is kept', () => {
+  it('R6.1-2 and R6.2-1: a first state of nobody removes nothing; a sign-in of another person removes their note and renews the id; a join renews first while another’s note is held', () => {
     const storage = new MemStorage();
     const other = JSON.stringify({ ...NOTE, levels: {} });
     storage.setItem(classKey('A'), other);
     let renewed = 0;
     const c = fakeCloud();
     const k = new ClassKeeper(() => storage as unknown as Storage, c.cloud, () => void renewed++);
-    expect(renewed).toBe(0);
+    // Nobody at the first state: A's session may only be unreadable now (R6.2-1). Nothing is removed or renewed.
     c.nobody();
-    expect(storage.map.has(classKey('A'))).toBe(false);
+    expect(storage.map.get(classKey('A'))).toBe(other);
+    expect(renewed).toBe(0);
+    // A signed-out join while A's note is held: a new id first; the note stays.
+    k.renewBeforeJoin();
     expect(renewed).toBe(1);
-    storage.setItem(classKey('A'), other);
+    expect(storage.map.get(classKey('A'))).toBe(other);
+    // B signs in: A's note goes, with a new id (R6.1-2).
     c.set('B');
     expect(storage.map.has(classKey('A'))).toBe(false);
     expect(k.current()).toBeNull();
     expect(renewed).toBe(2);
-    // Nothing to remove: no renewal. A's own note at A's sign-in is kept.
+    // Nothing of anyone else's: a join renews nothing.
+    k.renewBeforeJoin();
+    expect(renewed).toBe(2);
+    // A's own note at A's sign-in is kept, with no renewal.
     c.set(null);
     storage.setItem(classKey('A'), other);
     const c2 = fakeCloud();
     let renewed2 = 0;
     const k2 = new ClassKeeper(() => storage as unknown as Storage, c2.cloud, () => void renewed2++);
+    c2.nobody();
     c2.set('A');
     expect(k2.current()?.code).toBe('abcdefgh');
     expect(renewed2).toBe(0);

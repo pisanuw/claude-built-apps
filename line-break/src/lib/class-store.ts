@@ -105,9 +105,11 @@ export class ClassKeeper {
   private readonly listeners = new Set<() => void>();
 
   /**
-   * `renew` gives this browser a new device id (the cloud's device). It is called when the keeper finds another
-   * person's class note left behind by a session that ended while no page saw it (R6.1-2, D-156): the note goes, and
-   * a new id means the next person's member hash for that class is not the person before's.
+   * `renew` gives this browser a new device id (the cloud's device). Another person's class note is left only by a
+   * session that ended while no page saw it, or by one that could not be read at this load (an expired token whose
+   * refresh failed, R6.2-1). So it is removed, with a new id, only when a different person signs in (R6.1-2, D-156,
+   * D-162); a first state of nobody removes nothing. A signed-out visitor who joins while such a note exists gets a new
+   * id first (`renewBeforeJoin`), so their member hash is not that person's.
    */
   constructor(
     private readonly storage: () => Storage | null,
@@ -116,11 +118,17 @@ export class ClassKeeper {
   ) {
     cloud.on((e) => {
       if (e === 'person') this.onPerson(cloud.person()?.id ?? null);
-      else if (e === 'known') this.dropOthers(null);
     });
     const now = cloud.person()?.id ?? null;
     if (now) this.onPerson(now);
-    else if (cloud.isKnown()) this.dropOthers(null);
+  }
+
+  /**
+   * Before a join: when this browser holds another person's class note, the device id is renewed, so the member hash
+   * made from it is not that person's (R6.2-1). The note itself stays: if their session comes back, so does their class.
+   */
+  renewBeforeJoin(): void {
+    if (this.personKeys().some((k) => k !== classKey(this.person))) this.renew();
   }
 
   // ---- storage, with the page's own copy while storage cannot be used ---------------------------------------------
