@@ -4,7 +4,7 @@ This is the rolling handoff for the PManager relay (the session-relay skill). Ea
 
 - **Written:** 30 December 2026, from the repositories at about 13:00 UTC (14:00 Barcelona), fact-checked by a subagent.
 - **By:** session_01JyJzMZFPdRxsaprTPuZ3kD ("PManager: Dec 29"), at the 12:56Z handover check. Condition (1) holds: 599,638 used tokens, over the owner's 500,000 mark. Lineage depth 1 of limit 8, so the next session is depth 2.
-- **The session start:** trig_013HN9TWJTnAvrD3jxAv4yeb fires at 13:52Z (14:52 Barcelona) and starts the next session.
+- **The session start:** trig_013HN9TWJTnAvrD3jxAv4yeb (moved since; Scheduling has the current ids) fired at 13:52Z (14:52 Barcelona) and started the next session, which took over at 13:54Z.
 
 ## 1. Goal
 
@@ -248,18 +248,19 @@ No decision is open with the owner. Owner actions:
 | Session start | 05:52 America/Los_Angeles; new sessions are titled "PManager: <Mon D>" |
 | Handoff marker | a commit on main titled `docs: the handoff of <D Month>` |
 | Merge rule | push to main after `node --test scripts/site-footer.test.mjs` passes |
-| Lineage | the next session is depth 2 of limit 8. Hand-start again after depth 7: a depth-8 session cannot create routines or sessions |
+| Lineage | the current session is depth 2 of limit 8. Hand-start again after depth 7: a depth-8 session cannot create routines or sessions |
 
 ### Scheduling
 - **Earlier sessions:** session_01JyJzMXY6RAmKb5w3vkqBjo ("PManager: Nov 18"); session_01JyJzMZdo2cwHjA4hcPLrcu ("Nov 19"); session_01JyJzMVBimGQPKqzrxuBkMX ("Nov 20"); session_01JyJzMUrEkFwaycALEn2jxc ("Nov 24"); session_01JyJzMZE22xXn5grfKJace9 ("Nov 30"); session_01JyJzMVTpddYonoR2pr3PZZ ("Dec 3"); session_01JyJzMWtWTxjcvyK8VFFZoT ("Dec 4"); session_01JyJzMY6Ub4Sub4pfK5MBTW ("Dec 10"); session_01JyJzMYKAZtg3eqoTqBsQfi ("PManager: Dec 12"); session_01JyJzMVdbFrTxFDPCwUtzz1 ("PManager", depth 0, archived 16 Dec 13:56Z); session_01JyJzMX5gS2wXrhRe2aiuZe ("PManager: Dec 16", depth 1, archived 20 Dec 13:56Z); session_01JyJzMWf3MdPbwQMRQtmW28 ("PManager: Dec 20", depth 2, archived 21 Dec 15:58Z); session_01JyJzMXWH2kozTuLTSMz4uW ("PManager: Dec 21", depth 3, archived 22 Dec 13:58Z); session_01JyJzMWbghNE2UZT6hoa2LB ("PManager: Dec 22", depth 4, archived 23 Dec 14:00Z); session_01JyJzMZZuMrZvg8B9uVaLdq ("PManager: Dec 23", depth 5, archived 25 Dec 13:55Z); session_01JyJzMVEN1iTTZPEAsKjVzj ("PManager: Dec 25", depth 6, archived 26 Dec 13:55Z). session_01JyJzMZ4ACiEYPvPotnBi2U ("PManager: Dec 26", depth 7, archived 28 Dec 16:51Z); session_01JyJzMVnwagdzLRJVtgK5d3 ("PManager: Dec 28", depth 8, could not create routines, archived 28 Dec 16:51Z); session_01JyJzMWpkVeQj23n7yfn2NT ("PManager cloud session takeover for HintWise", depth 0, archived 29 Dec 16:46Z). All archived.
-- **Previous session (writing this):** session_01JyJzMZFPdRxsaprTPuZ3kD ("PManager: Dec 29"), started by create_session 29 Dec 16:44Z; lineage depth 1 of limit 8 (get_session). Took over 29 Dec 16:45Z (17:45 Barcelona).
-- **Relay routines, aimed at session_01JyJzMZFPdRxsaprTPuZ3kD** (moved 29 Dec 16:45Z; at the next takeover: recreate each aimed at the new session with the same name, cron or time and prompt, then delete the old one; registry/scheduled-tasks.md lists the ids):
-  - trig_01V6wcjnrWxPHmZZGAC8FVMc: "PManager check, every 2 hours", `CRON_TZ=Europe/Madrid 46 0-22/2 * * *` (reads routines/relay-check.md);
-  - trig_016WAYTonPB8XQZPsEdEdork: "Plabs handoff check: hand over only when due", `CRON_TZ=America/Los_Angeles 56 4 * * *` (reads routines/relay-handover.md);
-  - trig_013HN9TWJTnAvrD3jxAv4yeb: "Plabs daily handoff: start the next session (create_session)", `CRON_TZ=America/Los_Angeles 52 5 * * *` (reads routines/relay-start.md);
-  - one-shot trig_01H2zKMH6YoHkQbdAi5XtG4x: "HintWise: switch the weekly Finder on", 2027-01-02T09:12Z (the owner's yes of 29 Dec);
-  - one-shot trig_01BXb6LvraYZkow1jqdL7p8S: "HintWise: reporting zone ends 6 Jan", 2027-01-05T08:37Z;
-  - one-shot trig_01PvF9EEDmjsaCwTP1BinYCG: "HintWise: raise the server move again (mid-January)", 2027-01-15T13:37Z.
+- **Current session:** session_01JyJzMXkz53ZpJevdzt2bEH ("PManager: Dec 30"), started by create_session 30 Dec 13:52Z; lineage depth 2 of limit 8 (get_session). Took over 30 Dec 13:54Z (14:54 Barcelona).
+- **Previous session (wrote this handoff):** session_01JyJzMZFPdRxsaprTPuZ3kD ("PManager: Dec 29"), started by create_session 29 Dec 16:44Z; lineage depth 1 of limit 8.
+- **Relay routines, aimed at session_01JyJzMXkz53ZpJevdzt2bEH** (moved 30 Dec 13:54Z; at the next takeover: recreate each aimed at the new session with the same name, cron or time and prompt, then delete the old one; registry/scheduled-tasks.md lists the ids):
+  - trig_01Xcx95EsNX5UfSc9qVd3nk1: "PManager check, every 2 hours", `CRON_TZ=Europe/Madrid 46 0-22/2 * * *` (reads routines/relay-check.md);
+  - trig_01ExtcqwKHW1QD3tQbqVJm6x: "Plabs handoff check: hand over only when due", `CRON_TZ=America/Los_Angeles 56 4 * * *` (reads routines/relay-handover.md);
+  - trig_01LYA9in2XnWq9mo6VXaN7eH: "Plabs daily handoff: start the next session (create_session)", `CRON_TZ=America/Los_Angeles 52 5 * * *` (reads routines/relay-start.md);
+  - one-shot trig_0114C2x4rUb186Ka5p3AmLTj: "HintWise: switch the weekly Finder on", 2027-01-02T09:12Z (the owner's yes of 29 Dec);
+  - one-shot trig_01V4JZT4ta1sLcAAFposXd1B: "HintWise: reporting zone ends 6 Jan", 2027-01-05T08:37Z;
+  - one-shot trig_01LTdgfnD5gFaTEZFcvqe8rR: "HintWise: raise the server move again (mid-January)", 2027-01-15T13:37Z.
 - **Fired, nothing to move:** trig_01TrHjdBuWKYFVx6seckh8Yz (29 Dec 21:42Z) and trig_01TqVZK1xjGmjSQPukwCFEUd (30 Dec 02:42Z), and the earlier check-ins in registry/scheduled-tasks.md.
 - **Leave alone** (not aimed at the relay): the owner's routines Finder trig_01NKR83ysfRfzGnpP4WyHJFk (weekly since 29 Dec, off until the one-shot of 2 January switches it on), "Build an idea I choose" trig_01BAP9nsXTtxTdpMiwk5GdXE, "TPT daily product builder" trig_013VN2RNYCwh2k3F2ZjgnK6U; the workflow routines Monitor daily trig_01UYXZfnrmu5nBozbutpwJbq, Monitor weekly trig_01LFVjPSBTNb6QCBKc1r37gg, Keeper trig_011fPUzUbmBx8UMYhjtwZCBH, Marketer trig_01753Q4m5drQMFdXXcnPDT5t (fire them to restart a failed run; do not move them). Switched-off relay routines of older sessions (cannot fire): "Elf basins" trig_017ABSBTUqGHbFPAenba6wyR and trig_01WBBWcJbyN5cvb2pDCLG3eN; "Chess TD takeover watch" trig_01S3XupgMqeYd1SyUZE1fTyN.
 - **Dated tasks:**
