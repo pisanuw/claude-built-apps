@@ -1,0 +1,63 @@
+/**
+ * `#/about` (AC-34, AC-35): how the scoring works, the credits (each level's source and the font with its licence)
+ * and what is stored. The personal-data sentences follow SPEC section 5's table: visits, counted without cookies;
+ * progress in this browser; and, from milestone 1b (AC-15), the anonymous first answers and the device id their hash
+ * is made from. HANDOFF.md lists each claim with the code that bears it out.
+ */
+import { LEVELS } from '../levels';
+import { h } from './dom';
+
+/** The fonts the app serves (test/site.test.ts pins each file). */
+export const FONTS = [
+  { name: 'IBM Plex Mono', files: ['IBMPlexMono-Regular-Latin1.woff2', 'IBMPlexMono-SemiBold-Latin1.woff2'], licence: 'SIL Open Font License, version 1.1', licenceFile: 'licences/IBM-Plex-Mono-OFL.txt', by: 'IBM Corp.' },
+  { name: 'IBM Plex Serif', files: ['IBMPlexSerif-Regular-Latin1.woff2'], licence: 'SIL Open Font License, version 1.1', licenceFile: 'licences/IBM-Plex-Serif-OFL.txt', by: 'IBM Corp.' },
+] as const;
+
+export const STORED = {
+  visits:
+    'Visits are counted by HintWise’s own analytics, without cookies: which page was opened and for how long, the sites of links followed, script errors, and three events of the game (a level started, a level solved and whether the setting was optimal, a world finished). They hold the level’s number, never anything you type. Nothing is sent when your browser asks for Global Privacy Control or Do Not Track. The visitor count is a hash with a salt that is thrown away each day, so two days cannot be linked, and your IP address is not stored.',
+  visitsKept:
+    'The counts are kept in HintWise’s database with no set end date; nothing in the game deletes them, and none of them can be traced back to you. Only HintWise’s administrators see them, as totals.',
+  browser:
+    'Your progress stays in this browser: the breaks you place, your move counts, your undo steps and your best setting for each level, kept in its local storage. Apart from your first answer to each level (below), it is never sent anywhere. It is kept until you clear it: clearing this site’s data in your browser deletes it. Anyone who uses this browser can see it.',
+  answers:
+    'Your first answer to each level is sent, with no name and no account, so that every player can see where they land: its break positions, its move count, and a code made from this browser’s device id and the level by a one-way hash. The server scores it again and keeps it in HintWise’s database with no end date, within fixed limits on how many are kept; nothing in the game deletes it. Anyone sees them grouped, as each level’s histogram, with no code and no time; whoever administers the database can see each stored row. An answer holds nothing that points to you, so it cannot be picked out to delete.',
+  device:
+    'This browser keeps the device id that code is made from: 32 random characters in its local storage, never sent anywhere. Clearing this site’s data deletes it; your next answer then gets a new code.',
+  processors:
+    'Who handles data: Netlify serves the pages and runs the function that checks answers, so it receives every visitor’s IP address, as any web host does; Cloudflare runs the address’s DNS; Supabase (US East) holds the visit counts and the anonymous answers.',
+} as const;
+
+export function renderAbout(): HTMLElement {
+  const sources = h('ol', { class: 'sources' },
+    ...LEVELS.map((l) =>
+      h('li', {},
+        h('strong', {}, l.title), ` (${l.id}): ${l.source.author}, `, h('cite', {}, l.source.work), `, first published ${l.source.published}`,
+        l.source.translator ? `, translated by ${l.source.translator}` : '',
+        l.source.excerpt ? `; ${l.source.excerpt}` : '', '.'),
+    ),
+  );
+  return h('section', { class: 'screen about', 'aria-labelledby': 'about-title' },
+    h('h1', { id: 'about-title', tabindex: '-1' }, 'About Line Break'),
+    h('h2', {}, 'How the scoring works'),
+    h('p', {}, 'In World 1 every letter is as wide as every other, and the column is a number of characters wide. You choose where each line ends. A line’s empty space is the column’s width minus its letters and the spaces between its words; its cost is that number squared, so one line 4 short (16) costs more than two lines 2 short (4 and 4). The last line is free. A line may not cross the ruled edge.'),
+    h('p', {}, 'The greedy setting fills each line as full as it can before starting the next, the way most word processors do. It often leaves one line very short, and squares punish that. The best setting is found by dynamic programming, the idea behind Knuth and Plass’s line breaking in TeX: for every place a line could end, it keeps the cheapest way to set the words before it, then follows the cheapest choices back from the end.'),
+    h('p', {}, 'In World 2 the paragraphs are set in IBM Plex Serif, every letter at its own width (measured from the font file, in units of a thousandth of an em), and the spaces stretch and shrink so that each line but the last reaches the edge. A space may grow by its own width or shrink by half of it. A line’s ratio r is how far its spaces must stretch (or shrink, below 0) as a share of what they may; its badness is 100 × |r|³, rounded, at most 10,000. A line whose badness is over the level’s tolerance is too loose or too tight, and one that would have to shrink more than its spaces allow is overfull: neither is allowed. A line costs (10 + badness)² demerits, as in TeX; the last line may stretch freely. The lowest total of demerits wins.'),
+    h('p', {}, 'After any setting, “Show how it was found” writes out the dynamic program step by step: for each place a line can end, the lines that could end there, what each costs, and the cheapest way to get there.'),
+    h('p', {}, '“Optimal” means your total equals the best possible; “Better than greedy” means it is lower than greedy’s; “Set” means it is greedy’s or higher.'),
+    h('h2', {}, 'The paragraphs'),
+    h('p', {}, 'Every paragraph was first published in 1930 or earlier, by a writer who died in 1955 or earlier, so it is in the public domain in the United States and where copyright lasts the author’s life plus 70 years.'),
+    sources,
+    h('h2', {}, 'The typeface'),
+    ...FONTS.map((f) => h('p', {}, `${f.name}, by ${f.by}, under the ${f.licence}: `, h('a', { href: f.licenceFile }, 'the licence'), '. The fonts are served by this site; no font or script comes from another site.')),
+    h('h2', {}, 'What is stored'),
+    h('p', {}, STORED.visits),
+    h('p', {}, STORED.visitsKept),
+    h('p', {}, STORED.browser),
+    h('p', {}, STORED.answers),
+    h('p', {}, STORED.device),
+    h('p', {}, STORED.processors),
+    h('p', {}, 'There is no sign-in, no cookie notice and no email address to give.'),
+    h('p', {}, h('a', { href: '#/', class: 'button' }, 'Back to the levels')),
+  );
+}
