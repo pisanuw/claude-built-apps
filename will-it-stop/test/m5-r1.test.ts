@@ -560,7 +560,22 @@ describe('R5.1-5 and CR-6: the README says what the privacy note says', () => {
     const readme = readFileSync('README.md', 'utf8').replace(/\s+/g, ' ');
     expect(readme).toContain('whether it was one of today\'s five or from "More programs", your side, your stake, any bonus guess and whether it was right, whether you were right, the chips, and when the bet was saved');
     expect(readme).toContain('if another app on HintWise\'s shared sign-in still uses your sign-in, it deletes your data here but keeps the sign-in, and its message says so');
-    expect(readme).toContain('the browser also keeps your sign-in until you sign out: your email, the key that shows it is you, and what the sign-in says about you (with Google: your name, your picture\'s address and your Google account id)');
+    // CR-9 and CR-10 (milestone 7): the same facts as the note, with the keys named.
+    for (const words of [
+      'it keeps your sign-in (`sb-auth-auth-token`), until you press "Sign out" or the sign-in ends',
+      'if you have used Google sign-in, Google\'s own id for you',
+      'a random id for this browser (`hintwise.browserId`), which the sign-in service uses against abuse',
+      'it stays after "Sign out", "Delete my account" and "Delete my history", until you clear the site\'s data',
+      'The time of your last code request (`hintwise.signInCodeAt`, a time only, not your address or the code) is kept until your next sign-in',
+      'Signing in with Google keeps a one-time value that checks Google\'s answer, until Google sends you back, you sign out or you clear the site\'s data',
+      'logs each request for a code for 30 days, with your email address, your network address and the browser id only as keyed hashes',
+      'an unused code is deleted an hour or more after its 10 minutes are up',
+      'the crowd counts (`wis.counted`), so that each bet is counted once',
+      'up to 20 of them (`wis.crowd.said`',
+      'they stay after "Delete my history", "Sign out" and "Delete my account", until you clear the site\'s data',
+    ])
+      expect(readme, words).toContain(words);
+    expect(readme).not.toContain('the key that shows it is you');
   });
 });
 

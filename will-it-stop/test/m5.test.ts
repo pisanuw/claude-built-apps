@@ -21,7 +21,10 @@ import { moreKeyOf, readMore, writeMore } from '../src/lib/more-store';
 import { queueKeyOf, readQueue, rowOfDaily, type ResultRow } from '../src/lib/saves';
 import { RECORD_MS, type Person, type Track } from '../src/ui/app';
 import type { Judge } from '../src/ui/judge';
-import { PRIVACY } from '../src/ui/record';
+import { CROWD_KEPT, PRIVACY, SIGN_IN_KEPT } from '../src/ui/record';
+import { BROWSER_ID_KEY, CODE_ASKED_KEY, SIGN_IN_CODE_MINUTES } from '../src/lib/auth';
+import { COUNTED_KEY, SAID_KEEP, SAID_KEY } from '../src/lib/crowd';
+import { signInKeyOf } from '../src/lib/supabase-env';
 import type { Schedule } from '../src/ui/run';
 import { startSession } from '../src/ui/session';
 import { memDb } from './cloud-fake';
@@ -1170,12 +1173,62 @@ describe('AC-44 the privacy note', () => {
       // The crowd counts hold no person; visits without cookies.
       /They hold nothing about who bet/,
       /counted without cookies/,
-      // The sign-in kept in the browser (supabase-js's session) until sign-out.
-      /this browser also keeps your sign-in until you sign out: your email, the key that shows it is you, and what your sign-in says about you \(if you sign in with Google: your name, the address of your picture and your Google account id\)/,
+      // CR-9 (standing requirement 16): the sign-in kept in the browser (supabase-js's session) until "Sign out".
+      /it keeps your sign-in, until you press "Sign out" or the sign-in ends\. That is your email address, your account’s id, the keys that keep you signed in/,
+      /if you have used Google sign-in, Google’s own id for you/,
+      // The random browser id, which stays after "Sign out" and "Delete my account".
+      /Asking for a code by email keeps a random id for this browser, which the sign-in service uses against abuse/,
+      /The id is sent with each request for a code and each code you type\. It stays after "Sign out", "Delete my account" and "Delete my history", until you clear the site’s data/,
+      // The time of the last code request (not a log), until the next sign-in.
+      /The time of your last code request \(a time only, not your address or the code\) is kept until your next sign-in/,
+      // The Google one-time value.
+      /Signing in with Google keeps a one-time value that checks Google’s answer, until Google sends you back, you sign out or you clear the site’s data/,
+      // The platform's 30-day log of code requests, as keyed hashes.
+      /logs each request for a code for 30 days\. The log holds your email address, your network address and the browser id only as keyed hashes/,
+      /The code itself is kept only as a keyed hash, until it is used or a new code replaces it; an unused code is deleted an hour or more after its 10 minutes are up/,
+      // CR-10: the browser's two crowd lists stay after the deletions.
+      /numbers of the programs it has added to the crowd counts, so that each bet is counted once, and the last counts it was sent for up to 20 programs/,
+      /They hold no side, no result and nothing about who bet, and they stay after "Delete my history", "Sign out" and "Delete my account", until you clear the site’s data/,
       // The processors.
       /Supabase \(the database and sign-in, in the US East region\), Netlify \(hosting\), Resend \(the email with your sign-in code\), Google \(if you sign in with Google\) and Cloudflare \(DNS and the sign-in check\)/,
     ];
     for (const re of need) expect(all).toMatch(re);
+    // The old sentence that named only the stored sign-in is gone.
+    expect(all).not.toContain('the key that shows it is you');
+  });
+
+  it('CR-9 and CR-10: the note\'s numbers and keys are the code\'s', () => {
+    expect(SIGN_IN_CODE_MINUTES).toBe(10);
+    expect(SIGN_IN_KEPT).toContain(`after its ${SIGN_IN_CODE_MINUTES} minutes are up`);
+    expect(SAID_KEEP).toBe(20);
+    expect(CROWD_KEPT).toContain(`for up to ${SAID_KEEP} programs`);
+    // The keys the note describes without naming them: the stored sign-in, the browser id and the code time.
+    expect(signInKeyOf('https://auth.hintwise.org')).toBe('sb-auth-auth-token');
+    expect([BROWSER_ID_KEY, CODE_ASKED_KEY, COUNTED_KEY, SAID_KEY]).toEqual(['hintwise.browserId', 'hintwise.signInCodeAt', 'wis.counted', 'wis.crowd.said']);
+    // The note sits in the parts a reader looks in: sign-in under "If you sign in", the crowd lists under "For everyone".
+    expect(PRIVACY.find(([t]) => t === 'If you sign in')![1]).toContain(SIGN_IN_KEPT);
+    expect(PRIVACY.find(([t]) => t === 'For everyone')![1]).toContain(CROWD_KEPT);
+  });
+
+  it('CR-10: "Delete my history" leaves the browser\'s crowd lists, as the note says (nearest case: it removes the bets)', async () => {
+    const store = memory();
+    const t = boot({ store, hash: '#/' });
+    press('It stops');
+    press(MSG.justRun);
+    await settle();
+    const counted = store.get(COUNTED_KEY);
+    expect(counted).not.toBeNull();
+    store.set(SAID_KEY, '{"said":1}');
+    expect(store.get(dayKeyOf('guest'))).not.toBeNull();
+    go('#/stats');
+    await settle();
+    press(MSG.deleteHistory);
+    ($('.delete-confirm') as HTMLButtonElement).click();
+    await settle();
+    expect(store.get(COUNTED_KEY)).toBe(counted);
+    expect(store.get(SAID_KEY)).toBe('{"said":1}');
+    expect(store.get(dayKeyOf('guest'))).toBeNull();
+    t.session.stop();
   });
 });
 

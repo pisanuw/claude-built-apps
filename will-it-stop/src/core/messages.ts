@@ -52,6 +52,8 @@ export const MSG = {
   makeOwn: 'Make your own',
   myRecord: 'My record',
   privacy: 'Privacy',
+  /** The link in Today's line to `#/about` (CR-11, AC-53). */
+  whatIsThis: 'What is this?',
   checkingRecord: 'Checking your record...',
   readingRecord: 'Reading your record...',
   recordFailed: 'Your record could not be read.',
@@ -269,6 +271,57 @@ export const pastSetWords = (n: number): string => `You bet on this one in Set #
 export const saidWords = (side: 'stops' | 'forever'): string => (side === 'stops' ? 'You said it stops.' : 'You said it never stops.');
 
 /** `#/why` (AC-32): Contrary, the referee's trap, and what follows from it. */
+/**
+ * `#/about` (CR-11, AC-53): fixed text, in words taken from the README's introduction, "For a class", "How it decides"
+ * and "One honest limit". Each part is a heading and its paragraphs; the page ends with the link to Privacy. Chips are said to be got only by playing, with
+ * none of the words AC-51's scan refuses.
+ */
+export const ABOUT = {
+  title: 'About Will It Stop?',
+  parts: [
+    [
+      '',
+      [
+        'Read a program of a few lines, bet whether it ever stops, then see a reason you can check yourself for why you were right or wrong. No programming is needed: a program is a few plain sentences about jars of counters ("Start: red 13. Stop when red is even. Otherwise: take 4 from red.").',
+      ],
+    ],
+    [
+      'Who it is for',
+      [
+        'Anyone who likes a puzzle. You need no programming background to play.',
+        'Teachers, too. A class needs no accounts, no setup and nothing installed, on phones or laptops. Everyone plays the same five programs on the same day, so the class can call them together and argue about the reasons before reading the referee\u2019s. "Send this program to a friend" opens exactly one program, to put on the board for a vote. In "Make your own", students build programs the referee can prove and send them to a partner as challenges. "Why?" and "The one nobody knows" show why no program can always tell.',
+      ],
+    ],
+    [
+      'Five programs a day',
+      [
+        'Each day brings five new programs, from gentle to tricky, the same for everyone. A new set starts at 00:00 UTC, and a program comes back only after 60 days. After the five, "More programs" offers the rest, one at a time.',
+      ],
+    ],
+    [
+      'Chips',
+      [
+        'Chips are only for fun. Every day starts with 100, and you stake 10, 25 or 50 on each call. Playing is the only way to get chips: a right call wins its stake, and if you have fewer than 10 before a bet, the house lends you 10. They start again at 100 the next day.',
+      ],
+    ],
+    [
+      'How the referee decides',
+      [
+        'A referee written for this game runs each program and gives a verdict you can check: it stopped after so many turns; it came back to a position it had already been in, so it goes round for ever; or a fact stays true every turn and rules out the stop. The referee is plain code that runs in your browser.',
+        'Its honest limit: it proves only what it can say in one of its few sentences. For some programs it cannot prove either answer, and those are never in the daily set.',
+      ],
+    ],
+    [
+      'Signing in',
+      [
+        'Every part of the game plays without signing in. Signing in keeps your record across devices. A teacher sees nothing of a student\u2019s.',
+      ],
+    ],
+  ] as readonly (readonly [string, readonly string[]])[],
+  /** The last paragraph: the link's words, then the rest of the sentence. */
+  privacy: ['The Privacy page', ' says what is kept about you, where, for how long, and who sees it.'],
+} as const;
+
 export const WHY = {
   title: "Why can't a computer just tell you?",
   question: 'You are the referee. Contrary asks you: will I stop? Then it does the opposite.',

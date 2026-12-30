@@ -85,17 +85,36 @@ those two times and every saved bet; "Delete my history" deletes the saved
 bets and this browser's copy; "Delete my account" (in the sign-in panel)
 deletes the account and everything with it, and this browser's copy; if
 another app on HintWise's shared sign-in still uses your sign-in, it deletes
-your data here but keeps the sign-in, and its message says so. While you are
-signed in, the browser also keeps your sign-in until you sign out: your email,
-the key that shows it is you, and what the sign-in says about you (with
-Google: your name, your picture's address and your Google account id). A copy in
+your data here but keeps the sign-in, and its message says so. A copy in
 another browser where you were signed in stays until you delete it there or
 clear that browser. Bets you played before signing in join your account only
 if you say yes when asked.
 
+Signing in also keeps a few things in this browser. While you are signed in,
+it keeps your sign-in (`sb-auth-auth-token`), until you press "Sign out" or
+the sign-in ends: your email address, your account's id, the keys that keep
+you signed in, how you signed in, the account's dates, your name and picture
+address where the account has them and, if you have used Google sign-in,
+Google's own id for you. Asking for a code by email keeps a random id for this
+browser (`hintwise.browserId`), which the sign-in service uses against abuse;
+it is sent with each request for a code and each code you type, and it stays
+after "Sign out", "Delete my account" and "Delete my history", until you clear
+the site's data. The time of your last code request (`hintwise.signInCodeAt`,
+a time only, not your address or the code) is kept until your next sign-in.
+Signing in with Google keeps a one-time value that checks Google's answer,
+until Google sends you back, you sign out or you clear the site's data.
+HintWise's sign-in service logs each request for a code for 30 days, with your
+email address, your network address and the browser id only as keyed hashes,
+never as plain text. The code itself is kept only as a keyed hash, until it is
+used or a new code replaces it; an unused code is deleted an hour or more
+after its 10 minutes are up.
+
 The browser also keeps the list of programs it has already added to the crowd
-counts, and the last counts the database sent back for a few of them (so a
-second tab can show them without asking again). The crowd counts are two
+counts (`wis.counted`), so that each bet is counted once, and the last counts
+the database sent back for up to 20 of them (`wis.crowd.said`, so a second tab
+can show them without asking again). They hold no side, no result and nothing
+about who bet, and they stay after "Delete my history", "Sign out" and "Delete
+my account", until you clear the site's data. The crowd counts are two
 numbers per program, how many bets said it stops and how many said it never
 stops, kept in the HintWise database: when you bet, one is added to the side
 you chose, with nothing about who you are. A challenge bet is not counted or
