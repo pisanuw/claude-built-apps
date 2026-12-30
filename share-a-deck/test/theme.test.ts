@@ -5,14 +5,20 @@
  * joins when milestone 4 adds the editor. e2e/m1.spec.ts checks the switch in a real browser.
  */
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { mountApp } from '../src/ui/app';
 
 const sha = (s: string | Uint8Array, enc: 'hex' | 'base64') => createHash('sha256').update(s).digest(enc);
 const SOURCE = '../platform/src/theme/';
-const HW_THEME_SHA256 = sha(readFileSync(`${SOURCE}hw-theme.js`), 'hex');
-const THEME_INIT_CSP = `'sha256-${sha(readFileSync(`${SOURCE}theme-init.js`), 'base64')}'`;
+// R1.1-4: the app's mirror (pisan-labs/share-a-deck) has no platform/ folder; there the copies are checked against
+// these pins, which the monorepo's run holds to the platform's files.
+const MONOREPO = existsSync(`${SOURCE}hw-theme.js`);
+const HW_THEME_PIN = '8e78682bb6c0f0a30c20687122363ec3a5bf020df14faaa5235a99d065d71d9c';
+const THEME_INIT_PIN = "'sha256-GhyjaPQKUCt6Zif2GMbTG7M6cUY6iW77/obk7CBvquk='";
+const HW_THEME_D_TS_PIN = 'f2ce3d055e33bb98a092eddfce3dd1ce6e89190d416e8c94889377f2a4c8ab27';
+const HW_THEME_SHA256 = MONOREPO ? sha(readFileSync(`${SOURCE}hw-theme.js`), 'hex') : HW_THEME_PIN;
+const THEME_INIT_CSP = MONOREPO ? `'sha256-${sha(readFileSync(`${SOURCE}theme-init.js`), 'base64')}'` : THEME_INIT_PIN;
 
 const html = readFileSync('index.html', 'utf8');
 const css = readFileSync('src/styles.css', 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
@@ -20,7 +26,14 @@ const css = readFileSync('src/styles.css', 'utf8').replace(/\/\*[\s\S]*?\*\//g, 
 describe('AC-8 the light and dark mode switch', () => {
   it('hw-theme.js is the platform copy, unchanged', () => {
     expect(sha(readFileSync('src/lib/hw-theme.js'), 'hex')).toBe(HW_THEME_SHA256);
-    expect(readFileSync('src/lib/hw-theme.d.ts', 'utf8')).toBe(readFileSync(`${SOURCE}hw-theme.d.ts`, 'utf8'));
+    expect(sha(readFileSync('src/lib/hw-theme.d.ts'), 'hex')).toBe(HW_THEME_D_TS_PIN);
+    if (MONOREPO) expect(readFileSync('src/lib/hw-theme.d.ts', 'utf8')).toBe(readFileSync(`${SOURCE}hw-theme.d.ts`, 'utf8'));
+  });
+
+  it.runIf(MONOREPO)('R1.1-4: the pins are the platform’s files (so the mirror checks the same copies)', () => {
+    expect(sha(readFileSync(`${SOURCE}hw-theme.js`), 'hex')).toBe(HW_THEME_PIN);
+    expect(`'sha256-${sha(readFileSync(`${SOURCE}theme-init.js`), 'base64')}'`).toBe(THEME_INIT_PIN);
+    expect(sha(readFileSync(`${SOURCE}hw-theme.d.ts`), 'hex')).toBe(HW_THEME_D_TS_PIN);
   });
 
   it('the head snippet runs before any stylesheet, unchanged', () => {

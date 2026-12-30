@@ -15,6 +15,7 @@ import { uid } from './db';
 const A = uid(0xa1);
 const B = uid(0xb1);
 const ADMIN = uid(0xad);
+const C = uid(0xc1);
 const L1 = levelById('w1-01')!;
 const L2 = levelById('w1-02')!;
 
@@ -35,6 +36,7 @@ beforeAll(async () => {
   await rest.d.addUser(A, 'ann@example.com', 'Ann Example');
   await rest.d.addUser(B, 'bob@example.com');
   await rest.d.makeAdmin(ADMIN);
+  await rest.d.addUser(C, 'cat@example.com');
 });
 
 describe('touch_person (AC-48)', () => {
@@ -114,15 +116,61 @@ describe('an expired onAuth token is not sent (R3.2-2)', () => {
   });
 });
 
+describe('"Delete my data" and "Download my data" carry onAuth’s token whatever its age (R3.F1-1)', () => {
+  const tokenAt = (sub: string, exp: number) => {
+    const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString('base64url');
+    return `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64({ sub, role: 'authenticated', aud: 'authenticated', exp })}.c2ln`;
+  };
+  const subOf = (auth: string | null) => (auth ? (JSON.parse(Buffer.from(auth.split('.')[1], 'base64url').toString()) as { sub: string }).sub : null);
+  /** A client whose stored session is `stored`'s, recording the bearer token each request carries. */
+  const recording = (stored: string, sent: (string | null)[]) =>
+    createClient('https://auth.hintwise.org', 'anon-key', {
+      ...CLIENT_OPTIONS,
+      auth: { ...CLIENT_OPTIONS.auth, persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+      global: {
+        fetch: (url: RequestInfo | URL, init?: RequestInit) => {
+          sent.push(subOf(new Headers(init?.headers).get('Authorization')));
+          return rest.fetch()(url, init);
+        },
+        headers: { Authorization: `Bearer ${tokenFor(stored)}` },
+      },
+    }) as unknown as DataClient;
+  for (const call of ['deleteData', 'exportData'] as const) {
+    it(`${call}: Bob's session stored, Ann's onAuth token with 30 s left and then expired is sent; with none nothing is sent`, async () => {
+      const now = new Date('2026-12-29T12:00:00Z');
+      const at = Math.floor(now.getTime() / 1000);
+      const bobsRows = (await rest.d.su('select 1 from app_line_break.progress where user_id = $1', [B])).length;
+      for (const exp of [at + 30, at - 3600]) {
+        const sent: (string | null)[] = [];
+        // C stands for Ann here, so the file's own delete test keeps A's rows.
+        await supabaseAccount(recording(B, sent), () => now, () => tokenAt(C, exp))[call]();
+        expect(sent).toEqual([C]);
+      }
+      const sent: (string | null)[] = [];
+      const before = rest.seen.length;
+      await expect(supabaseAccount(recording(B, sent), () => now, () => null)[call]()).rejects.toBeInstanceOf(AccountError);
+      expect(sent).toEqual([]);
+      expect(rest.seen.length).toBe(before);
+      expect((await rest.d.su('select 1 from app_line_break.progress where user_id = $1', [B])).length).toBe(bobsRows);
+    });
+  }
+  it('saves and reads keep D-90: in the token’s last minute they leave the header to the client', async () => {
+    const now = new Date('2026-12-29T12:00:00Z');
+    const sent: (string | null)[] = [];
+    await supabaseAccount(recording(B, sent), () => now, () => tokenAt(C, Math.floor(now.getTime() / 1000) + 30)).loadProgress(C);
+    expect(sent).toEqual([B]);
+  });
+});
+
 describe('export, delete and the admin functions (AC-27, AC-53, AC-54)', () => {
   it('exports the person’s own data in the contract’s format', async () => {
-    const data = await accountFor(A).exportData();
+    const data = await accountFor(A, undefined, () => tokenFor(A)).exportData();
     expect(data.format).toBe('line-break-export-1');
     expect((data.progress as unknown[]).length).toBe(2);
     expect((data.rule as { source: string }).source).toBe('return best(p)');
   });
   it('deletes the person’s progress and rule and says how many, leaving others’ rows', async () => {
-    expect(await accountFor(A).deleteData()).toEqual({ progress: 2, rules: 1, classes: 0 });
+    expect(await accountFor(A, undefined, () => tokenFor(A)).deleteData()).toEqual({ progress: 2, rules: 1, classes: 0 });
     expect(await accountFor(A).loadProgress(A)).toEqual([]);
     expect(await accountFor(B).loadProgress(B)).toHaveLength(1);
   });

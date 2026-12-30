@@ -1,0 +1,295 @@
+/*
+ * Tangle to Untie. Every colour is a token: light on :root, dark twice (the switch and the device setting), both for
+ * screens only, so print uses the light set (platform/src/theme/README.md). The drawing's colours are tokens too
+ * (S3-3): --board-bg, --strand, --tint, --outline, --highlight, --disc-bg, --disc-text; test/theme.test.ts checks the
+ * strand, the outline and the highlight at 3:1 against the board and the tint in both themes.
+ * Keep body a block: the deploy adds a footer after #app.
+ */
+:root {
+  color-scheme: light;
+  --bg: #f7f7fb;
+  --surface: #ffffff;
+  --text: #1a1a2e;
+  --muted: #4b5563;
+  --field-border: #6b7280;
+  --accent: #312e81;
+  --on-accent: #ffffff;
+  --board-bg: #ffffff;
+  --strand: #312e81;
+  --tint: #ffc4a8;
+  --outline: #b45309;
+  --highlight: #be123c;
+  --disc-bg: #ffffff;
+  --disc-text: #312e81;
+  /* the sign-in buttons and panel (AC-38): Google's light theme; the dark blocks give Google's dark theme */
+  --signin-bg: #ffffff;
+  --signin-border: #747775;
+  --signin-text: #1f1f1f;
+  --signin-hover: #f8f9fa;
+  --signin-glyph: #64748b;
+  --signin-hint: #444746;
+  --signin-error: #b3261e;
+  --signin-link: #0b57d0;
+  --g-light: block;
+  --g-dark: none;
+}
+@media screen {
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #0f1222;
+    --surface: #1a1f36;
+    --text: #e5e7eb;
+    --muted: #a3a8b8;
+    --field-border: #8b90a3;
+    --accent: #a5b4fc;
+    --on-accent: #0f1222;
+    --board-bg: #151a2e;
+    --strand: #c7d2fe;
+    --tint: #7a3418;
+    --outline: #fbbf24;
+    --highlight: #fb7185;
+    --disc-bg: #151a2e;
+    --disc-text: #e0e7ff;
+    --signin-bg: #131314;
+    --signin-border: #8e918f;
+    --signin-text: #e3e3e3;
+    --signin-hover: #1f1f21;
+    --signin-glyph: #e3e3e3;
+    --signin-hint: #a8aeb9;
+    --signin-error: #ff9b91;
+    --signin-link: #8db4ff;
+    --g-light: none;
+    --g-dark: block;
+  }
+}
+@media screen and (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #0f1222;
+    --surface: #1a1f36;
+    --text: #e5e7eb;
+    --muted: #a3a8b8;
+    --field-border: #8b90a3;
+    --accent: #a5b4fc;
+    --on-accent: #0f1222;
+    --board-bg: #151a2e;
+    --strand: #c7d2fe;
+    --tint: #7a3418;
+    --outline: #fbbf24;
+    --highlight: #fb7185;
+    --disc-bg: #151a2e;
+    --disc-text: #e0e7ff;
+    --signin-bg: #131314;
+    --signin-border: #8e918f;
+    --signin-text: #e3e3e3;
+    --signin-hover: #1f1f21;
+    --signin-glyph: #e3e3e3;
+    --signin-hint: #a8aeb9;
+    --signin-error: #ff9b91;
+    --signin-link: #8db4ff;
+    --g-light: none;
+    --g-dark: block;
+  }
+}
+@media print {
+  hw-theme-toggle { display: none !important; }
+}
+
+[hidden] { display: none !important; }
+
+body { margin: 0; font: 16px/1.5 system-ui, sans-serif; color: var(--text); background: var(--bg); }
+#app { max-width: 72rem; min-height: 100vh; margin: 0 auto; padding: 0.5rem 1rem 1rem; box-sizing: border-box; }
+#about { max-width: 72rem; margin: 0 auto; padding: 0.5rem 1rem 1rem; box-sizing: border-box; }
+
+.top-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem; }
+.top-bar h1 { margin: 0; font-size: 1.35rem; min-width: 0; overflow-wrap: anywhere; }
+.top-links { display: flex; align-items: center; gap: 0.5rem; }
+.top-link { display: inline-flex; align-items: center; min-height: 44px; padding: 0 0.25rem; color: var(--accent); font-weight: 600; }
+hw-theme-toggle:not([hidden]) { display: inline-flex; flex: none; width: var(--hw-theme-toggle-size, 44px); height: var(--hw-theme-toggle-size, 44px); }
+
+.goal { margin: 0.25rem 0 0; font-weight: 600; }
+.goal-next { margin: 0 0 0.25rem; min-height: 3em; } /* two lines kept, so the board does not move when it changes (AC-23) */
+h2 { font-size: 1rem; margin: 0 0 0.35rem; }
+
+.play { display: grid; gap: 0.75rem 1.5rem; }
+@media (min-width: 900px) {
+  .play { grid-template-columns: auto minmax(16rem, 1fr); align-items: start; }
+}
+.board-col { min-width: 0; }
+.count-row { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.25rem; }
+.count-line { margin: 0; font-size: 1.1rem; }
+.count { font-size: 1.6rem; font-weight: 700; }
+.count-buttons { display: flex; gap: 0.5rem; }
+.board { position: relative; width: 100%; max-width: max(18rem, min(36rem, calc(100vh - 15rem))); aspect-ratio: 1; }
+@media (min-width: 900px) {
+  .board-col { width: max(18rem, min(36rem, calc(100vh - 15rem))); }
+}
+.board-svg { display: block; width: 100%; height: auto; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+
+.board-bg { fill: var(--board-bg); }
+.tint { fill: var(--tint); cursor: pointer; }
+.strand { fill: none; stroke: var(--strand); stroke-width: 3; stroke-linecap: butt; stroke-linejoin: round; }
+.highlight { fill: none; stroke: var(--highlight); stroke-width: 9; stroke-linecap: round; stroke-linejoin: round; }
+.outline { fill: none; stroke: var(--outline); stroke-width: 3; stroke-dasharray: 6 4; }
+.crossing { fill: none; }
+.disc circle { fill: var(--disc-bg); stroke: var(--strand); stroke-width: 1; }
+.disc text { fill: var(--disc-text); font-family: system-ui, sans-serif; font-weight: 600; }
+.disc.focused circle { stroke: var(--outline); stroke-width: 2; }
+/* AC-26: the move just made, under the strand for 1.5 s; the old drawing fades out over the new one (never a morph) */
+.move-mark { fill: none; stroke: var(--outline); stroke-width: 10; stroke-linecap: round; stroke-linejoin: round; }
+.board-old { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; animation: board-out 300ms ease-out forwards; }
+.board-old .o-board-bg { fill: var(--board-bg); }
+.board-old .o-tint { fill: var(--tint); }
+.board-old .o-strand { fill: none; stroke: var(--strand); stroke-width: 3; stroke-linecap: butt; stroke-linejoin: round; }
+.board-svg.fade-in { animation: board-in 300ms ease-out; }
+@keyframes board-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes board-out { from { opacity: 1; } to { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .board-old { display: none; }
+  .board-svg.fade-in { animation: none; }
+}
+.fault { margin: 0.5rem 0 0; padding: 0.75rem; border: 2px solid var(--highlight); border-radius: 10px; background: var(--surface); }
+.fault p { margin: 0 0 0.5rem; }
+.noscript { margin: 0.5rem 0; padding: 0.75rem; border: 2px solid var(--accent); border-radius: 10px; background: var(--surface); }
+
+.side { min-width: 0; display: flex; flex-direction: column; gap: 0.6rem; }
+.side section { margin: 0; }
+.row { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.move-list, .strand-list, .push-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.strand-list, .push-list { margin-bottom: 0.5rem; }
+.strands-hint, .push-hint { margin: 0 0 0.5rem; }
+.push-full { margin: 0; color: var(--muted); }
+.no-moves { margin: 0; color: var(--muted); }
+
+main .btn {
+  min-height: 44px; min-width: 44px; padding: 0.45rem 0.9rem; border-radius: 8px; font: inherit;
+  color: var(--text); background: var(--surface); border: 1px solid var(--field-border); cursor: pointer;
+}
+main a.btn { display: inline-flex; align-items: center; box-sizing: border-box; text-decoration: none; }
+main .btn.primary { color: var(--on-accent); background: var(--accent); border-color: var(--accent); }
+main .btn:disabled, main .btn[aria-disabled='true'] { cursor: default; opacity: 0.55; }
+main .btn:focus-visible, main .choice:focus-visible, .status:focus-visible { outline: 3px solid var(--outline); outline-offset: 2px; }
+/* the keyboard pass (milestone 5): links and the status lines a press moves the focus to show the same ring */
+a:focus-visible, [tabindex="-1"]:focus-visible { outline: 3px solid var(--outline); outline-offset: 2px; }
+
+.status { margin: 0; min-height: 1.5em; }
+.copy-fallback { margin: 0; }
+.copy-field { width: 100%; box-sizing: border-box; min-height: 44px; font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--field-border); border-radius: 6px; padding: 0 0.5rem; }
+
+.win, .replay, .damaged, .warm-note, .no-way, .watch-ask { padding: 0.75rem; border: 2px solid var(--accent); border-radius: 10px; background: var(--surface); }
+.win h2 { font-size: 1.2rem; }
+.win p, .replay p, .damaged p, .warm-note p, .no-way p, .watch-ask p { margin: 0 0 0.5rem; }
+.warm-note { margin: 0.5rem 0; }
+.damaged { margin: 0.5rem 0; }
+
+.chart-svg { display: block; width: 100%; max-width: 26rem; height: auto; }
+.chart-axis { stroke: var(--muted); stroke-width: 1; }
+.chart-start { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 4 3; }
+.chart-line { fill: none; stroke: var(--strand); stroke-width: 2; }
+.chart-point { fill: var(--strand); }
+.chart-label { fill: var(--muted); font-size: 11px; font-family: system-ui, sans-serif; }
+.chart-peak { fill: var(--text); font-weight: 600; }
+
+.sheet {
+  box-sizing: border-box; padding: 0.75rem; background: var(--surface); color: var(--text);
+  border: 2px solid var(--accent); border-radius: 12px;
+}
+/* On a phone the picker is a sheet at the bottom of the screen (section 4); the page moves the strand above it. */
+@media (max-width: 899.98px) {
+  .sheet {
+    position: fixed; left: 50%; bottom: 0; transform: translateX(-50%); z-index: 10;
+    width: min(100%, 28rem); padding: 0.5rem 0.75rem 0.75rem; border-radius: 12px 12px 0 0;
+  }
+  .sheet-hint { display: none; }
+}
+.sheet-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.5rem; }
+.sheet-head h2 { margin: 0; }
+.sheet-hint { margin: 0 0 0.5rem; color: var(--muted); font-size: 0.9rem; }
+.choices { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.5rem; }
+main .choice {
+  position: relative; min-height: 64px; padding: 2px; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  color: var(--text); background: var(--surface); border: 1px solid var(--field-border); border-radius: 8px; cursor: pointer; font: inherit;
+}
+main .choice.hinted { border: 3px solid var(--outline); }
+.choice-text { font-size: 0.85rem; line-height: 1.2; }
+.hint-tag { position: absolute; top: 2px; right: 2px; padding: 0 0.3rem; border-radius: 6px; font-size: 0.75rem; font-weight: 700; color: var(--on-accent); background: var(--accent); }
+.choice svg { width: 100%; max-width: 64px; height: auto; }
+.pic-strand { fill: none; stroke: var(--strand); stroke-width: 3; stroke-linecap: round; }
+.pic-casing { fill: none; stroke: var(--surface); stroke-width: 9; }
+
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+
+/* How it works (about.html, AC-37) */
+.about { max-width: 46rem; }
+.about h2 { font-size: 1.15rem; margin: 1.25rem 0 0.4rem; }
+.about .lead { font-size: 1.05rem; }
+.about a { color: var(--accent); }
+.move-shown { margin: 1rem 0; padding: 0.75rem; border: 1px solid var(--field-border); border-radius: 10px; background: var(--surface); }
+.move-shown .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem; }
+.move-shown .pic { min-width: 0; }
+.move-shown .pic-label { margin: 0 0 0.25rem; font-weight: 600; }
+.move-shown .board-svg { max-width: 240px; border-radius: 6px; }
+.move-shown figcaption { margin-top: 0.5rem; }
+.from-way { color: var(--muted); }
+
+/*
+ * Sign-in (milestone 4, AC-38): the template's two buttons at the right of the header (src/lib/auth.ts,
+ * signin-styles.ts), in Google's dark theme on the dark page (fill #131314, stroke #8E918F, text #E3E3E3, the dark G
+ * from signin-assets.zip); the email-code button the same, so neither is more prominent; the panel and the code box in
+ * the page's colours. The place is kept from the first paint (src/ui/static.ts). Below 640 px the round icon buttons
+ * are 44 px, AC-23's least size, their aspect kept (D-53).
+ */
+.signin-slot { display: flex; align-items: center; min-height: 40px; min-width: 88px; }
+.signin-failed { margin: 0; max-width: 15rem; font-size: 0.875rem; line-height: 1.3; color: var(--text); }
+.hw-signin-button { background: var(--signin-bg); border-color: var(--signin-border); color: var(--signin-text); }
+.hw-signin-button:hover { background: var(--signin-hover); }
+.hw-signin-button:focus-visible, .hw-signin-text:focus-visible { outline-color: var(--signin-link); }
+.hw-signin-glyph { color: var(--signin-glyph); }
+.hw-signin-google-logo .hw-g-light { display: var(--g-light); }
+.hw-signin-google-logo .hw-g-dark { display: var(--g-dark); }
+.hw-signin-panel { background: var(--surface); color: var(--text); border-color: var(--field-border); }
+.hw-signin-panel input[type='email'], .hw-signin-panel input.hw-signin-code-input { background: var(--surface); color: var(--text); border-color: var(--field-border); }
+.hw-signin-hint { color: var(--signin-hint); }
+.hw-signin-error { color: var(--signin-error); }
+.hw-signin-panel input.hw-signin-code-input[aria-invalid='true'] { border-color: var(--signin-error); }
+.hw-signin-text { color: var(--signin-link); }
+.hw-solves-open { justify-self: start; }
+@media (max-width: 639.98px) {
+  .hw-signin-icon { width: 44px; height: 44px; padding: 0 11px; border-radius: 22px; }
+  /* AC-51 (CR-2): the header wraps on a phone and its second row starts at the left, so a panel hung from the sign-in
+     slot's right edge ran off the screen's left edge; it hangs from the whole header instead, as wide as the page */
+  .top-bar { position: relative; }
+  .top-bar .hw-signin { position: static; }
+  .top-bar .hw-signin-panel { left: 0; right: 0; width: auto; max-width: none; }
+}
+
+/* The winning panel's place for keeping the solve (AC-40), and My solves (AC-40, AC-41) */
+.win-keep:empty { display: none; }
+.win-keep { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin: 0.25rem 0 0.5rem; }
+.keep-text { margin: 0; }
+.my-solves { margin: 0.5rem 0 0.75rem; padding: 0.75rem; border: 1px solid var(--field-border); border-radius: 10px; background: var(--surface); }
+.solves-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
+.solves-head h2 { margin: 0; font-size: 1.1rem; }
+.solves-status { margin: 0.5rem 0; }
+.solves-status:empty { display: none; }
+.solves-list { margin: 0 0 0.5rem; padding-left: 1.5rem; }
+.solves-list li { margin: 0.35rem 0; overflow-wrap: anywhere; }
+.solves-list a { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; color: var(--accent); font-weight: 600; }
+.solve-when { font-weight: 600; }
+.solve-note { color: var(--muted); }
+.solves-confirm { margin-top: 0.5rem; padding: 0.5rem 0.75rem; border: 2px solid var(--highlight); border-radius: 10px; }
+.solves-confirm p { margin: 0 0 0.5rem; }
+
+/* admin.html (AC-42) and about.html's privacy table (AC-50): a table, one card a row below 640 px, so nothing scrolls sideways */
+#admin { max-width: 72rem; margin: 0 auto; padding: 0.5rem 1rem 1rem; box-sizing: border-box; }
+.admin h2 { margin-top: 1rem; font-size: 1.1rem; }
+.admin-table, .privacy-table { border-collapse: collapse; width: 100%; }
+.admin-table th, .admin-table td, .privacy-table th, .privacy-table td { padding: 0.4rem 0.6rem; border-bottom: 1px solid var(--field-border); text-align: left; overflow-wrap: anywhere; }
+@media (max-width: 639.98px) {
+  .admin-table thead, .privacy-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); }
+  .admin-table, .admin-table tbody, .admin-table tr, .admin-table td,
+  .privacy-table, .privacy-table tbody, .privacy-table tr, .privacy-table td { display: block; }
+  .admin-table tr, .privacy-table tr { padding: 0.5rem 0; border-bottom: 1px solid var(--field-border); }
+  .admin-table td, .privacy-table td { border: 0; padding: 0.1rem 0; }
+  .admin-table td::before, .privacy-table td::before { content: attr(data-label) ": "; font-weight: 600; }
+}

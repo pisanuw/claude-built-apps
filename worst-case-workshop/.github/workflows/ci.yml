@@ -1,0 +1,31 @@
+# CI for the standalone mirror of this app in the pisan-labs org.
+# GitHub ignores this file inside the monorepo (only the root .github runs
+# there); it becomes active when the mirror workflow puts this folder at the
+# root of pisan-labs/worst-case-workshop. Adapted from bombe-bench's, with
+# this app's scripts. The Playwright walkthrough runs here too: its
+# "preview" and "live-build" projects need only this folder; the
+# "deploy-build" project (Lighthouse, the footer and the analytics script)
+# needs the monorepo's scripts/ and runs in the monorepo's CI only.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run coverage
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: npm run e2e
