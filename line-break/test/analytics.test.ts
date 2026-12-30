@@ -97,6 +97,25 @@ describe('AC-36 live: a level as the first page, the tracker added after the app
   });
 });
 
+describe('RH.1: one queue a page', () => {
+  it('with the tracker late, at most WAIT_LIMIT events wait, whatever asked for them', () => {
+    loading();
+    const storage = new FakeStorage();
+    page = mount(`#/level/${LEVELS[0].id}`, storage);
+    for (const level of LEVELS.slice(1)) {
+      history.replaceState(null, '', `#/level/${level.id}`);
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+    }
+    const last = LEVELS[LEVELS.length - 1];
+    solutionOf(last).optimum.answer.forEach((k) => clickWord(k - 1));
+    control('Set it').click(); // one event more than the limit, when there are WAIT_LIMIT levels
+    expect(LEVELS.length + 1).toBeGreaterThan(WAIT_LIMIT);
+    trackerArrives();
+    document.dispatchEvent(new Event('DOMContentLoaded'));
+    expect(trackFn).toHaveBeenCalledTimes(WAIT_LIMIT);
+  });
+});
+
 describe('pageEvents', () => {
   /** A window that is still loading, with listeners the test fires. */
   function fakeWindow() {
