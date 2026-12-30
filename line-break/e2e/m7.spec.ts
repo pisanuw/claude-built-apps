@@ -11,7 +11,8 @@
  * e2e/m7-live.spec.ts.
  */
 import { expect, test, type Page } from '@playwright/test';
-import { fakeAnswers, greedyOf, noSidewaysScroll, optimumOf, seededSets, seededStore, settled, watchErrors } from './helpers';
+import { fakeAnswers, greedyOf, noSidewaysScroll, optimumOf, seededSets, seededStore, setOptimum, settled, watchErrors } from './helpers';
+import { expectPolicyOn, MONOREPO, serveWithHeaders, violations } from './csp';
 
 const isPhone = (name: string) => name === 'phone';
 
@@ -188,4 +189,55 @@ test('M4-O1 and M5-O1: at 375 px the DP table shows position, word and total fir
   const first = await inBox('.table-box', 'table.results tbody tr:first-child td.result');
   expect(first[0]).toMatch(/: in view$/);
   errors.expectNone();
+});
+
+test('R7.1-6: served with public/_headers (and the deploy’s footer and analytics tag): no policy violation on any screen, the sign-in panel, a reveal, a rule run or a picture', async ({ page, context, baseURL }, info) => {
+  test.skip(isPhone(info.project.name), 'one project walks every screen');
+  test.setTimeout(120_000);
+  await serveWithHeaders(context, new URL(baseURL as string).origin);
+  const errors = watchErrors(page);
+  const res = await page.goto('/#/');
+  expect(res?.headers()['content-security-policy']).toContain("frame-ancestors 'none'");
+  expect(res?.headers()['x-content-type-options']).toBe('nosniff');
+  expect(res?.headers()['x-frame-options']).toBe('DENY');
+  expect(res?.headers()['referrer-policy']).toBe('strict-origin-when-cross-origin');
+  if (MONOREPO) {
+    await expect(page.locator('site-footer')).toHaveCount(1);
+    expect(await page.evaluate(() => getComputedStyle(document.querySelector('site-footer')!.shadowRoot!.querySelector('aside')!).textAlign)).toBe('center');
+  }
+  // Both themes, so both Gs are drawn; the Email code panel.
+  for (const theme of ['dark', 'light'] as const) {
+    await page.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme);
+    await expect(page.locator('#signin .hw-signin-google')).toBeVisible();
+  }
+  await page.locator('#signin .hw-signin-magic').click();
+  await expect(page.locator('.hw-signin-panel')).toBeVisible();
+  await page.keyboard.press('Escape');
+  // A level of each world: set, the reveal with its histogram, the DP steps, sound on, the picture.
+  await page.getByRole('button', { name: 'Sound' }).click();
+  for (const id of ['w1-01', 'w2-01', 'w3-01']) {
+    await page.goto(`/#/level/${id}`);
+    await settled(page);
+    await setOptimum(page, id, false);
+    await page.getByRole('button', { name: 'Set it' }).click();
+    await expect(page.locator('#reveal-title')).toContainText('Optimal');
+    await expect(page.locator('.histogram').first()).toBeVisible();
+  }
+  await page.getByRole('button', { name: /Show how it was found/ }).click();
+  await expect(page.locator('.dp-body table').first()).toBeVisible();
+  const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Save picture' }).click()]);
+  expect(download.suggestedFilename()).toMatch(/\.png$/);
+  // World 4: the rule runs in its worker, and Submit draws the histogram.
+  await page.goto('/#/rules');
+  await page.getByRole('button', { name: 'Run' }).click();
+  await expect(page.locator('.run-status')).toContainText('Done: 10 of 10 paragraphs allowed.', { timeout: 60_000 });
+  await page.getByRole('button', { name: 'Submit' }).click();
+  await expect(page.locator('.set-histogram')).toBeVisible();
+  for (const route of ['#/about', '#/me', '#/teach', '#/class/abcdefgh', '#/admin', '#/nowhere', '#/']) {
+    await page.evaluate((h) => (location.hash = h), route);
+    await expect(page.locator('main h1').first()).toBeVisible();
+  }
+  expect(await violations(page)).toEqual([]);
+  errors.expectNone();
+  await expectPolicyOn(page);
 });

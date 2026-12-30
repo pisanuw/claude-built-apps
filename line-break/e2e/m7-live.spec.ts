@@ -10,6 +10,7 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { ANN, backend, reset, serve, type Backend } from './stubs';
 import { LEVELS, optimumOf, watchErrors } from './helpers';
+import { expectPolicyOn, serveWithHeaders, violations } from './csp';
 import { handle } from '../src/server/api';
 import { restStore } from '../src/server/store';
 
@@ -177,4 +178,57 @@ test('AC-77: with the database and the function unreachable, every level and the
   await expect(page.locator('main')).toContainText('Could not reach the class. Try again.');
   expect(refused.some((u) => u.includes('/api/answers'))).toBe(true);
   expect(refused.some((u) => u.startsWith('https://auth.hintwise.org/rest/v1/rpc/class_info'))).toBe(true);
+});
+
+test('R7.1-6: signed in on the live build, served with public/_headers: no policy violation on the emailed code, any signed-in screen, a class or a rule submitted', async ({ page, context, baseURL }, info) => {
+  test.skip(info.project.name !== 'live-desktop', 'one project walks every screen');
+  test.setTimeout(180_000);
+  await serveWithHeaders(context, new URL(baseURL as string).origin);
+  await serve(context, b);
+  await liveAnswers(context);
+  const errors = watchErrors(page);
+  await page.goto('/#/level/w1-03');
+  // The emailed code's step (Turnstile's script is the stub's), then Google's sign-in.
+  await page.getByRole('button', { name: 'Email code' }).click();
+  await page.getByLabel('Email for a sign-in code').fill('ann@example.com');
+  await page.getByRole('button', { name: 'Email me a sign-in code' }).click();
+  await expect(page.locator('#signin input.hw-signin-code-input')).toBeVisible();
+  await page.goto('/#/');
+  await page.getByRole('button', { name: 'Sign in with Google' }).click();
+  await expect(page.getByRole('button', { name: /Sign out/ })).toBeVisible();
+  // The sign-in came back through a redirect, which Playwright's routes do not see: load the page again under the
+  // policy (the session is read from storage, as on any later visit), then check the policy is on.
+  expect(await violations(page)).toEqual([]);
+  const again = await page.reload();
+  expect(again?.headers()['content-security-policy']).toContain("frame-ancestors 'none'");
+  await expect(page.getByRole('button', { name: /Sign out/ })).toBeVisible();
+  // A level solved and saved, with the histogram; the account's screens.
+  await page.goto('/#/level/w1-01');
+  for (const k of optimumOf('w1-01')) await page.locator('.play .editor .w').nth(k - 1).click();
+  await page.getByRole('button', { name: 'Set it' }).click();
+  await expect(page.locator('#reveal-title')).toContainText('Optimal');
+  await page.goto('/#/me');
+  await expect(page.locator('.solved-list li')).toHaveCount(1);
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download my data' }).click();
+  await download;
+  await page.goto('/#/teach');
+  await page.getByLabel('Class name').fill('Period 7');
+  await page.getByRole('button', { name: 'Make class link' }).click();
+  const code = (await page.getByLabel('Link of Period 7').inputValue()).slice(-8);
+  await page.goto(`/#/class/${code}`);
+  await page.getByRole('button', { name: 'Join' }).click();
+  await expect(page.locator('.class-bar')).toContainText('In class Period 7');
+  await page.goto('/#/rules');
+  await page.getByRole('button', { name: 'Run' }).click();
+  await expect(page.locator('.run-status')).toContainText('Done: 10 of 10 paragraphs allowed.', { timeout: 60_000 });
+  await page.getByRole('button', { name: 'Submit' }).click();
+  await expect(page.locator('.set-histogram').first()).toBeVisible();
+  for (const route of ['#/admin', '#/about', `#/teach`, '#/']) {
+    await page.evaluate((h) => (location.hash = h), route);
+    await expect(page.locator('main h1').first()).toBeVisible();
+  }
+  expect(await violations(page)).toEqual([]);
+  errors.expectNone();
+  await expectPolicyOn(page);
 });

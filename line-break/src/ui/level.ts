@@ -114,12 +114,13 @@ function badnessCell(cell: HTMLElement, line: BadnessLine, level: Typeset): HTML
   const g = gaugeOf(level, line.ratio);
   const pct = (x: number) => `${(x * 100).toFixed(1)}%`;
   const bad = !allowed(line);
-  const gauge = h('span', { class: `gauge${bad ? ' gauge-bad' : ''}` },
-    h('span', { class: 'tol', style: `left: ${pct(g.tight)}` }),
-    h('span', { class: 'mid' }),
-    h('span', { class: 'tol', style: `left: ${pct(g.loose)}` }),
-    h('span', { class: 'dot', style: `left: ${pct(g.at)}` }),
-  );
+  // Placed through the CSSOM: the content security policy drops style attributes (R7.1-6).
+  const mark = (cls: string, x: number) => {
+    const m = h('span', { class: cls });
+    m.style.left = pct(x);
+    return m;
+  };
+  const gauge = h('span', { class: `gauge${bad ? ' gauge-bad' : ''}` }, mark('tol', g.tight), h('span', { class: 'mid' }), mark('tol', g.loose), mark('dot', g.at));
   let words: HTMLElement;
   if (line.state === 'over') words = h('span', { class: 'c2 over' }, h('span', { class: 'over-icon' }, '✕'), ' overfull');
   else if (line.state === 'too_loose') words = h('span', { class: 'c2 over' }, h('span', { class: 'over-icon' }, '✕'), ' too loose');

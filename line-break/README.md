@@ -160,6 +160,9 @@ stand-in of the database; set `LB_PREVIEW_PORT` and `LB_LIVE_PORT` to move its p
 - The rule language is `src/rules/` (parsed with acorn, then interpreted step by step in a Web Worker).
 - The database schema is `supabase/migrations/0001_init.sql`, tested in PGlite; the function `api`
   (`netlify/functions/api.ts`, its logic in `src/server/`) answers `/api/health` and `/api/answers`.
+- The pages' security headers (a content security policy with no inline script, no framing, nosniff, the referrer
+  policy) are `public/_headers`, written by `scripts/csp.ts`: after changing `index.html`, the sign-in panel's style or
+  Google's G, run `UPDATE_HEADERS=1 npx vitest run test/csp.test.ts`. No element may be given a `style` attribute.
 - The finger-drag sweeps in `e2e/m1b.spec.ts` run a fixed sample of their grid by default; `LB_FULL_SWEEPS=1
   npm run e2e` runs all of it (about 30 minutes on two workers): run it for any change to the end marker or its drag.
 - `scripts/lighthouse.mjs` measures the deployed page's Lighthouse figures on this machine, with no request reaching
