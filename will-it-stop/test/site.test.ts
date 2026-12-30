@@ -132,10 +132,9 @@ describe('AC-22 ready to deploy', () => {
     const job = ci.slice(start, end);
     expect(job).toMatch(/working-directory: will-it-stop/);
     for (const step of ['npm ci', 'npm run lint', 'npm run typecheck', 'npm run coverage', 'npm run build', 'npm run e2e']) expect(job, step).toContain(`run: ${step}`);
-    expect(job).toMatch(/services:\n\s+postgres:\n\s+image: [^\n]*postgres:17/);
-    expect(job).toMatch(/- 55437:5432/);
+    expect(job).toMatch(/uses: \.\/\.github\/actions\/postgres\n\s+with:\n\s+port: 55437\n/);
     expect(job).toMatch(/WIS_PG_URL: postgres:\/\/postgres:race@127\.0\.0\.1:55437\/postgres/);
-    expect(ci.match(/- 55437:5432/g)).toHaveLength(1);
+    expect(ci.match(/port: 55437\n/g)).toHaveLength(1);
     expect(read('test/schema-race.test.ts')).toMatch(/it\.runIf\(IN_CI\)\('WIS_PG_URL is set/);
   });
 
