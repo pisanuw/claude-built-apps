@@ -47,8 +47,8 @@ export interface SetHistogram {
   /** Each player's best total with how many players have it (for the bins and "better than"). */
   readonly scores: readonly ScoreCount[];
   /**
-   * Each player's best (total and steps) with how many players have it: as sent, only at the optimum (the steps chart)
-   * and at the total the request names (its place), by `trimResults`.
+   * Each player's best (total and steps) with how many players have it: as sent, only at the total the request names
+   * (its place) and below the optimum, by `trimResults`; the optimal ones are `optimalSteps` (`withOptimal`).
    */
   readonly results: readonly (SetResult & { readonly count: number })[];
   /** The players counted. */
@@ -124,13 +124,22 @@ export function placeAmong(mine: SetResult, scores: readonly ScoreCount[], resul
 }
 
 /**
- * The histogram as sent (R5.1-11): `results` holds one entry for each player's different (total, steps), about one a
- * player (216 KB of the 245 KB response at the set key's cap). The page needs them only for the steps chart (optimal
- * totals) and for the place of one result, its own (`keep`: the total just submitted, or the device's recorded best a
- * GET names). Every other entry is left out; `scores`, `bins` and `count` still count every player.
+ * The histogram as sent (R5.1-11, R7.1-2): `results` holds one entry for each player's different (total, steps), about
+ * one a player (216 KB of the 245 KB response at the set key's cap). The page needs them only for the place of one
+ * result, its own (`keep`: the total just submitted, or the device's recorded best a GET names), and for the steps
+ * chart, whose optimal bests `optimalSteps` already holds. So only the bests at `keep` below the optimum are kept; the
+ * page takes the optimal ones from `optimalSteps` (`withOptimal`). `scores`, `bins` and `count` still count every player.
  */
 export function trimResults<T extends SetHistogram>(h: T, keep: number | null): T {
-  return { ...h, results: h.results.filter((r) => r.total === h.optimum || r.total === keep) };
+  return { ...h, results: h.results.filter((r) => r.total === keep && r.total !== h.optimum) };
+}
+
+/**
+ * The bests a histogram's place and steps chart use: the optimal ones from `optimalSteps`, the others from `results`
+ * (a trimmed answer has no optimal entries in `results`; a whole one, such as a class's, has them twice).
+ */
+export function withOptimal(h: Pick<SetHistogram, 'optimum' | 'results' | 'optimalSteps'>): (SetResult & { count: number })[] {
+  return [...h.optimalSteps.map((s) => ({ total: h.optimum, steps: s.steps, count: s.count })), ...h.results.filter((r) => r.total !== h.optimum)];
 }
 
 /** The histogram of the rows `set_answers` listed. */

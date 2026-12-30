@@ -535,7 +535,7 @@ describe('R5.2-4 on the page', () => {
 describe('AC-67: Submit', () => {
   const histogram = (over: Partial<SetHistogram> = {}): SetHistogram => {
     const scores = [{ score: SET_OPTIMUM, count: 2 }, { score: SET_GREEDY, count: 3 }];
-    return { kind: 'set', optimum: SET_OPTIMUM, greedy: SET_GREEDY, bins: binsOf(SET_OPTIMUM, SET_GREEDY, scores), scores, results: [{ total: SET_OPTIMUM, steps: 500, count: 1 }, { total: SET_OPTIMUM, steps: 20_000, count: 1 }, { total: SET_GREEDY, steps: 30, count: 3 }], count: 5, optimalSteps: [], omitted: 0, drawn: 5, ...over };
+    return { kind: 'set', optimum: SET_OPTIMUM, greedy: SET_GREEDY, bins: binsOf(SET_OPTIMUM, SET_GREEDY, scores), scores, results: [{ total: SET_OPTIMUM, steps: 500, count: 1 }, { total: SET_OPTIMUM, steps: 20_000, count: 1 }, { total: SET_GREEDY, steps: 30, count: 3 }], count: 5, optimalSteps: [{ steps: 500, count: 1 }, { steps: 20_000, count: 1 }], omitted: 0, drawn: 5, ...over };
   };
   const posted = (h: SetHistogram, over: Partial<SetPostAnswer> = {}): SetPostAnswer => ({ ...h, recorded: true, score: SET_OPTIMUM, steps: 10_000, betterThan: 60, place: 2, ...over });
 
@@ -667,11 +667,12 @@ describe('AC-67: Submit', () => {
     api.autoSet = { post: { kind: 'ok', body: posted(histogram(), { score: SET_GREEDY, steps: 30 }) } };
     control('Submit').click();
     await flush();
-    // The optimum now, not counted ("busy"): the answer holds only the bests at the optimum (trimmed to its total).
+    // The optimum now, not counted ("busy"): as the server trims it (R7.1-2), the answer holds no bests in `results`:
+    // the optimal ones are its optimalSteps.
     await runAll((i) => okResult(i, true, 1000));
-    const trimmed = histogram({ results: [{ total: SET_OPTIMUM, steps: 500, count: 1 }, { total: SET_OPTIMUM, steps: 20_000, count: 1 }] });
+    const trimmed = histogram({ results: [] });
     // Everyone's read at the recorded best's total: two of the three greedy players took fewer steps than 30.
-    const read = histogram({ results: [{ total: SET_OPTIMUM, steps: 500, count: 1 }, { total: SET_OPTIMUM, steps: 20_000, count: 1 }, { total: SET_GREEDY, steps: 10, count: 2 }, { total: SET_GREEDY, steps: 30, count: 1 }] });
+    const read = histogram({ results: [{ total: SET_GREEDY, steps: 10, count: 2 }, { total: SET_GREEDY, steps: 30, count: 1 }] });
     api.autoSet = null;
     control('Submit').click();
     await flush();
@@ -681,8 +682,10 @@ describe('AC-67: Submit', () => {
     expect(api.setGetBests).toEqual([SET_GREEDY]);
     api.answer({ kind: 'ok', body: read });
     await flush();
-    // Place 5 of 5: two optimal players, then two greedy ones with fewer steps; never 6 counted (the trimmed answer lacked it).
+    // Place 5 of 5: two optimal players (from optimalSteps), then two greedy ones with fewer steps; never 6 counted.
     expect(document.querySelector('.set-histogram .hist-facts')?.textContent).toBe('Your place: 5 of 5 (by total demerits, then steps) · Better than 0% of players · 5 players counted');
+    // The steps chart is drawn from optimalSteps: two optimal players.
+    expect(all('.set-histogram .moves-chart .sr-only li').map((e) => e.textContent).join(' ')).toMatch(/1 player.*1 player|2 players/);
     expect(document.querySelector('.set-histogram .hist-note')?.textContent).toBe(SET_TEXT.busy);
     // The read failing: the answer's histogram, with no place.
     control('Submit').click();
@@ -996,7 +999,7 @@ describe('AC-70: a World 4 result in a class', () => {
   const NOTE = { code: CODE, name: 'Period 3', adjective: 1, noun: 2, hash: 'e'.repeat(64), levels: {} };
   const histogram = (over: Partial<SetHistogram> = {}): SetHistogram => {
     const scores = [{ score: SET_OPTIMUM, count: 1 }, { score: SET_GREEDY, count: 2 }];
-    return { kind: 'set', optimum: SET_OPTIMUM, greedy: SET_GREEDY, bins: binsOf(SET_OPTIMUM, SET_GREEDY, scores), scores, results: [{ total: SET_OPTIMUM, steps: 500, count: 1 }, { total: SET_GREEDY, steps: 30, count: 2 }], count: 3, optimalSteps: [], omitted: 0, drawn: 3, ...over };
+    return { kind: 'set', optimum: SET_OPTIMUM, greedy: SET_GREEDY, bins: binsOf(SET_OPTIMUM, SET_GREEDY, scores), scores, results: [{ total: SET_OPTIMUM, steps: 500, count: 1 }, { total: SET_GREEDY, steps: 30, count: 2 }], count: 3, optimalSteps: [{ steps: 500, count: 1 }], omitted: 0, drawn: 3, ...over };
   };
   const posted = (over: Partial<SetPostAnswer> = {}): SetPostAnswer => ({ ...histogram(), recorded: true, score: SET_OPTIMUM, steps: 10_000, betterThan: 60, place: 2, class_recorded: true, class: histogram({ count: 1, scores: [{ score: SET_OPTIMUM, count: 1 }], results: [{ total: SET_OPTIMUM, steps: 10_000, count: 1 }] }), ...over });
   async function inClass(storage = new FakeStorage(), note: object = NOTE) {
