@@ -45,7 +45,7 @@ function accountRows(): HTMLElement[] {
       'li',
       {},
       el('strong', {}, 'On this device when you sign in. '),
-      'Your session, a random id for the sign-in code and the time you asked for one, and the last pattern you ran. "Sign out" ends the session, the last pattern goes when the tab closes, and the rest stays until you clear the browser\'s data. Only this browser uses them. They are not in the download.',
+      'Your sign-in, which holds your email address, your name (if your sign-in has one) and the keys that keep you signed in; a random id for the sign-in code and the time you asked for one; and the last pattern you ran. "Sign out" removes the sign-in with your email address, name and keys; the random id stays after "Sign out"; the last pattern goes when the tab closes, and the rest stays until you clear the browser\'s data. Only this browser uses them. They are not in the download.',
     ),
     el(
       'li',
