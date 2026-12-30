@@ -862,6 +862,31 @@ describe('AC-65 and S3-3: the rule in the account, and a change of person', () =
     expect(document.body.textContent).toContain('1 saved rule');
   });
 
+  it('a change of person while "Delete my data" waits for a rule save sends no delete (D-95 kept with R5.1-7)', async () => {
+    const s = signedPage('#/rules');
+    s.server.rules.set(BOB.id, 'bob');
+    s.server.rows.set(BOB.id, new Map([['w1-01', { level_id: 'w1-01', level_key: 'w1-01.1', answer: [5], moves: 1 }]]));
+    page = s.p;
+    s.sign(ANN);
+    await loaded();
+    type(MINE);
+    s.rules.holding = true;
+    area().dispatchEvent(new Event('change'));
+    go('#/me');
+    control('Delete my data').click();
+    control('Yes, delete my data').click();
+    await flush();
+    // Another tab signs Bob in while Ann's delete waits for her rule save.
+    s.sign(BOB);
+    await flush();
+    s.rules.holding = false;
+    s.rules.release();
+    for (let k = 0; k < 10; k++) await flush();
+    expect(s.server.calls).not.toContain('delete');
+    expect(s.server.rules.get(BOB.id)).toBe('bob');
+    expect(s.server.rowsOf(BOB.id)).toHaveLength(1);
+  });
+
   it('`#/about` covers the rule in this browser, in the account, and World 4’s results', () => {
     page = mount('#/about');
     const text = document.body.textContent ?? '';
