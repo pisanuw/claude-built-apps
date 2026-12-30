@@ -24,6 +24,7 @@ import { httpClassApi, type ClassApi } from '../lib/class-api';
 import type { TeachApi } from '../lib/teach-api';
 import { Sound } from '../lib/sound';
 import { storedSignIn } from '../lib/stored-session';
+import { screenDrawn } from '../lib/first-paint';
 import { mountClass, mountClassBar } from './class';
 import { h } from './dom';
 import { renderHome } from './home';
@@ -371,6 +372,8 @@ export function mountApp(main: HTMLElement, ctx: Ctx, win: Window = window): App
     if (!first && focus) (main.querySelector('h1') as HTMLElement | null)?.focus();
     if (focus) win.scrollTo?.(0, 0);
     first = false;
+    // The account's data requests may start once this screen is painted (src/lib/first-paint.ts).
+    screenDrawn(win);
   };
   // The progress changed (another tab, or the account): the home list is drawn again, keeping the focus on the same
   // link, and an open screen takes the stored state.
