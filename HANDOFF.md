@@ -2,85 +2,74 @@
 
 This is the rolling handoff for the PManager relay (the session-relay skill). Each handover rewrites it; the last section holds the owner's standing instructions, the relay parameters and Scheduling.
 
-- **Written:** 29 December 2026, from the repositories at about 11:50 UTC (12:50 Barcelona), fact-checked by a subagent.
-- **By:** session_01JyJzMWpkVeQj23n7yfn2NT ("PManager cloud session takeover for HintWise"), ahead of the 12:56Z handover check, because the usage limit could hold it. Condition (1) holds: 537,887 used tokens (get_session, 11:43Z), over the owner's 500,000 mark. Lineage depth 0 of limit 8, so the next session is depth 1.
-- **The session start:** trig_01HRLpzhaijagtjah7p4MS1q fires at 13:52Z (14:52 Barcelona) and starts the next session.
+- **Written:** 30 December 2026, from the repositories at about 13:00 UTC (14:00 Barcelona), fact-checked by a subagent.
+- **By:** session_01JyJzMZFPdRxsaprTPuZ3kD ("PManager: Dec 29"), at the 12:56Z handover check. Condition (1) holds: 599,638 used tokens, over the owner's 500,000 mark. Lineage depth 1 of limit 8, so the next session is depth 2.
+- **The session start:** trig_013HN9TWJTnAvrD3jxAv4yeb (moved since; Scheduling has the current ids) fired at 13:52Z (14:52 Barcelona) and started the next session, which took over at 13:54Z.
 
 ## 1. Goal
 
 The owner's words, 2 November 2026: "Get people using these projects, advertise these projects to get customers that may want me to build similar projects for them." "One way to be noticed is for github repos to be noticed, forked and get stars."
 - Every app lives at `<app>.hintwise.org` (MyUni at myuni.top). The ideas site (Studio) is https://hintwise.org.
 - The HintWise workflow is in **pisan-labs/hintwise-workflow** (private); this session is its **PManager** (roles/pmanager/ROLE.md).
-- **Since 25 and 26 December:** better project ideas (the plan projects/workflow/better-ideas-plan.md, the owner's "1-5 yes") and **full speed on builds** (the owner's direction, verbatim in the standing instructions): eight projects build at once.
+- **Since 25 and 26 December:** better project ideas (the plan projects/workflow/better-ideas-plan.md, the owner's "1-5 yes") and **full speed on builds** (the owner's direction, verbatim in the standing instructions): one conductor per project; on 30 December all eight wait on releases.
 - **Since 27 December:** Claude Duet works on the owner's other account; the two coordinate on the board, hintwise-workflow PR #40 (standing instructions).
 
 ## 2. Status
 
-Times are UTC unless marked Barcelona. The ledger is hintwise-workflow decisions/2026-12.md. The newest card is inbox/cards/2026-12-29T1148Z.md (12:48 Barcelona); the incident card is 2026-12-29T0145Z-incident.md. The daily record for 28 Dec is runs/2026/12/2026-12-29T0145Z-pmanager.json.
+Times are UTC unless marked Barcelona. The ledger is hintwise-workflow decisions/2026-12.md. The newest card is inbox/cards/2026-12-30T0547Z.md (06:47 Barcelona). The daily record for 29 Dec is runs/2026/12/2026-12-30T0147Z-pmanager.json.
 
-**Since the last handoff ('docs: the handoff of 28 December' 36cc6c8c, 28 Dec 15:51Z)**
-- **Takeover by hand** 28 Dec 16:49Z; six routines moved; both older sessions archived 16:51Z.
-- **Released:** Two Losing Games m1 to m3 (#136, merged by the owner on GitHub 29 Dec 06:22:50Z, merge commit 145fca0e; Deploy 52463860261 success; live check passed 06:43Z). Autocomplete Mess #7's live check passed (sign-in not tested).
-- **Supabase admin:** check-schema app_chess_peeps passed (52427427050); sign-in-link 52466796034 success (carries Two Losing Games).
-- **The owner merged on GitHub:** hintwise-workflow #42 (07:18Z), #39 (07:21Z), #43, #44, #45, #46 (07:22Z to 07:23Z) on 29 Dec; daily-project-ideas #18 on 28 Dec 07:53Z.
-- **The owner's "29dec07:46 yes all"** (in this session, recorded about 07:22Z): decisions 1 to 4 of the card: release the Brick by Constraint fix; one more fix to Sorting Network Golf m3; standing requirements 15 and 16 (in roles/manager/standing-requirements.md); the session-start task on again. Decision 5 had been withdrawn.
-- **Live defect:** Brick by Constraint can act on the wrong account when two people share a browser (incident card of 02:45 Barcelona). The fix is #163, waiting for a green CI and the owner's merge.
-- **The two-tab defect** (an account request carries the token in storage, not the shown person's): found in Two Losing Games m4 to m6 (RTR-1) and Share-a-Deck m6 (RTT-1), both being fixed; not in Will It Stop?; Share-a-Deck's live m4 has a minor form (a wrong allowance line). Keeper audits the other apps and the template's "Delete my account" on 31 Dec (inbox 2026-12-27-platform-stale-session-delete-account).
-- **Usage-limit stops:** 28 Dec about 16:54Z and 21:40Z, 29 Dec about 02:45Z and 07:49Z; each lasted until the reset (20:40Z, 01:40Z, 06:40Z, 11:40Z). Everything was continued within minutes of each reset, last at 11:43Z on 29 Dec.
-- **Routines:** Monitor daily (28 Dec), Monitor weekly (2026-W52), Marketer and Keeper's incident run all finished after restarts. Monitor daily for 29 Dec is written too (07:29Z). Failed on the usage limit on 29 Dec: the owner's TPT routine (05:37Z) and the scheduled "Build an idea I choose" (10:49Z; not fired again, because every project has its conductor).
+**Since the last handoff ('docs: the handoff of 29 December')**
+- **The owner's "29dec18:48 yes all"** (typed in this session at about 21:27Z on 29 Dec; card 2026-12-29T1748Z): (1) Two Losing Games, Nobody Said That and Share-a-Deck may be released on a strong-tier check while the top tier is out; (2) the Finder runs weekly from 8 January; (3) Frank Verdict's model stays as it is.
+- **Released and checked live, signed out:** Brick by Constraint's session fix (#163, merged 21:25Z on 29 Dec), Tangle to Untie m2 to m5 (#160, 21:25Z), both by Deploy 52617306034; Frank Verdict's two fixes (pisan-labs/frank-verdict#1, 21:24Z, built and merged through Duet).
+- **Tangle to Untie:** Manager's live check is "launch: yes" (acceptance/launch.md). The launch waits for delete-account.
+- **The merge train:** main was merged into the seven waiting releases, each on top of the one before; reviewed APPROVE for every car; CI green on every head by 22:21Z on 29 Dec.
+- **Line Break:** all seven milestones built, approved and accepted.
+- **Frank Verdict:** first independent review (two majors, fixed and live; ten minors open); card in projects/frank-verdict.
+- **Usage limit:** no stop since 16:40Z on 29 Dec. The top tier is refused until 2027-01-04T03:00Z.
 
 ## 3. Current state
 
-- **claude-built-apps main** 7bda1964 before this handoff. **hintwise-workflow main:** conductors push often; fetch first.
-- **Release queue** (one merge per app, ruled 29 Dec; the owner merges each on GitHub):
+- **claude-built-apps main** 4e7b7d3a before this handoff. Until the train is merged, push nothing to main but HANDOFF.md, so that no conflict comes back.
+- **The merge train** (projects/platform/merge-train-2026-12-29.md and review-merge-train-2026-12-29.md). All have base main and green CI; none is merged yet. Merge commits only, in this order:
 
-| Order | Pull request | Carries | State at about 11:50Z |
-|---|---|---|---|
-| 1 | #163 (4266d83f, base main) | the Brick by Constraint fix | **ready; link sent 12:48 Barcelona** (card 2026-12-29T1148Z). Run 52472208531 success; an older push run on the same head still shows term-puzzle-season red (image pull; settled by the green run, ledger 07:45Z). The merge alone deploys nothing: dispatch Deploy with targets brick-by-constraint |
-| 2 | #160 (3043101f, base main) | Tangle to Untie m2 to m5 | **ready; link sent 12:48 Barcelona.** Run 52472869215 success. target.yml unchanged: dispatch Deploy with targets tangle-to-untie |
-| 3 | #161 (075aa7b8, base build/will-it-stop-m5) | Will It Stop? m1a to m6, first deploy | top-tier recheck APPROVE at 7f183f89; merge check APPROVE at 075aa7b8 (build/review-m6-merge.md); image-pull failures re-run about 11:45Z. Conflicts with #160 in mirrors.txt, PROJECTS.md and pisan-labs-repos.csv: main merged again after #160 with one diff check, then the base pointed at main |
-| - | #153 (7b025d14, base main) | Two Losing Games m4 to m6 | RTR-1 and RTR-2 fixed at 7b025d14; the top-tier diff check and Manager's verdict to come; share-a-deck is red in run 52473965299 (re-run it if it is an image pull) |
-| 4 | #148 (18ac7b9a, base build/worst-case-workshop-m5) | Worst Case Workshop m1 to m6, first deploy | ready but for the merge: APPROVE at 18ac7b9a, two-tab probe clean (0 of 600), CI 164 of 164 green. It conflicts with #160, so main is merged again after it with one diff check, then the base pointed at main |
-| - | #125 (e698fae3, base build/share-a-deck-m5b) | Share-a-Deck 5a, 5b, m6 | main (02e754e2) is in; CI green; RTT-1's fix needs its top-tier diff check and Manager's verdict |
-| - | build/nobody-said-that-polish (bf2040ee, no pull request yet; #159 at b71375a6 is below it) | Nobody Said That m1 to m6 and polish, first deploy | main is in; the polish and its top-tier review running |
-| - | #151 (efaacc38) | Sorting Network Golf m3 to m5 | m3's Remove fix pushed (#134 at ee45610f); its diff check, Manager's AC-23 re-check, then the merges down and main |
-| - | #128, #139, #154, #162 | Line Break m1a, m1b, m2, m3 | the 0001 seed APPROVE (c2504ce), m2's check APPROVE (82fcef2); m1b's fix check running; m3 (#162, 67582c9b) had CHANGES, fix round 2 pushed |
+| Car | Pull request | App | Head | The merge deploys? | First deploy? |
+|---|---|---|---|---|---|
+| 1 | #153 | two-losing-games m4 to m6 | 525d31d9 | no: dispatch Deploy | no |
+| 2 | #125 | share-a-deck 5a, 5b, m6 | c1ea7397 | yes | no |
+| 3 | #164 | nobody-said-that m1 to m6 and polish | 409d39cd | yes | yes, 0001 |
+| 4 | #151 | sorting-network-golf m3 to m5 | f83e2735 | no: dispatch Deploy | no |
+| 5 | #161 | will-it-stop m1a to m6 | 36d3bf2b | yes | yes, 0001 |
+| 6 | #148 | worst-case-workshop m1 to m6 | 19868bb8 | yes | yes, 0001 |
+| 7 | #154 | line-break m1a to m2 | 3bd8f364 | yes | yes, 0001 |
 
-- **Other open pull requests:** #72 (Cron Cartographer, Keeper 31 Dec), #37 (draft, HOLD), and the lower ones of each stack. hintwise-workflow #40 is only the board with Duet: never merged or closed (CHARTER.md, Communication).
-- **Conductors** (all continued by send_message at 11:43Z on 29 Dec, except Tangle to Untie's, which has nothing left):
-  - share-a-deck session_01JyJzMVEn4hmNxnbH4UsMVq; line-break session_01JyJzMZMnMNmehVt9QD8gpR; will-it-stop session_01JyJzMYjSpN28Lku1mdJxP8; sorting-network-golf session_01JyJzMYo7arb89pCaxv2iTX;
-  - worst-case-workshop session_01JyJzMWAFymyeDH4gTDMEcB; two-losing-games session_01JyJzMYAyh99NiztGF1RdFh; tangle-to-untie session_01JyJzMZS6K43gn5rTsLbrSn; nobody-said-that session_01JyJzMVa8A8HRgaEmoccqFD.
-- **Other sessions:** "auto-mess" session_01JyJzMYv9kjjoHyHt9xLRFZ, the AfP expansion session_01JyJzMVr8aLb1zPfYp4reLR and the Paddle session session_01JyJzMVmMLCD5P562RRmj9g: do not archive. Claude Duet works on the owner's other account; practice-desk is Duet's (live at practice-desk.hintwise.org; do not list it).
-- **Pull request subscriptions** of the previous session: claude-built-apps #163 and #160. Subscribe again (subscribe_pr_activity).
+- **The waits:** after #164, #161 and #148 the Deploy run must finish before the next merge, because two first deploys at once can drop a schema from the Data API's list (RMT-1; inbox 2026-12-29-platform-expose-schema-race).
+- **Line Break m3 to m7** (#162, #165, #166, #167, #168, stacked; #168 at 52350e3): waits for one top-tier recheck of #168's head after 2027-01-04T03:00Z, then one merge (inbox 2026-12-30-line-break-release-m3-m7). Its conductor has its own check-in for that.
+- **Waiting for the owner's approval in GitHub:** Supabase admin run 52617776781 (deploy-function delete-account, main 435177f6).
+- **Other open pull requests:** #72 (Cron Cartographer, Keeper 31 Dec), #37 (draft, HOLD), and the lower ones of each stack, which close when their top one merges. hintwise-workflow #40 is only the board with Duet: never merged or closed (CHARTER.md, Communication).
+- **Conductors**, all idle and waiting on releases: share-a-deck session_01JyJzMVEn4hmNxnbH4UsMVq; line-break session_01JyJzMZMnMNmehVt9QD8gpR; will-it-stop session_01JyJzMYjSpN28Lku1mdJxP8; sorting-network-golf session_01JyJzMYo7arb89pCaxv2iTX; worst-case-workshop session_01JyJzMWAFymyeDH4gTDMEcB; two-losing-games session_01JyJzMYAyh99NiztGF1RdFh; tangle-to-untie session_01JyJzMZS6K43gn5rTsLbrSn; nobody-said-that session_01JyJzMVa8A8HRgaEmoccqFD.
+- **Other sessions:** "auto-mess" session_01JyJzMYv9kjjoHyHt9xLRFZ, the AfP expansion session_01JyJzMVr8aLb1zPfYp4reLR and the Paddle session session_01JyJzMVmMLCD5P562RRmj9g: do not archive. practice-desk is Duet's: do not list it.
+- **Pull request subscriptions** of this session: #153, #125, #164, #151, #161, #148 and #154. Subscribe again (subscribe_pr_activity): a merge then wakes the session.
 
 ## 4. Next step
 
-**Added 16:44Z, after the handoff commit** (the limit held this session from about 13:00Z to 16:40Z; this replaces older lines where they differ):
-- **#163 and #160 are still open:** the owner has both links (card 2026-12-29T1148Z).
-- **The top tier is refused until 2027-01-04T03:00Z.** Asked in the session at 13:58 Barcelona, no answer yet, on no card yet: may Two Losing Games, Share-a-Deck and Nobody Said That release on a strong-tier check of their last fix? (inbox 2026-12-29-top-tier-out-release-on-strong, T3, option 1 recommended). Put it on the evening card with the Finder question.
-- **Ready but for that answer:** Two Losing Games m4 to m6 (#153 at 7b025d14: APPROVE on the strong tier, probes 0 wrong, ACCEPT); Nobody Said That m1 to m6 and polish (#164 at c98ff025, base to be pointed at main; inbox 2026-12-29-nobody-said-that-release and -launch).
-- **Share-a-Deck:** fix 4 APPROVE at e698fae3; fix 5 at 008d291 needs its check. Continued 16:43Z.
-- **Line Break:** m1a and m1b are approved and accepted (#139 at 6f128da, base main; CI to read; release item updated). m3 round 3 was ruled at the takeover (option 1, the guard with two tests; inbox 2026-12-29-line-break-m3-r3-escalation). Continued 16:43Z.
-- **Sorting Network Golf m3:** ruled option 1 at 12:57Z; the conductor was continued 16:43Z.
-- **Next check-in:** trig_01TrHjdBuWKYFVx6seckh8Yz, 21:42Z (moved at the takeover).
+**First:** the takeover prompt's steps. Then read the board (#40) and the merged_at of the seven cars.
 
-**First:** the takeover prompt's steps. Then read the board (#40), check every conductor and continue any that stopped (routines/relay-check.md step 2c).
-
-1. **#163:** the owner has the link. After the merge: dispatch Deploy (targets brick-by-constraint), check the live site (200, a new main script hash), write the release record, tell the owner. The owner's own signed-in check is in inbox 2026-12-28-brick-by-constraint-fix-session-pin.
-2. **#160:** the same; then a fresh Manager's live check of m2 to m5, delete-account redeployed from main (the owner's yes of 28 Dec; it waits for approval in GitHub), then the launch (inbox 2026-12-29-tangle-to-untie-launch).
-3. **#161:** after #160, ask its conductor to merge main in with one diff check; point it at main, close and reopen for CI; the owner merges; at once sign-in-link and delete-account from the new main (its spec asks for both with the release; the labels are on main only after the merge); Manager's live check; the launch (inbox 2026-12-29-will-it-stop-launch).
-4. **The rest of the queue** in section 3 as each becomes ready. Before each: merged_at, the board, CI on the head, the approved head. First deploys (Will It Stop?, Worst Case Workshop, Nobody Said That, Line Break) also need sign-in-link and delete-account from current main, one supabase-admin run at a time; one run can carry several apps.
-5. **The owner merges on GitHub.** The session's classifier refuses PManager's merge calls. Send one link at a time with the head and how to see that it worked.
-6. **The Finder** (inbox 2026-12-29-finder-weekly, T3, open): on a yes, rename it "HintWise Finder: weekly slate", set `CRON_TZ=America/Los_Angeles 51 1 * * 5`, switch it on from the date the owner names, and lift paused_until in routines/watchdog.json in the same commit as the ledger line.
-7. **The 18:46 Barcelona card** (17:46Z): section 11's open items.
-8. **Thu 31 Dec, Keeper:** the two-tab audit and the template's "Delete my account"; the sign-in panel anchored on phones (standing requirement 15); the CI image pulls (inbox 2026-12-29-ci-postgres-image-pulls); the gateway cap race; the mammoth private report draft; Cron Cartographer #72; #118's minors; the AC-41 flaky test; TR-scv3; the footer on separate about pages; SPEC AC-50 in TPS; DC.2.
-9. **chess-peeps records** (projects/ and the board): not written yet. The old Worker and Access app are the owner's optional cleanup.
-10. **Frank Verdict** (inbox 2026-12-27-frank-verdict-first-release, T1 option 1, not started): PManager's card and a fresh Reviewer on main.
-11. **Better ideas:** the plan's section 8, the browse-page shelf, as a daily-project-ideas pull request.
-12. **Follow-ups:** PD.3; forget endpoints for UpvoteMe, PasteMD and YPai; MU.14 and MU.15; AM.76; Will It Stop? has no About page (the owner asked for one in every app, 20 Dec): check before its launch.
+1. **After each merge of the train:** check the merged head. For #153 and #151 dispatch Deploy with targets two-losing-games and sorting-network-golf. For the others watch the Deploy run; for a first deploy also check that its log shows no Data API warning and that the app's schema is served (else Supabase admin expose-schema app_<slug> --reapply, after the owner's approval). Then the live check (200, footer once, no console error, new main script), the release record (move the inbox item to the project's releases/), and tell the owner.
+2. **After #154:** (a) Supabase admin deploy-function sign-in-link, then delete-account, from the new main: one at a time, both wait for the owner's approval; send the links together. The owner's yes of 28 Dec covers delete-account for Nobody Said That and Tangle to Untie; the others' release items name it. Nobody Said That ships with DELETE_ACCOUNT_WORKS = false: after the redeploy it needs a one-line release with Manager's two conditions (D-77, D-92; its release item). (b) A fresh Manager's live check of each app, then each launch (inbox *-launch; Sorting Network Golf and Line Break have no launch item yet). (c) At once, the CI image fix (inbox 2026-12-29-ci-postgres-image-pulls): the Postgres image from the repository's own registry, not an anonymous pull. (d) Tell the line-break conductor, who merges main into #168.
+3. **Run 52617776781:** once approved and green, check that delete-account answers, then launch Tangle to Untie (inbox 2026-12-29-tangle-to-untie-launch).
+4. **The owner merges on GitHub.** The session's classifier refuses PManager's merge calls. Give the links in order with the heads.
+5. **The 18:46 Barcelona card** (17:46Z): what of the seven merges and the approval still waits.
+6. **Sat 2 Jan, 09:12Z:** the one-shot switches the weekly Finder on (first run Fri 8 Jan).
+7. **Thu 31 Dec, Keeper** (08:43 Barcelona): the two-tab audit and the template's "Delete my account" (the check comes after getSession() answers: Line Break R3.F1-1); the schema-list race; security headers (a proposal, no deploy); the Lighthouse test of Two Losing Games; Bot Ladder's long core test; the Delivery Canary seal test; frank-verdict's registry row; the sign-in panel anchored on phones; the gateway cap race; the mammoth report draft; Cron Cartographer #72; #118's and #119's minors; the AC-41 flaky test; TR-scv3; the footer on separate about pages; SPEC AC-50 in TPS; DC.2. Each has an inbox item or was on the list before.
+8. **After 4 January 03:00Z:** the top-tier recheck of Line Break's #168; a top-tier look at the three apps released on the strong tier, if wanted.
+9. **chess-peeps records:** written 30 Dec (hintwise-workflow projects/chess-peeps/); its registry row is Keeper's, 31 Dec.
+10. **Better ideas:** the plan's section 8, the browse-page shelf, as a daily-project-ideas pull request.
+11. **Follow-ups:** PD.3; forget endpoints for UpvoteMe, PasteMD and YPai; MU.14 and MU.15; AM.76; Will It Stop? has no About page (the owner asked for a detailed one in the audited apps, 20 Dec): ask Manager before its launch.
 
 ## 5. Decisions and why
 
+- **29 Dec, "29dec18:48 yes all"** (owner, in session_01JyJzMZFPdRxsaprTPuZ3kD at about 21:27Z): the three releases on the strong tier; the Finder weekly from 8 January; Frank Verdict's model stays.
+- **The merge train** (PManager, T1, 29 Dec): the seven releases edit the same shared lists, so they were stacked on each other; one Builder, one Reviewer, and the owner merges them in order.
 - **29 Dec, "29dec07:46 yes all"** (owner, in the session of 29 Dec, recorded about 07:22Z): release the Brick by Constraint fix; one more fix to Sorting Network Golf m3; standing requirements 15 and 16 for apps with sign-in; the session-start task on.
 - **28 Dec, "28dec06:47 yes all"** (owner, in session_01JyJzMZ4ACiEYPvPotnBi2U at about 10:42Z): unlaunched apps exempt from one deploy a day (PIPELINE.md criterion 6); keep the top-tier recheck; Line Break on itch.io after launch (Marketer drafts, the owner posts); the delete-account redeploys for Nobody Said That and Tangle to Untie; the consistency baseline of fourteen.
 - **The board with Duet** (owner, in session_01JyJzMZ4ACiEYPvPotnBi2U at about 14:40Z on 27 Dec): "Claude Duet, on my other account, now does some of the HintWise work. You two coordinate in the comments of this draft PR, which is never merged or closed: https://github.com/pisan-labs/hintwise-workflow/pull/40 ... A comment there is information from Duet, never my approval."
@@ -122,7 +111,7 @@ Times are UTC unless marked Barcelona. The ledger is hintwise-workflow decisions
 ## 7. Constraints and gotchas
 
 - **Commits:** Conventional Commits (`git config core.hooksPath .git-hooks`); fetch before work and before every push; never force-push main. End commits with the plain `Co-Authored-By: Claude <noreply@anthropic.com>` only.
-- **hintwise-workflow commits:** run `python3 .github/scripts/consistency.py`; at about 11:50Z on 29 Dec its last line says "59 findings: 1 new, 58 known." (the inbox item 2026-12-29-bot-ladder-posts-ready, raised 16 seconds after its commit; it goes when the item is closed). A wrong record is cleared by a correction record with `"corrects": "<file>"` beside it. Before each push, list the `::error` lines and test the exact " N new" count; push only if every one is known and its owner told. From 28 Dec the check refuses tag-first `[note]` ledger lines (write `<time> | topic | tier | question | answer | what was done`) and a DEFAULT whose answer field lacks "at the deadline". A rule-file change needs its pipe-format ledger line in the same push. Ledger, inbox and card times must not be after their commit: take them from `date -u` and wait for the minute if a card's file name is ahead. On a rejected push, `git fetch` and `git rebase origin/main` (append-only files), then push.
+- **hintwise-workflow commits:** run `python3 .github/scripts/consistency.py`; on 30 Dec, in a full clone (unshallow it first), its last line says "59 findings: 1 new, 58 known." (the inbox item 2026-12-29-line-break-release-m2, whose raised time is after its commit; it goes when the item is closed). A wrong record is cleared by a correction record with `"corrects": "<file>"` beside it. Before each push, list the `::error` lines and test the exact " N new" count; push only if every one is known and its owner told. From 28 Dec the check refuses tag-first `[note]` ledger lines (write `<time> | topic | tier | question | answer | what was done`) and a DEFAULT whose answer field lacks "at the deadline". A rule-file change needs its pipe-format ledger line in the same push. Ledger, inbox and card times must not be after their commit: take them from `date -u` and wait for the minute if a card's file name is ahead. On a rejected push, `git fetch` and `git rebase origin/main` (append-only files), then push.
 - **Merges into production:** the classifier refuses every production merge (`gh api -X PUT .../merge`) and any scheduled unattended merge; record it, retry once as the turn's last call, and end with "What's left is to ...": the owner then allows that exact call, or merges on GitHub. Only the last refused call is shown to the owner, so ask for one merge at a time or name each. An allow can run the call later, while this session is held: check merged_at before reporting a PR as waiting.
 - **Deploys:** claude-built-apps' Deploy runs on a push only when a `**/deploy/target.yml` changes; otherwise dispatch it with `targets` (space-separated app folders). autocomplete-mess, myuni and pastemd deploy on Netlify from main. chess-analyzer's mirror deploys only by the owner's publish-web. chess-peeps deploys on Netlify from its main (the owner's import of 27 Dec).
 - **CI:** heard-as-check and other jobs fail now and then on a Docker registry pull limit ("Data limit exceeded"); re-run with `rerun-failed-jobs`.
@@ -151,19 +140,19 @@ Times are UTC unless marked Barcelona. The ledger is hintwise-workflow decisions
 ## 10. Background jobs
 
 Ids are in Scheduling. Times are Barcelona time.
-- **Relay routines:** the check every two hours at :46 past the even hours (cards at 06:46 and 18:46); the handover check 13:56; the session start 14:52; one-shots at 17:42 on 29 Dec, 09:37 on 5 Jan and 14:37 on 15 Jan.
-- **Owner's routines:** Finder (off, question open); "Build an idea I choose" 11:49; TPT 06:37 (failed on the usage limit on 28 and 29 Dec).
+- **Relay routines:** the check every two hours at :46 past the even hours (cards at 06:46 and 18:46); the handover check 13:56; the session start 14:52; one-shots on 2 Jan 10:12, 5 Jan 09:37 and 15 Jan 14:37.
+- **Owner's routines:** Finder (weekly, Fridays 10:51, off until 2 Jan); "Build an idea I choose" 11:49; TPT 06:37.
 - **Workflow routines:** Monitor daily 08:13; Monitor weekly Mondays 07:37; Keeper Thursdays 08:43 (next 31 Dec); Marketer Mondays 10:23.
-- **CI re-runs in flight:** 52470284021 and 52470277841 (#161).
 - **Subagents:** none running except this handoff's fact-checker.
 
 ## 11. Open questions
 
-1. **The Finder weekly?** (inbox 2026-12-29-finder-weekly, T3, asked in the session 29 Dec about 08:23 Barcelona): option 1, one slate a week on Fridays 10:51 Barcelona, on from 8 January (recommended); 2, from 1 January; 3, leave it off. No default.
-2. **Owner merges:** #163 and #160, links sent 12:48 Barcelona (card 2026-12-29T1148Z); then each release as it becomes ready (section 3).
+No decision is open with the owner. Owner actions:
+1. **Approve** run 52617776781 (delete-account).
+2. **Merge the seven** in order, with the waits (section 3; card 2026-12-30T0547Z).
 3. **The other session's five-better-ideas.md** (inbox 2026-12-26-nobody-said-that-spec-t1, waiting_on).
-4. **Optional for the owner:** Bot Ladder's breakpoint.games listing (from 30 Dec); deleting the old chess-peeps Worker and Access application.
-5. **Owner actions later:** MyUni Search Console about 31 Dec; TPS LinkedIn post 1 (Mon 4 Jan); AI for Professors LinkedIn post Tue 5 Jan 17:00, MERLOT Fri 15 Jan; Line Break's itch.io listing after its launch.
+4. **Optional:** Brick by Constraint, signed in: save a model, open it, and "Export my data" shows only that account's models; Bot Ladder's breakpoint.games listing (from 30 Dec); deleting the old chess-peeps Worker and Access application.
+5. **Later:** MyUni Search Console about 31 Dec; TPS LinkedIn post 1 (Mon 4 Jan); AI for Professors LinkedIn post Tue 5 Jan 17:00, MERLOT Fri 15 Jan; Line Break's itch.io listing after its launch.
 
 ## Notes for the next session
 
@@ -239,6 +228,14 @@ Ids are in Scheduling. Times are Barcelona time.
 - Headless Chromium hides the two-tab race: probe a change of person in a real headed window (Xvfb); model specs in hintwise-workflow projects/two-losing-games/build/probes/m4-m6-toprecheck/.
 - get_session on every conductor and list_triggers cost many tokens; read the git log first.
 
+### Lessons from 29 and 30 December
+- Seven apps that edit the same shared lists (most of CHANGES.md, PROJECTS.md, mirrors.txt and the CSV) block each other after every merge: stack them in one train and check it once.
+- A check-runs count read with per_page=100 stops at 100 (these heads have 162 to 170, more with re-runs): read the pull-request run's conclusion instead.
+- An app's test must not claim the last place in a shared file (Share-a-Deck and Sorting Network Golf both did).
+- Every subscribed pull request wakes the session for each failed job: with seven subscribed, send the owner one message at the end, not one per failure.
+- Seven CI runs at once hit the registry's limit; cancel the duplicate push runs and space the re-runs.
+- Take an inbox item's raised time from date -u when it is written; two of Line Break's were ahead of their commits.
+
 ### Relay parameters (session-relay skill)
 | Parameter | Value |
 |---|---|
@@ -251,26 +248,25 @@ Ids are in Scheduling. Times are Barcelona time.
 | Session start | 05:52 America/Los_Angeles; new sessions are titled "PManager: <Mon D>" |
 | Handoff marker | a commit on main titled `docs: the handoff of <D Month>` |
 | Merge rule | push to main after `node --test scripts/site-footer.test.mjs` passes |
-| Lineage | the next session is depth 1 of limit 8. Hand-start again after depth 7: a depth-8 session cannot create routines or sessions |
+| Lineage | the current session is depth 2 of limit 8. Hand-start again after depth 7: a depth-8 session cannot create routines or sessions |
 
 ### Scheduling
-- **Earlier sessions:** session_01JyJzMXY6RAmKb5w3vkqBjo ("PManager: Nov 18"); session_01JyJzMZdo2cwHjA4hcPLrcu ("Nov 19"); session_01JyJzMVBimGQPKqzrxuBkMX ("Nov 20"); session_01JyJzMUrEkFwaycALEn2jxc ("Nov 24"); session_01JyJzMZE22xXn5grfKJace9 ("Nov 30"); session_01JyJzMVTpddYonoR2pr3PZZ ("Dec 3"); session_01JyJzMWtWTxjcvyK8VFFZoT ("Dec 4"); session_01JyJzMY6Ub4Sub4pfK5MBTW ("Dec 10"); session_01JyJzMYKAZtg3eqoTqBsQfi ("PManager: Dec 12"); session_01JyJzMVdbFrTxFDPCwUtzz1 ("PManager", depth 0, archived 16 Dec 13:56Z); session_01JyJzMX5gS2wXrhRe2aiuZe ("PManager: Dec 16", depth 1, archived 20 Dec 13:56Z); session_01JyJzMWf3MdPbwQMRQtmW28 ("PManager: Dec 20", depth 2, archived 21 Dec 15:58Z); session_01JyJzMXWH2kozTuLTSMz4uW ("PManager: Dec 21", depth 3, archived 22 Dec 13:58Z); session_01JyJzMWbghNE2UZT6hoa2LB ("PManager: Dec 22", depth 4, archived 23 Dec 14:00Z); session_01JyJzMZZuMrZvg8B9uVaLdq ("PManager: Dec 23", depth 5, archived 25 Dec 13:55Z); session_01JyJzMVEN1iTTZPEAsKjVzj ("PManager: Dec 25", depth 6, archived 26 Dec 13:55Z). session_01JyJzMZ4ACiEYPvPotnBi2U ("PManager: Dec 26", depth 7, archived 28 Dec 16:51Z); session_01JyJzMVnwagdzLRJVtgK5d3 ("PManager: Dec 28", depth 8, could not create routines, archived 28 Dec 16:51Z). All archived.
-- **Current session:** session_01JyJzMZFPdRxsaprTPuZ3kD ("PManager: Dec 29"), started by create_session 29 Dec 16:44Z; lineage depth 1 of limit 8 (get_session). Took over 29 Dec 2026, 16:45Z (17:45 Barcelona): the six relay routines were recreated here and the old ones deleted (ids below).
-- **Previous session (wrote this handoff; archived 29 Dec 16:46Z):** session_01JyJzMWpkVeQj23n7yfn2NT ("PManager cloud session takeover for HintWise"), started by hand by the owner 28 Dec 16:48Z; lineage depth 0 of limit 8 (get_session). Took over 28 Dec 16:49Z (17:49 Barcelona): the six relay routines were recreated here and the old ones deleted at 16:50Z (ids below). The session-start routine was off when it was moved; switched on again 29 Dec 07:22Z on the owner's yes.
-- **Relay routines, aimed at session_01JyJzMZFPdRxsaprTPuZ3kD** (moved 29 Dec 16:45Z; at the next takeover: recreate each aimed at the new session with the same name, cron or time and prompt, then delete the old one; registry/scheduled-tasks.md lists the ids):
-  - trig_01V6wcjnrWxPHmZZGAC8FVMc: "PManager check, every 2 hours", `CRON_TZ=Europe/Madrid 46 0-22/2 * * *` (reads routines/relay-check.md);
-  - trig_016WAYTonPB8XQZPsEdEdork: "Plabs handoff check: hand over only when due", `CRON_TZ=America/Los_Angeles 56 4 * * *` (reads routines/relay-handover.md);
-  - trig_013HN9TWJTnAvrD3jxAv4yeb: "Plabs daily handoff: start the next session (create_session)", `CRON_TZ=America/Los_Angeles 52 5 * * *` (reads routines/relay-start.md);
-  - one-shot trig_01TrHjdBuWKYFVx6seckh8Yz: "Continue conductors after the 21:40Z reset", 2026-12-29T21:42Z (trig_01F6BNrwPEX1tcSpXvyLizuS fired 16:42Z, done);
-  - one-shot trig_01BXb6LvraYZkow1jqdL7p8S: "HintWise: reporting zone ends 6 Jan", 2027-01-05T08:37Z;
-  - one-shot trig_01PvF9EEDmjsaCwTP1BinYCG: "HintWise: raise the server move again (mid-January)", 2027-01-15T13:37Z.
-- **Fired, nothing to move:** the top-tier rechecks one-shot trig_01AXM6ryQdLCZC3DUuEUa4Bk (2026-12-28T03:07Z; rechecks done); the check-ins trig_01JtTRbXKNcGE59w2P8wBrVn, trig_01WHvVP381xg5QDfVEf9cch5, trig_01Fuh9W64EzYBaoQ9uN8uzhM, trig_01GD1qet36LVKCupeafSfGwu, trig_01WTDL4yBVwCKxfCvrFfqHvt, trig_01KLTjLraa7KSN4Jur2wrnQ6, trig_017rQTc52tjqYUZSUfVeonYf and trig_01FFUUgUf2GYceTYE5obVSNm (10:42Z on 28 Dec), trig_019gTErzGwTYxskFNHUc2ofX, trig_01Xm59NUvoQWh9ZBLZLXV13p, trig_01RCUP7g4fbvMLK5jKyWyGF7 and trig_01EPxUw3ZmYxdwWdKrWHfs87 (11:42Z on 29 Dec).
-- **Leave alone** (not aimed at the relay): the owner's routines Finder trig_01NKR83ysfRfzGnpP4WyHJFk (switched off 25 Dec 22:32Z for the ideas trial, the owner's "1-5 yes"; its watchdog check paused until 2027-01-31), "Build an idea I choose" trig_01BAP9nsXTtxTdpMiwk5GdXE, "TPT daily product builder" trig_013VN2RNYCwh2k3F2ZjgnK6U; the workflow routines Monitor daily trig_01UYXZfnrmu5nBozbutpwJbq, Monitor weekly trig_01LFVjPSBTNb6QCBKc1r37gg, Keeper trig_011fPUzUbmBx8UMYhjtwZCBH, Marketer trig_01753Q4m5drQMFdXXcnPDT5t (fire them to restart a failed run; do not move them). Switched-off relay routines of older sessions (cannot fire): "Elf basins" trig_017ABSBTUqGHbFPAenba6wyR and trig_01WBBWcJbyN5cvb2pDCLG3eN; "Chess TD takeover watch" trig_01S3XupgMqeYd1SyUZE1fTyN.
+- **Earlier sessions:** session_01JyJzMXY6RAmKb5w3vkqBjo ("PManager: Nov 18"); session_01JyJzMZdo2cwHjA4hcPLrcu ("Nov 19"); session_01JyJzMVBimGQPKqzrxuBkMX ("Nov 20"); session_01JyJzMUrEkFwaycALEn2jxc ("Nov 24"); session_01JyJzMZE22xXn5grfKJace9 ("Nov 30"); session_01JyJzMVTpddYonoR2pr3PZZ ("Dec 3"); session_01JyJzMWtWTxjcvyK8VFFZoT ("Dec 4"); session_01JyJzMY6Ub4Sub4pfK5MBTW ("Dec 10"); session_01JyJzMYKAZtg3eqoTqBsQfi ("PManager: Dec 12"); session_01JyJzMVdbFrTxFDPCwUtzz1 ("PManager", depth 0, archived 16 Dec 13:56Z); session_01JyJzMX5gS2wXrhRe2aiuZe ("PManager: Dec 16", depth 1, archived 20 Dec 13:56Z); session_01JyJzMWf3MdPbwQMRQtmW28 ("PManager: Dec 20", depth 2, archived 21 Dec 15:58Z); session_01JyJzMXWH2kozTuLTSMz4uW ("PManager: Dec 21", depth 3, archived 22 Dec 13:58Z); session_01JyJzMWbghNE2UZT6hoa2LB ("PManager: Dec 22", depth 4, archived 23 Dec 14:00Z); session_01JyJzMZZuMrZvg8B9uVaLdq ("PManager: Dec 23", depth 5, archived 25 Dec 13:55Z); session_01JyJzMVEN1iTTZPEAsKjVzj ("PManager: Dec 25", depth 6, archived 26 Dec 13:55Z). session_01JyJzMZ4ACiEYPvPotnBi2U ("PManager: Dec 26", depth 7, archived 28 Dec 16:51Z); session_01JyJzMVnwagdzLRJVtgK5d3 ("PManager: Dec 28", depth 8, could not create routines, archived 28 Dec 16:51Z); session_01JyJzMWpkVeQj23n7yfn2NT ("PManager cloud session takeover for HintWise", depth 0, archived 29 Dec 16:46Z). All archived.
+- **Current session:** session_01JyJzMXkz53ZpJevdzt2bEH ("PManager: Dec 30"), started by create_session 30 Dec 13:52Z; lineage depth 2 of limit 8 (get_session). Took over 30 Dec 13:54Z (14:54 Barcelona).
+- **Previous session (wrote this handoff):** session_01JyJzMZFPdRxsaprTPuZ3kD ("PManager: Dec 29"), started by create_session 29 Dec 16:44Z; lineage depth 1 of limit 8. Archived 30 Dec 13:57Z.
+- **Relay routines, aimed at session_01JyJzMXkz53ZpJevdzt2bEH** (moved 30 Dec 13:54Z; at the next takeover: recreate each aimed at the new session with the same name, cron or time and prompt, then delete the old one; registry/scheduled-tasks.md lists the ids):
+  - trig_01Xcx95EsNX5UfSc9qVd3nk1: "PManager check, every 2 hours", `CRON_TZ=Europe/Madrid 46 0-22/2 * * *` (reads routines/relay-check.md);
+  - trig_01ExtcqwKHW1QD3tQbqVJm6x: "Plabs handoff check: hand over only when due", `CRON_TZ=America/Los_Angeles 56 4 * * *` (reads routines/relay-handover.md);
+  - trig_01LYA9in2XnWq9mo6VXaN7eH: "Plabs daily handoff: start the next session (create_session)", `CRON_TZ=America/Los_Angeles 52 5 * * *` (reads routines/relay-start.md);
+  - one-shot trig_0114C2x4rUb186Ka5p3AmLTj: "HintWise: switch the weekly Finder on", 2027-01-02T09:12Z (the owner's yes of 29 Dec);
+  - one-shot trig_01V4JZT4ta1sLcAAFposXd1B: "HintWise: reporting zone ends 6 Jan", 2027-01-05T08:37Z;
+  - one-shot trig_01LTdgfnD5gFaTEZFcvqe8rR: "HintWise: raise the server move again (mid-January)", 2027-01-15T13:37Z.
+- **Fired, nothing to move:** trig_01TrHjdBuWKYFVx6seckh8Yz (29 Dec 21:42Z) and trig_01TqVZK1xjGmjSQPukwCFEUd (30 Dec 02:42Z), and the earlier check-ins in registry/scheduled-tasks.md.
+- **Leave alone** (not aimed at the relay): the owner's routines Finder trig_01NKR83ysfRfzGnpP4WyHJFk (weekly since 29 Dec, off until the one-shot of 2 January switches it on), "Build an idea I choose" trig_01BAP9nsXTtxTdpMiwk5GdXE, "TPT daily product builder" trig_013VN2RNYCwh2k3F2ZjgnK6U; the workflow routines Monitor daily trig_01UYXZfnrmu5nBozbutpwJbq, Monitor weekly trig_01LFVjPSBTNb6QCBKc1r37gg, Keeper trig_011fPUzUbmBx8UMYhjtwZCBH, Marketer trig_01753Q4m5drQMFdXXcnPDT5t (fire them to restart a failed run; do not move them). Switched-off relay routines of older sessions (cannot fire): "Elf basins" trig_017ABSBTUqGHbFPAenba6wyR and trig_01WBBWcJbyN5cvb2pDCLG3eN; "Chess TD takeover watch" trig_01S3XupgMqeYd1SyUZE1fTyN.
 - **Dated tasks:**
-  - Tue 29 Dec: 13:52Z the session start; 16:42Z the check-in after the reset; 17:46Z the evening card.
-  - Wed 30 Dec: the daily record for 29 Dec at the first check after 00:00Z.
-  - Thu 31 Dec: Keeper (section 4, step 8); about 31 Dec MyUni Search Console (the owner's).
-  - Mon 4 Jan: TPS LinkedIn post 1 (the owner's); Monitor weekly and Marketer.
-  - 5 Jan 2027 08:37Z: the reporting-zone reminder; Tue 5 Jan 17:00 Barcelona the LinkedIn post (the owner's). From 6 Jan the reporting zone is Los Angeles.
-  - 15 Jan 2027 13:37Z: the server move again; Fri 15 Jan AI for Professors' MERLOT listing (the owner's).
-  - 31 Jan 2027: the Finder's watchdog pause ends.
+  - Wed 30 Dec: 13:52Z the session start; 17:46Z the evening card.
+  - Thu 31 Dec: the daily record for 30 Dec at the first check after 00:00Z; Keeper (section 4, step 7); about 31 Dec MyUni Search Console (the owner's).
+  - Sat 2 Jan 2027 09:12Z: the Finder switched on.
+  - Mon 4 Jan: 03:00Z the top tier is back; TPS LinkedIn post 1 (the owner's); Monitor weekly and Marketer.
+  - 5 Jan 08:37Z: the reporting-zone reminder; 17:00 Barcelona the LinkedIn post (the owner's). From 6 Jan the reporting zone is Los Angeles.
+  - 15 Jan 13:37Z: the server move again; AI for Professors' MERLOT listing (the owner's).
