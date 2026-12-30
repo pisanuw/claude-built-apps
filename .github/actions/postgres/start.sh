@@ -15,6 +15,9 @@ APT=(sudo env DEBIAN_FRONTEND=noninteractive UCF_FORCE_CONFFOLD=1 apt-get -q
 install_postgres() {
   local codename attempt
   codename=$(. /etc/os-release && echo "$VERSION_CODENAME")
+  # Gone again when this script ends, however it ends: a later apt-get update in the job (playwright install
+  # --with-deps) must not depend on this host. The key stays; it is the runner's own.
+  trap 'sudo rm -f "$LIST"' EXIT
   echo "deb [signed-by=$KEY] https://apt.postgresql.org/pub/repos/apt $codename-pgdg main" | sudo tee "$LIST"
   # The package would otherwise create and start a cluster of its own.
   echo 'create_main_cluster = false' | sudo tee -a /etc/postgresql-common/createcluster.conf >/dev/null
