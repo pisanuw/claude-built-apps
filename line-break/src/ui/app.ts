@@ -96,7 +96,7 @@ export function makeCtx(store: Store, deps: CtxDeps = {}): Ctx {
   });
   // Made before the app listens to the cloud, so a change of person reaches the rule's copies before any screen draws.
   const rules = new RuleKeeper(storage, cloud, deps.rules ?? null);
-  const classes = new ClassKeeper(storage, cloud);
+  const classes = new ClassKeeper(storage, cloud, () => void device.renew());
   const ctx: Ctx = {
     rules,
     classes,

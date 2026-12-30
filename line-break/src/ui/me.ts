@@ -25,6 +25,15 @@ export const ME_TEXT = {
   nothing: 'Nothing solved yet.',
 } as const;
 
+/**
+ * What "Clear it" and "Delete my data" leave (R6.1-1, D-155): the class this browser joined is kept, with the member's
+ * first settings there, because only "Leave class" (or the instructor) removes a member (section 5). Said only when
+ * there is a class.
+ */
+export const classKeptAsk = (name: string): string =>
+  `Your class ${name} is kept on this browser, with your nickname and your first settings there; to remove them, use “Leave class” at the top of the page.`;
+export const classKeptDone = (name: string): string => `Your class ${name} is kept on this browser; “Leave class” at the top of the page removes it.`;
+
 const plural = (n: number, one: string, many: string, none: string) => (n === 0 ? none : n === 1 ? `1 ${one}` : `${numText(n)} ${many}`);
 
 /** What "Delete my data" says it deleted. */
@@ -94,18 +103,21 @@ export function mountMe(main: HTMLElement, ctx: Ctx): Screen {
   drawList();
 
   /** A button that opens one confirmation in place: what goes, then "Yes, …" and "Keep it". */
-  const confirmable = (label: string, what: string, yes: string, act: (done: () => void, busy: (on: boolean) => void) => void) => {
+  const confirmable = (label: string, what: () => string, yes: string, act: (done: () => void, busy: (on: boolean) => void) => void) => {
     const open = h('button', { type: 'button', class: 'button' }, label);
     const box = h('div', { class: 'confirm', hidden: '' });
     const go = h('button', { type: 'button', class: 'button primary' }, yes);
     const keep = h('button', { type: 'button', class: 'button' }, 'Keep it');
-    box.append(h('p', {}, what), h('div', { class: 'buttons' }, go, keep));
+    const said = h('p', {});
+    box.append(said, h('div', { class: 'buttons' }, go, keep));
     const close = () => {
       box.hidden = true;
       open.hidden = false;
     };
     open.addEventListener('click', () => {
       message.textContent = '';
+      // Written when opened: the class may have been joined or left in another tab since the screen was drawn.
+      said.textContent = what();
       box.hidden = false;
       open.hidden = true;
       go.focus();
@@ -132,6 +144,12 @@ export function mountMe(main: HTMLElement, ctx: Ctx): Screen {
     return h('div', { class: 'me-action' }, open, box);
   };
 
+  /** A text, and after it what is kept of the class this browser joined, when there is one (R6.1-1). */
+  const withClass = (text: string, kept: (name: string) => string): string => {
+    const note = ctx.classes.current();
+    return note ? `${text} ${kept(note.name)}` : text;
+  };
+
   if (!person) {
     message.textContent = farewell;
     farewell = '';
@@ -142,11 +160,11 @@ export function mountMe(main: HTMLElement, ctx: Ctx): Screen {
     section.append(
       h('p', {}, ME_TEXT.signedOut, ' ', ME_TEXT.signInToKeep),
       listSlot,
-      confirmable('Clear it', ME_TEXT.clearWhat, 'Yes, clear it', (done) => {
+      confirmable('Clear it', () => withClass(ME_TEXT.clearWhat, classKeptAsk), 'Yes, clear it', (done) => {
         cloud.clearDevice();
         ctx.rules.clearDevice();
         done();
-        message.textContent = ME_TEXT.cleared;
+        message.textContent = withClass(ME_TEXT.cleared, classKeptDone);
       }),
       message,
     );
@@ -185,7 +203,7 @@ export function mountMe(main: HTMLElement, ctx: Ctx): Screen {
     h('h2', {}, 'Your data'),
     h('p', {}, 'The file holds your progress, your saved rule, your classes, when you first and last came, and your sign-in’s email address and name, as JSON.'),
     h('div', { class: 'me-action' }, download),
-    confirmable('Delete my data', ME_TEXT.deleteWhat, 'Yes, delete my data', (done, busy) => {
+    confirmable('Delete my data', () => withClass(ME_TEXT.deleteWhat, classKeptAsk), 'Yes, delete my data', (done, busy) => {
       busy(true);
       message.textContent = 'Deleting.';
       // The rule's keeper waits for a save already out and starts none until the delete is answered (R5.1-7).
@@ -196,7 +214,7 @@ export function mountMe(main: HTMLElement, ctx: Ctx): Screen {
           if (destroyed) return;
           busy(false);
           done();
-          message.textContent = deletedText(counts);
+          message.textContent = withClass(deletedText(counts), classKeptDone);
         },
         () => {
           if (destroyed) return;

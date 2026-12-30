@@ -100,48 +100,79 @@ export type Farewell = 'left' | 'gone';
 export class ClassKeeper {
   private person: string | null = null;
   private why: Farewell | null = null;
-  private memory = new Map<string, string>();
+  /** The page's own copy of each write storage refused; null for a refused removal (D-32's pattern, R6.1-5). */
+  private memory = new Map<string, string | null>();
   private readonly listeners = new Set<() => void>();
 
+  /**
+   * `renew` gives this browser a new device id (the cloud's device). It is called when the keeper finds another
+   * person's class note left behind by a session that ended while no page saw it (R6.1-2, D-156): the note goes, and
+   * a new id means the next person's member hash for that class is not the person before's.
+   */
   constructor(
     private readonly storage: () => Storage | null,
     cloud: Cloud,
+    private readonly renew: () => void = () => undefined,
   ) {
     cloud.on((e) => {
       if (e === 'person') this.onPerson(cloud.person()?.id ?? null);
+      else if (e === 'known') this.dropOthers(null);
     });
     const now = cloud.person()?.id ?? null;
     if (now) this.onPerson(now);
+    else if (cloud.isKnown()) this.dropOthers(null);
   }
 
   // ---- storage, with the page's own copy while storage cannot be used ---------------------------------------------
   private read(key: string): string | null {
+    // A write storage refused is newer than what storage holds (R6.1-5).
+    if (this.memory.has(key)) return this.memory.get(key) ?? null;
     try {
-      const s = this.storage();
-      if (s) {
-        const v = s.getItem(key);
-        if (v !== null || !this.memory.has(key)) return v;
-      }
+      return this.storage()?.getItem(key) ?? null;
     } catch {
-      // blocked: the page's copy
+      return null;
     }
-    return this.memory.get(key) ?? null;
   }
 
   private write(key: string, value: string | null): void {
-    if (value === null) this.memory.delete(key);
-    else this.memory.set(key, value);
+    this.memory.set(key, value);
     try {
       const s = this.storage();
       if (!s) return;
       if (value === null) s.removeItem(key);
-      else {
-        s.setItem(key, value);
-        this.memory.delete(key);
-      }
+      else s.setItem(key, value);
+      this.memory.delete(key);
     } catch {
       // blocked or full: kept for this page
     }
+  }
+
+  /** The person keys of class notes in storage and in the page's copy. */
+  private personKeys(): string[] {
+    const keys = new Set<string>();
+    for (const [k, v] of this.memory) if (v !== null && k.startsWith(CLASS_PERSON_PREFIX)) keys.add(k);
+    try {
+      const s = this.storage();
+      if (s) for (let i = 0; i < s.length; i++) {
+        const k = s.key(i);
+        if (k && k.startsWith(CLASS_PERSON_PREFIX) && !(this.memory.has(k) && this.memory.get(k) === null)) keys.add(k);
+      }
+    } catch {
+      // blocked: the page's copy only
+    }
+    return [...keys];
+  }
+
+  /**
+   * Removes every person's class note but `keepId`'s. Such a note is left only when that person's session ended while
+   * no page of this browser saw it (revoked, or "Delete my account" on another device): a change of person the page
+   * sees removes it. The device id is renewed then, as a sign-out would have (R6.1-2).
+   */
+  private dropOthers(keepId: string | null): void {
+    const stale = this.personKeys().filter((k) => k !== classKey(keepId));
+    if (!stale.length) return;
+    for (const k of stale) this.write(k, null);
+    this.renew();
   }
 
   private noteOf(userId: string | null): ClassNote | null {
@@ -235,10 +266,15 @@ export class ClassKeeper {
     this.person = next;
     this.why = null;
     if (next && !prev) {
-      // From nobody to a person: the signed-out note moves to the person, unless they already keep one.
+      this.dropOthers(next);
+      // From nobody to a person: the signed-out note moves to the person when they keep none. When they keep one, it
+      // stays where it is, the signed-out visitor's, shown again when nobody is signed in, where "Leave class" ends
+      // it; it is not dropped, which would leave its member with no way back but the instructor (R6.1-2 (b)).
       const anon = this.noteOf(null);
-      this.keep(null, null);
-      if (anon && !this.noteOf(next)) this.keep(next, anon);
+      if (anon && !this.noteOf(next)) {
+        this.keep(next, anon);
+        this.keep(null, null);
+      }
     }
     this.changed();
   }

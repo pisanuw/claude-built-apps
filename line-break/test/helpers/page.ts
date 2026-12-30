@@ -78,6 +78,13 @@ export class FakeStorage {
   removeItem(k: string) {
     this.map.delete(k);
   }
+  get length() {
+    if (this.throwing) throw new Error('blocked');
+    return this.map.size;
+  }
+  key(i: number) {
+    return [...this.map.keys()][i] ?? null;
+  }
   progress() {
     return JSON.parse(this.map.get(STORAGE_KEY) ?? 'null');
   }

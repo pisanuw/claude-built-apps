@@ -43,14 +43,22 @@ class MemStorage {
   removeItem(k: string) {
     this.map.delete(k);
   }
+  get length() {
+    return this.map.size;
+  }
+  key(i: number) {
+    return [...this.map.keys()][i] ?? null;
+  }
 }
 
 /** The part of Cloud the keeper listens to: who is signed in, and a 'person' event. */
 function fakeCloud() {
   let who: string | null = null;
+  let known = false;
   const ls = new Set<(e: string) => void>();
   const cloud = {
     person: () => (who ? { id: who, email: null } : null),
+    isKnown: () => known,
     on: (f: (e: string) => void) => {
       ls.add(f);
       return () => ls.delete(f);
@@ -60,7 +68,13 @@ function fakeCloud() {
     cloud,
     set(id: string | null) {
       who = id;
+      known = true;
       for (const f of ls) f('person');
+    },
+    /** The first sign-in state arrives, and it is nobody. */
+    nobody() {
+      known = true;
+      for (const f of ls) f('known');
     },
   };
 }
@@ -165,13 +179,13 @@ describe('AC-69: the class this browser joined', () => {
     c.set('B');
     expect(k.current()).toBeNull();
     expect([...storage.map.keys()]).toEqual([]);
-    // a person who already keeps a class keeps theirs; the signed-out one is dropped
+    // a person who already keeps a class keeps theirs; the signed-out one stays, the signed-out visitor's (R6.1-2 (b))
     c.set(null);
     k.join({ ...NOTE, code: 'zzzzzzzz' });
     storage.setItem(classKey('C'), JSON.stringify({ ...NOTE, levels: {} }));
     c.set('C');
     expect(k.current()?.code).toBe('abcdefgh');
-    expect(storage.map.has(CLASS_KEY)).toBe(false);
+    expect(JSON.parse(storage.map.get(CLASS_KEY) ?? 'null').code).toBe('zzzzzzzz');
     expect(k.isKey(classKey('C'))).toBe(true);
     expect(k.isKey(CLASS_KEY)).toBe(false);
     expect(k.isKey(null)).toBe(true);

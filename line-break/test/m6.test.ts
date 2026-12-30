@@ -30,6 +30,8 @@ import { csvIo, TEACH_TEXT } from '../src/ui/teach';
 import { mountLazyTeach } from '../src/ui/app';
 import { renderShare, SHARE_TEXT } from '../src/ui/share';
 import { STORED, renderAbout } from '../src/ui/about';
+import { classKeptAsk, classKeptDone, ME_TEXT } from '../src/ui/me';
+import { localDevice } from '../src/lib/device';
 import { mountSoundButton, Sound, type SoundName } from '../src/lib/sound';
 import type { ShareFacts } from '../src/core/share';
 
@@ -426,6 +428,121 @@ describe('AC-70: the reveal in a class', () => {
     control("Try again: load your class's results").click();
     await settle();
     expect(document.querySelector('.class-slot')?.textContent).toContain(CLASS_TEXT.changed);
+  });
+
+  it('R6.1-1: “Clear it” (signed out) keeps the class and says so, in the confirmation and after; with no class, no class is named', async () => {
+    const api = new FakeApi();
+    api.auto = { post: { kind: 'ok', body: posted({ class_recorded: true, class: classHist }) } };
+    const { storage } = await joined(api);
+    go('#/level/w1-01');
+    solve();
+    await settle();
+    const before = storage.map.get(CLASS_KEY);
+    expect(JSON.parse(before ?? 'null').levels).not.toEqual({});
+    go('#/me');
+    control('Clear it').click();
+    const ask = document.querySelector('.confirm:not([hidden]) p')?.textContent ?? '';
+    expect(ask).toBe(`${ME_TEXT.clearWhat} ${classKeptAsk('Period 3')}`);
+    control('Yes, clear it').click();
+    expect(document.body.textContent).toContain(`${ME_TEXT.cleared} ${classKeptDone('Period 3')}`);
+    // What it says holds: the class, with its first settings, and the membership are kept.
+    expect(storage.map.get(CLASS_KEY)).toBe(before);
+    expect(bar().textContent).toContain('In class Period 3');
+    // About says the same (R6.1-1), and what a session ending unseen leaves (R6.1-2).
+    expect(STORED.browser).toContain('“Clear it” and “Delete my data” leave it');
+    expect(STORED.classNote).toContain('“Clear it” and “Delete my data” on Your progress leave it, and you stay in the class');
+    expect(STORED.classNote).toContain('then it is forgotten, and this browser gets a new device id');
+    // The nearest case: no class, and the words name none.
+    page?.app.destroy();
+    page = mount('#/me');
+    control('Clear it').click();
+    expect(document.querySelector('.confirm:not([hidden]) p')?.textContent).toBe(ME_TEXT.clearWhat);
+    control('Yes, clear it').click();
+    expect(document.body.textContent).not.toContain('Leave class');
+  });
+
+  it('R6.1-1: “Delete my data” (signed in) keeps the class and says so; the class joined in another tab is named when the confirmation opens', async () => {
+    const storage = new FakeStorage();
+    const server = new FakeServer();
+    const holder: { p: Page | null } = { p: null };
+    const p = mount('#/me', storage, new FakeApi(), undefined, { account: server.as(() => holder.p?.ctx.cloud.person()?.id ?? null), accountControl: () => document.createElement('details'), classApi: new FakeClasses(), random: seq(0) });
+    holder.p = p;
+    page = p;
+    p.ctx.cloud.setPerson(ANN);
+    await settle();
+    control('Delete my data').click();
+    expect(document.querySelector('.confirm:not([hidden]) p')?.textContent).toBe(ME_TEXT.deleteWhat);
+    control('Keep it').click();
+    // Another tab joins: the note appears in storage, and the confirmation opened now names the class.
+    storage.map.set(classKey(ANN.id), JSON.stringify({ code: CODE, name: 'Period 3', adjective: 0, noun: 0, hash: 'e'.repeat(64), levels: { [L1.key]: { answer: [...S1.optimum.answer], moves: 5, state: 'recorded' } } }));
+    const note = storage.map.get(classKey(ANN.id));
+    control('Delete my data').click();
+    expect(document.querySelector('.confirm:not([hidden]) p')?.textContent).toBe(`${ME_TEXT.deleteWhat} ${classKeptAsk('Period 3')}`);
+    control('Yes, delete my data').click();
+    await settle();
+    expect(document.body.textContent).toContain(classKeptDone('Period 3'));
+    expect(storage.map.get(classKey(ANN.id))).toBe(note);
+  });
+
+  it('R6.1-2: another person’s class note left by a session that ended unseen is dropped, with a new device id, so the next person joins as their own member', async () => {
+    const storage = new FakeStorage();
+    let ids = 0;
+    const device = () => localDevice(() => storage as unknown as Storage, () => (++ids).toString(16).padStart(32, '0'));
+    const classes = new FakeClasses();
+    const server = new FakeServer();
+    const open = (first: typeof ANN | null) => {
+      const holder: { p: Page | null } = { p: null };
+      const p = mount(`#/class/${CODE}`, storage, new FakeApi(), device(), { account: server.as(() => holder.p?.ctx.cloud.person()?.id ?? null), classApi: classes, random: seq(0.5 / 64, 0.5 / 64) });
+      holder.p = p;
+      page = p;
+      p.ctx.cloud.setPerson(first);
+      return p;
+    };
+    // Page 1: Ann signs in and joins. Her session then ends with no page open: her note stays in storage.
+    open(ANN);
+    await settle();
+    control('Join').click();
+    await settle();
+    const annHash = [...classes.members.keys()][0];
+    page?.app.destroy();
+    expect(storage.map.has(classKey(ANN.id))).toBe(true);
+    // Page 2: the first state is nobody; then Bob signs in and joins.
+    const p2 = open(null);
+    expect(storage.map.has(classKey(ANN.id))).toBe(false);
+    p2.ctx.cloud.setPerson(BOB);
+    go(`#/class/${CODE}`);
+    await settle();
+    control('Join').click();
+    await settle();
+    expect(classes.members.size).toBe(2);
+    expect(memberHash(p2.ctx.device.id(), CODE)).not.toBe(annHash);
+    // Another form: Bob is the page's first state (no nobody before); Ann's note is dropped as well.
+    page?.app.destroy();
+    storage.map.set(classKey(ANN.id), JSON.stringify({ code: CODE, name: 'Period 3', adjective: 0, noun: 0, hash: annHash, levels: {} }));
+    const idBefore = localDevice(() => storage as unknown as Storage, () => 'x'.repeat(32)).id();
+    const p3 = open(BOB);
+    expect(storage.map.has(classKey(ANN.id))).toBe(false);
+    expect(p3.ctx.device.id()).not.toBe(idBefore);
+    // The nearest case: Ann's own note when Ann signs in again is kept, and the id is not renewed.
+    page?.app.destroy();
+    storage.map.clear();
+    storage.map.set(classKey(ANN.id), JSON.stringify({ code: CODE, name: 'Period 3', adjective: 0, noun: 0, hash: annHash, levels: {} }));
+    const p4 = open(ANN);
+    const id4 = p4.ctx.device.id();
+    p4.ctx.cloud.setPerson(ANN);
+    expect(storage.map.has(classKey(ANN.id))).toBe(true);
+    expect(p4.ctx.device.id()).toBe(id4);
+  });
+
+  it('R6.1-5: storage that can be read but not written still keeps the first class answer for the page, and sends it for the class', async () => {
+    const api = new FakeApi();
+    api.auto = { post: { kind: 'ok', body: posted({ class_recorded: true, class: classHist }) } };
+    const { storage } = await joined(api);
+    storage.readOnly = true;
+    go('#/level/w1-01');
+    solve();
+    await settle();
+    expect(api.postClasses[0]).toEqual({ code: CODE, member: expect.any(String), only: false });
   });
 
   it('AC-50: a change of person forgets the class of the person before; nothing of it reaches the next person', async () => {

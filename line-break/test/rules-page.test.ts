@@ -806,8 +806,8 @@ describe('AC-65 and S3-3: the rule in the account, and a change of person', () =
     storage.map.set(RULE_KEY, JSON.stringify({ source: MINE }));
     storage.map.set(RECORDED_KEY, JSON.stringify({ key: SET_KEY, hash: 'a'.repeat(64), total: 1, steps: 1, optimal: false }));
     page = mount('#/me', storage);
-    expect(document.body.textContent).toContain('your World 4 rule');
     control('Clear it').click();
+    expect(document.body.textContent).toContain('your World 4 rule');
     control('Yes, clear it').click();
     expect(storage.map.has(RULE_KEY)).toBe(false);
     expect(storage.map.has(RECORDED_KEY)).toBe(false);
