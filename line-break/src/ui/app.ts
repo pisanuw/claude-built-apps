@@ -30,7 +30,7 @@ import { h } from './dom';
 import { renderHome } from './home';
 import { mountLevel } from './level';
 import { renderAbout } from './about';
-import { io as pageIo, mountMe } from './me';
+import { mountMe, tryAgainButton } from './me';
 import { mountAdmin } from './admin';
 
 export interface Ctx {
@@ -332,8 +332,7 @@ export function mountApp(main: HTMLElement, ctx: Ctx, win: Window = window): App
   const showSlow = () => {
     slowTimer = null;
     if (cloud.isKnown() || main.querySelector('.loading-slow')) return;
-    const again = h('button', { type: 'button', class: 'button' }, 'Try again');
-    again.addEventListener('click', () => pageIo.reload());
+    const again = tryAgainButton();
     const box = h('div', { class: 'note loading-slow', role: 'status' }, h('p', {}, LOADING_SLOW), again);
     (main.querySelector('section') ?? main).append(box);
   };

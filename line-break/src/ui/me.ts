@@ -67,6 +67,35 @@ export const io = {
   },
 };
 
+/** Said under "Try again" when it is pressed while the browser is offline (R7.1-3). */
+export const OFFLINE_RETRY = 'You are offline: the page tries again by itself when the connection is back.';
+
+/**
+ * "Try again" for a sign-in that could not be checked (the slow check, `#/me`, a class link). The check is asked again
+ * by loading the page once more; offline, that would leave the game for the browser's error page (R7.1-3). So offline
+ * the button stays on the page, says so, and the page loads again when the browser is back online, if the button is
+ * still shown then.
+ */
+export function tryAgainButton(): HTMLElement {
+  const again = h('button', { type: 'button', class: 'button' }, 'Try again');
+  let waiting = false;
+  again.addEventListener('click', () => {
+    const win = again.ownerDocument.defaultView;
+    if (!win || win.navigator.onLine !== false) {
+      io.reload();
+      return;
+    }
+    if (waiting) return;
+    waiting = true;
+    again.after(h('p', { class: 'small retry-offline' }, OFFLINE_RETRY));
+    win.addEventListener('online', () => {
+      waiting = false;
+      if (again.isConnected) io.reload();
+    }, { once: true });
+  });
+  return again;
+}
+
 export const EXPORT_FILE = 'line-break-my-data.json';
 
 /**
@@ -172,8 +201,7 @@ export function mountMe(main: HTMLElement, ctx: Ctx): Screen {
     };
     showHere = here;
     if (ctx.storedSignIn()) {
-      const again = h('button', { type: 'button', class: 'button' }, 'Try again');
-      again.addEventListener('click', () => io.reload());
+      const again = tryAgainButton();
       section.append(h('div', { class: 'note unchecked', role: 'status' }, h('p', {}, ME_TEXT.unchecked), again));
     }
     section.append(

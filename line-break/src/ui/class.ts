@@ -15,7 +15,7 @@ import { CLASS_CODE } from '../server/classes';
 import { memberHash, type ClassNote } from '../lib/class-store';
 import type { Ctx, Screen } from './app';
 import { h } from './dom';
-import { io as pageIo } from './me';
+import { tryAgainButton } from './me';
 
 export const CLASS_TEXT = {
   loading: 'Loading',
@@ -87,8 +87,7 @@ export function mountClass(main: HTMLElement, code: string, ctx: Ctx): Screen {
     } else if (unchecked()) {
       // Nobody on the page, but a kept session it could not read: the person at the screen may be its owner, whose own
       // member a join should keep, or someone else, who must not get it. So no join until the sign-in is checked.
-      const again = h('button', { type: 'button', class: 'button' }, 'Try again');
-      again.addEventListener('click', () => pageIo.reload());
+      const again = tryAgainButton();
       section.replaceChildren(title(`Join the class ${name}`), h('div', { class: 'note unchecked', role: 'status' }, h('p', {}, CLASS_TEXT.unchecked), again), back());
     } else {
       const another = h('button', { type: 'button', class: 'button' }, 'Another name');

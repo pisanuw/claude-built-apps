@@ -12,7 +12,7 @@ import { FakeServer } from './helpers/account';
 import { levelById, solutionOf } from '../src/levels';
 import { LOADING_SLOW, LOADING_SLOW_MS, mountLazyRules, mountLazyTeach } from '../src/ui/app';
 import { ADMIN_FAILED, NOBODY } from '../src/ui/admin';
-import { io as meIo, ME_TEXT } from '../src/ui/me';
+import { io as meIo, ME_TEXT, OFFLINE_RETRY } from '../src/ui/me';
 import { TEXT as HIST_TEXT } from '../src/ui/histogram';
 import { CLASS_TEXT as JOIN_TEXT } from '../src/ui/class';
 import { TEACH_TEXT } from '../src/ui/teach';
@@ -134,6 +134,36 @@ describe('M3-D2 and AC-77: the sign-in check that does not end', () => {
     expect(document.querySelector('.loading-slow')).toBeNull();
     vi.advanceTimersByTime(LOADING_SLOW_MS);
     expect(all('.loading-slow')).toHaveLength(1);
+  });
+
+  it('R7.1-3: "Try again" pressed offline stays on the page, says so, and loads the page again once back online', () => {
+    vi.useFakeTimers();
+    const reload = vi.spyOn(meIo, 'reload').mockImplementation(() => undefined);
+    const online = vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(false);
+    const p = unknownPage('#/me');
+    control('Try again').click();
+    control('Try again').click();
+    expect(reload).not.toHaveBeenCalled();
+    expect(all('.loading-slow .retry-offline').map((e) => e.textContent)).toEqual([OFFLINE_RETRY]);
+    honest('loading, offline, pressed', OFFLINE_RETRY);
+    online.mockReturnValue(true);
+    window.dispatchEvent(new Event('online'));
+    expect(reload).toHaveBeenCalledTimes(1);
+    // Pressed offline, then the screen drew (the state came): back online, the page is not loaded again.
+    online.mockReturnValue(false);
+    p.app.destroy();
+    const q = unknownPage('#/me');
+    control('Try again').click();
+    q.ctx.cloud.setPerson(null);
+    online.mockReturnValue(true);
+    window.dispatchEvent(new Event('online'));
+    expect(reload).toHaveBeenCalledTimes(1);
+    // Online, it loads the page again at once.
+    q.app.destroy();
+    unknownPage('#/me');
+    vi.advanceTimersByTime(LOADING_SLOW_MS);
+    control('Try again').click();
+    expect(reload).toHaveBeenCalledTimes(2);
   });
 
   it('known before the delay: no note, and no timer left behind', () => {

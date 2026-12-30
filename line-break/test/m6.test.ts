@@ -31,7 +31,7 @@ import { csvIo, TEACH_TEXT } from '../src/ui/teach';
 import { mountLazyTeach } from '../src/ui/app';
 import { renderShare, REVOKE_MS, SHARE_TEXT } from '../src/ui/share';
 import { STORED, renderAbout } from '../src/ui/about';
-import { classDeletedDone, classKeptAsk, classKeptAskDelete, classKeptDone, classUnknownDone, io as meIo, ME_TEXT } from '../src/ui/me';
+import { classDeletedDone, classKeptAsk, classKeptAskDelete, classKeptDone, classUnknownDone, io as meIo, ME_TEXT, OFFLINE_RETRY } from '../src/ui/me';
 import { localDevice } from '../src/lib/device';
 import { mountSoundButton, Sound, type SoundName } from '../src/lib/sound';
 import type { ShareFacts } from '../src/core/share';
@@ -598,6 +598,11 @@ describe('AC-70: the reveal in a class', () => {
       const note = document.querySelector('.unchecked') as HTMLElement;
       expect(note.textContent).toContain(ME_TEXT.unchecked);
       expect(document.body.textContent).toContain(ME_TEXT.signedOut);
+      const online = vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(false);
+      control('Try again', note).click();
+      expect(reload).not.toHaveBeenCalled();
+      expect(note.querySelector('.retry-offline')?.textContent).toBe(OFFLINE_RETRY);
+      online.mockRestore();
       control('Try again', note).click();
       expect(reload).toHaveBeenCalledTimes(1);
       page.app.destroy();
@@ -711,11 +716,18 @@ describe('AC-70: the reveal in a class', () => {
       expect(document.querySelector('.class-join .note.unchecked')?.textContent).toContain(JOIN_TEXT.unchecked);
       expect([...document.querySelectorAll('.class-join button')].map((x) => x.textContent)).toEqual(['Try again']);
       const reload = vi.spyOn(meIo, 'reload').mockImplementation(() => undefined);
+      const online = vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(false);
       try {
+        // Offline, "Try again" stays on the page and says so (R7.1-3); online, it loads the page again.
+        control('Try again').click();
+        expect(reload).not.toHaveBeenCalled();
+        expect(document.querySelector('.class-join .retry-offline')?.textContent).toBe(OFFLINE_RETRY);
+        online.mockReturnValue(true);
         control('Try again').click();
         expect(reload).toHaveBeenCalledTimes(1);
       } finally {
         reload.mockRestore();
+        online.mockRestore();
       }
       expect(p2.ctx.device.id()).toBe(id);
       expect(b.classes.members.size).toBe(1);
@@ -749,6 +761,24 @@ describe('AC-70: the reveal in a class', () => {
       await b.join();
       expect(p2.ctx.device.id()).not.toBe(id);
       expect(b.classes.members.size).toBe(2);
+    });
+
+    it('R7.1-4: a kept sign-in that appears after Join was drawn stops the join when it is pressed', async () => {
+      const b = browser();
+      b.open(ANN);
+      await b.join();
+      page?.app.destroy();
+      b.open(null);
+      await settle();
+      expect(document.querySelector('.class-join button.primary')?.textContent).toBe('Join');
+      // Another tab stores a session it could not check; this page's person is still nobody, so nothing redraws.
+      keepSession(b, ANN);
+      control('Join').click();
+      await settle();
+      expect(b.classes.calls.filter((c) => c.startsWith('join'))).toHaveLength(1);
+      expect(b.classes.members.size).toBe(1);
+      expect(document.body.textContent).toContain(JOIN_TEXT.unchecked);
+      expect(document.querySelector('.class-join button.primary')).toBeNull();
     });
 
     it('review: "Try again" after a join whose reply was lost joins with the same hash, so the server answers the one member it made', async () => {
