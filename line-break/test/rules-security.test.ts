@@ -60,7 +60,9 @@ describe('AC-61: no eval, new Function or script injection anywhere in src/', ()
     expect(auth.match(/\.src\s*=\s*[^;]+;/g)).toEqual(['.src = TURNSTILE_SCRIPT;']);
     const inner = SRC.filter((f) => /\.innerHTML\s*=/.test(codeOf(fs.readFileSync(f, 'utf8'))));
     expect(inner).toEqual([path.join('src', 'lib', 'auth.ts')]);
-    expect(auth.match(/\.innerHTML\s*=\s*[^;]+;/g)).toEqual(['.innerHTML = icon;', '.innerHTML = googleLogoSvg();']);
+    // `theme` is one of the two literals 'light' and 'dark' (R3.1-11): each a static asset bundled with the app.
+    expect(auth.match(/\.innerHTML\s*=\s*[^;]+;/g)).toEqual(['.innerHTML = icon;', '.innerHTML = googleLogoSvg(theme);']);
+    expect(auth).toContain("(['light', 'dark'] as const).map((theme) =>");
   });
 
   it('the rule worker is started from its module file', () => {

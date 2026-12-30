@@ -464,7 +464,7 @@ describe('AC-70: the reveal in a class', () => {
     expect(STORED.browser).toContain('“Clear it” and “Delete my data” leave it');
     expect(STORED.classNote).toContain('“Clear it” and “Delete my data” on Your progress leave it, and you stay in the class');
     expect(STORED.classNote).toContain('someone else signs in here (then it is forgotten, and this browser gets a new device id)');
-    expect(STORED.classNote).toContain('a class joined here while nobody is signed in meanwhile gets a new device id first');
+    expect(STORED.classNote).toContain('a class joined here while nobody is signed in meanwhile gets a new device id first, unless this browser still keeps that person’s own sign-in');
     // The nearest case: no class, and the words name none.
     page?.app.destroy();
     page = mount('#/me');
