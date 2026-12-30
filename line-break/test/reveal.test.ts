@@ -169,7 +169,7 @@ describe('AC-15: the first answer', () => {
     expect(STORED.answers).toMatch(/whoever administers the database/);
     expect(STORED.device).toMatch(/device id/);
     expect(STORED.device).toMatch(/never sent/);
-    expect(STORED.processors).toMatch(/Supabase \(US East\) holds the visit counts and the anonymous answers/);
+    expect(STORED.processors).toMatch(/Supabase \(US East\) holds the visit counts, the anonymous answers/);
   });
 });
 
@@ -198,6 +198,24 @@ describe('AC-17: the histogram', () => {
     page.api.answer(posted({ omitted: 40, drawn: 3 }));
     await flush();
     expect(histText()).toContain('Drawn from the 3 most common settings.');
+  });
+
+  it('counts the player the same at both reveals when answers were left out (R1b.F1-1)', async () => {
+    // The recorded optimum (85) is not among the listed answers: it may be one of the 7 left out.
+    const body = hist({ scores: [{ score: 109, count: 20 }, { score: 179, count: 20 }], omitted: 7, drawn: 2 });
+    setAnswer(OPT1);
+    page.api.answer(posted({ ...body, score: 85, betterThan: 100 }));
+    await flush();
+    const first = { text: histText(), counted: /(\d+) answers counted/.exec(histText())?.[1], better: /Better than (\d+)%/.exec(histText())?.[1] };
+    expect(first.counted).toBe('40');
+    expect(first.better).toBe('100');
+    tryAgainLevel().click();
+    control('Set it').click();
+    expect(page.api.gets).toEqual([L1.key]);
+    page.api.answer({ kind: 'ok', body });
+    await flush();
+    expect(/(\d+) answers counted/.exec(histText())?.[1]).toBe(first.counted);
+    expect(/Better than (\d+)%/.exec(histText())?.[1]).toBe(first.better);
   });
 
   it('says "You are the first" with only the player’s own answer, and not with two', async () => {

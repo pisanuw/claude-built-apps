@@ -32,6 +32,25 @@ export async function setOptimum(page: Page, id: string, touch: boolean) {
   for (const k of optimumOf(id)) await tapWord(page, k - 1, touch);
 }
 
+/**
+ * Waits for the fonts, then until the open level's word and marker boxes stay put over two frames: IBM Plex Serif is
+ * `font-display: swap` and loads with the first World 2 level, and under load even `document.fonts.ready` can come
+ * before the layout has settled (R3.1-13 a, R2.F2-2). Boxes read after this are the final font's.
+ */
+export const settled = (page: Page) => page.evaluate(async () => {
+  await document.fonts.ready;
+  const boxes = () => JSON.stringify([...document.querySelectorAll('.play .editor .w, .play .editor .end')].map((e) => {
+    const r = e.getBoundingClientRect();
+    return [r.left, r.top, r.width, r.height];
+  }));
+  const frame = () => new Promise((r) => requestAnimationFrame(r));
+  for (let last = ''; last !== boxes(); ) {
+    last = boxes();
+    await frame();
+    await frame();
+  }
+});
+
 export const noSidewaysScroll = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
 
 /**

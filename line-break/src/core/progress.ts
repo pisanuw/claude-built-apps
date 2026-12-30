@@ -11,6 +11,8 @@ export interface Best {
   readonly key: string;
   readonly answer: readonly number[];
   readonly total: number;
+  /** The moves it took (from milestone 3, sent with the account's copy; older bests have none). */
+  readonly moves?: number;
 }
 
 /**
@@ -34,6 +36,17 @@ export interface LevelProgress {
   readonly history: readonly (readonly number[])[];
   readonly best?: Best;
   readonly first?: FirstAnswer;
+  /**
+   * Signed in only (R3.1-1, D-81): the best known to be in the person's account (`savedKeyOf`), set when a row for it is
+   * read or written. A best that equals it and has no row any more was deleted from another browser.
+   */
+  readonly saved?: string;
+  /**
+   * Signed in only (R3.2-1, D-89): the latest setting, when it did not replace a best the account is known to hold. If
+   * that best was deleted from another browser, this setting is what the account gets (the new solve, not the deleted
+   * best). Cleared when the account's row is read or written.
+   */
+  readonly latest?: Best;
 }
 
 export interface Progress {
@@ -45,7 +58,17 @@ export interface Progress {
 
 export const emptyProgress = (): Progress => ({ v: 1, levels: {}, tracked: [] });
 
+/** A best as the mark `LevelProgress.saved` holds: its key and its answer. */
+export const savedKeyOf = (b: Pick<Best, 'key' | 'answer'>): string => `${b.key}:${b.answer.join(',')}`;
+
 const isIntArray = (x: unknown): x is number[] => Array.isArray(x) && x.every((n) => Number.isInteger(n));
+
+/** A stored best, or undefined when it is not one. */
+function bestOf(b: Partial<Best> | undefined): Best | undefined {
+  return b && typeof b.key === 'string' && isIntArray(b.answer) && typeof b.total === 'number' && Number.isFinite(b.total)
+    ? { key: b.key, answer: b.answer, total: b.total, ...(Number.isInteger(b.moves) && (b.moves as number) >= 0 ? { moves: b.moves } : {}) }
+    : undefined;
+}
 
 /** Reads stored text. Anything unreadable gives a fresh start and says so (section 4, Home's error state). */
 export function parseProgress(text: string | null): { progress: Progress; unreadable: boolean } {
@@ -57,13 +80,15 @@ export function parseProgress(text: string | null): { progress: Progress; unread
     for (const [id, p] of Object.entries(raw.levels)) {
       if (!p || typeof p.key !== 'string' || !isIntArray(p.breaks) || !Number.isInteger(p.moves) || p.moves < 0) continue;
       const history = Array.isArray(p.history) ? p.history.filter(isIntArray).slice(-HISTORY_LIMIT) : [];
-      const best = p.best && typeof p.best.key === 'string' && isIntArray(p.best.answer) && Number.isFinite(p.best.total) ? p.best : undefined;
+      const best = bestOf(p.best);
+      const latest = bestOf(p.latest);
       const f = p.first;
       const first =
         f && typeof f.key === 'string' && isIntArray(f.answer) && Number.isInteger(f.moves) && ['pending', 'recorded', 'refused'].includes(f.state)
           ? { key: f.key, answer: f.answer, moves: f.moves, state: f.state, ...(typeof f.code === 'string' ? { code: f.code } : {}) }
           : undefined;
-      levels[id] = { key: p.key, breaks: p.breaks, moves: p.moves, history, ...(best ? { best } : {}), ...(first ? { first } : {}) };
+      const saved = typeof p.saved === 'string' ? { saved: p.saved } : {};
+      levels[id] = { key: p.key, breaks: p.breaks, moves: p.moves, history, ...(best ? { best } : {}), ...(first ? { first } : {}), ...saved, ...(latest ? { latest } : {}) };
     }
     return { progress: { v: 1, levels, tracked: raw.tracked.filter((t): t is string => typeof t === 'string') }, unreadable: false };
   } catch {
@@ -120,18 +145,32 @@ export function withLevelState(progress: Progress, level: Level, state: { breaks
     history: state.history.slice(-HISTORY_LIMIT).map((h) => [...h]),
     ...(old?.best ? { best: old.best } : {}),
     ...(old?.first ? { first: old.first } : {}),
+    ...(old?.saved ? { saved: old.saved } : {}),
+    ...(old?.latest ? { latest: old.latest } : {}),
   };
   return { ...progress, levels: { ...progress.levels, [level.id]: entry } };
 }
 
-/** The progress after "Set it" with an allowed answer: the best is kept unless this one is lower, or the old one is stale. */
-export function withSetting(progress: Progress, level: Level, answer: readonly number[], total: number): Progress {
+/**
+ * The progress after "Set it" with an allowed answer: the best is kept unless this one is lower, or the old one is
+ * stale. `moves` is kept with a new best, for the account's copy (AC-49).
+ */
+export function withSetting(progress: Progress, level: Level, answer: readonly number[], total: number, moves?: number): Progress {
   const old = progress.levels[level.id];
   const standing = standingOf(level, old);
   const keep = old?.best && standing.kind === 'solved' && standing.total <= total;
-  const best: Best = keep && old?.best ? old.best : { key: level.key, answer: [...answer], total };
+  const setting: Best = { key: level.key, answer: [...answer], total, ...(moves === undefined ? {} : { moves }) };
+  const best: Best = keep && old?.best ? old.best : setting;
   const base: LevelProgress = old ?? { key: level.key, breaks: [...answer], moves: 0, history: [] };
-  return { ...progress, levels: { ...progress.levels, [level.id]: { ...base, best } } };
+  // A setting that does not replace a best the account holds is kept beside it, as the latest (R3.2-1).
+  const marked = keep && old?.best && old.saved === savedKeyOf(old.best);
+  // Of two such settings the better one is kept, so a later and worse one does not replace it (R3.3-2 b, D-96); a tie,
+  // keeps the earlier one, and one set on an older key gives way to the new setting.
+  const prior = old?.latest;
+  const latest = prior && prior.key === level.key && prior.total <= total ? prior : setting;
+  const { latest: _old, ...rest } = base;
+  void _old;
+  return { ...progress, levels: { ...progress.levels, [level.id]: marked ? { ...rest, best, latest } : { ...rest, best } } };
 }
 
 /** Marks an event as tracked; returns null when it was already. */

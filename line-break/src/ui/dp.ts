@@ -72,8 +72,12 @@ export function renderDpPanel(level: Level, deps: DpDeps): HTMLElement {
   function show() {
     if (!table) return;
     const rows = table.rows;
+    // A button that disables itself while it has the focus would drop the focus to the page: it moves to the table's
+    // box instead, which holds the step just shown (R2.1-2).
+    const focused = text.ownerDocument.activeElement;
     back.disabled = at <= 0;
     step.disabled = at >= rows.length - 1;
+    if ((focused === back && back.disabled) || (focused === step && step.disabled)) box.focus();
     for (const tr of tbody.querySelectorAll<HTMLElement>('tr')) {
       const current = at >= 0 && Number(tr.dataset.k) === rows[at].position;
       tr.classList.toggle('current', current);

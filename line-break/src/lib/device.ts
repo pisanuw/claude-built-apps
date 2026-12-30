@@ -5,7 +5,8 @@
  * levels cannot be linked by their hashes, and a hash cannot be turned back into the id.
  *
  * As with the progress (src/lib/store.ts), the page's own copy is used only while storage cannot be: no storage, a
- * read that throws, or a write that was refused. A removed id (site data cleared) makes a new one.
+ * read that throws, or a write that was refused. A removed id (site data cleared) makes a new one, and so does
+ * `renew`, whenever the device's first answers are thrown away with its progress (R1b.1-3).
  */
 import { sha256Hex } from '../core/sha256';
 
@@ -17,6 +18,11 @@ export interface Device {
   id(): string;
   /** The hash posted for a level key. */
   hashFor(levelKey: string): string;
+  /**
+   * Makes a new device id (R1b.1-3, D-61): called whenever this device's first answers are thrown away ("Clear it",
+   * "Delete my data", a sign-out), so a later first answer is never posted under a hash the server already counted.
+   */
+  renew(): string;
 }
 
 export const playerHash = (deviceId: string, levelKey: string): string => sha256Hex(`${deviceId}:${levelKey}`);
@@ -54,6 +60,20 @@ export function localDevice(storage: () => Storage | null = () => window.localSt
     },
     hashFor(levelKey) {
       return playerHash(device.id(), levelKey);
+    },
+    renew() {
+      const fresh = make();
+      memory = fresh;
+      try {
+        const s = storage();
+        if (s) {
+          s.setItem(DEVICE_KEY, fresh);
+          writeFailed = false;
+        }
+      } catch {
+        writeFailed = true;
+      }
+      return fresh;
     },
   };
   return device;

@@ -86,7 +86,7 @@ describe('R1a.1-1: two tabs on one device', () => {
     const b = open(newTab(), L1); // tab B
     setIt(b, OPT1);
     go('#/level/w1-02'); // tab A opens level 2 from its home list
-    expect(stored().levels['w1-01'].best).toEqual({ key: L1.key, answer: OPT1, total: 85 });
+    expect(stored().levels['w1-01'].best).toMatchObject({ key: L1.key, answer: OPT1, total: 85 });
     expect([...stored().tracked].sort()).toEqual(['level_solved:w1-01', 'level_start:w1-01', 'level_start:w1-02']);
     // tab B, reloaded at the home screen, still reads level 1 as solved
     page.app.destroy();
@@ -140,14 +140,14 @@ describe('R1a.1-1: two tabs on one device', () => {
     control('Set it', b.main).click(); // b is behind: it takes a's breaks and sets nothing
     expect(breaksIn(b)).toEqual([...OPT1]);
     setIt(b, GREEDY1);
-    expect(stored().levels['w1-01'].best).toEqual({ key: L1.key, answer: OPT1, total: 85 });
+    expect(stored().levels['w1-01'].best).toMatchObject({ key: L1.key, answer: OPT1, total: 85 });
     storage.map.clear();
     const c = open(newTab(), L1);
     const d = open(newTab(), L1);
     setIt(c, GREEDY1);
     d.screen?.sync();
     setIt(d, OPT1);
-    expect(stored().levels['w1-01'].best).toEqual({ key: L1.key, answer: OPT1, total: 85 });
+    expect(stored().levels['w1-01'].best).toMatchObject({ key: L1.key, answer: OPT1, total: 85 });
   });
 
   it('keeps the breaks of both tabs across a reload of each, and one tab alone across a reload', () => {
@@ -271,7 +271,7 @@ describe('AC-15 (CR-6), R1a.2-1: storage that can be read but not written', () =
     setIt(tab, OPT1);
     control('Try again', page.main).click();
     control('Set it', page.main).click();
-    expect(page.ctx.progress().levels['w1-01'].best).toEqual({ key: L1.key, answer: OPT1, total: 85 });
+    expect(page.ctx.progress().levels['w1-01'].best).toMatchObject({ key: L1.key, answer: OPT1, total: 85 });
     expect(page.ctx.progress().levels['w1-02'].breaks).toEqual([4]); // the item stored earlier is kept too
     go('#/');
     expect(all('.level-link', page.main)[0].textContent).toContain('Optimal · best 85');

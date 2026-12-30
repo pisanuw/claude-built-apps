@@ -35,7 +35,9 @@ test('a player sets levels w1-01 to w1-05 from the home screen, with no sign-in'
   await page.goto('/#/');
   await expect(page.getByRole('link', { name: 'Continue' })).toHaveAttribute('href', '#/level/w1-06');
   await expect(page.locator('.level-link').first()).toContainText('Optimal');
-  await expect(page.getByText(/sign in/i)).toHaveCount(0);
+  // Nobody signed in, and the game asked for no sign-in (AC-48's optional buttons stay in the top bar).
+  await expect(page.locator('main').getByText(/sign in/i)).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Sign in with Google' })).toBeVisible();
   expect(fake.calls.filter((c) => c.startsWith('POST'))).toHaveLength(5); // one first answer a level
   errors.expectNone();
 });

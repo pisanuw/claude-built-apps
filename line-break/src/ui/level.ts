@@ -50,9 +50,9 @@ function badnessWords(line: BadnessLine): string {
     case 'too_tight':
       return `too tight, badness ${numText(line.badness)}`;
     case 'last':
-      return `the last line, badness ${line.badness}, demerits ${numText(line.demerits)}`;
+      return `the last line, badness ${numText(line.badness)}, demerits ${numText(line.demerits)}`;
     default:
-      return `${line.fitness}, badness ${line.badness}, demerits ${numText(line.demerits)}`;
+      return `${line.fitness}, badness ${numText(line.badness)}, demerits ${numText(line.demerits)}`;
   }
 }
 
@@ -98,7 +98,7 @@ function badnessCell(cell: HTMLElement, line: BadnessLine, level: BadnessLevel):
   if (line.state === 'over') words = h('span', { class: 'c2 over' }, h('span', { class: 'over-icon' }, '✕'), ' overfull');
   else if (line.state === 'too_loose') words = h('span', { class: 'c2 over' }, h('span', { class: 'over-icon' }, '✕'), ' too loose');
   else if (line.state === 'too_tight') words = h('span', { class: 'c2 over' }, h('span', { class: 'over-icon' }, '✕'), ' too tight');
-  else words = h('span', { class: 'c2' }, 'b ', h('span', { class: 'n' }, String(line.badness)));
+  else words = h('span', { class: 'c2' }, 'b ', h('span', { class: 'n' }, numText(line.badness)));
   cell.classList.add('cost-badness');
   cell.append(h('span', { class: 'c1' }, gauge), words);
   return cell;
@@ -578,7 +578,7 @@ export function mountLevel(main: HTMLElement, level: Level, ctx: Ctx): LevelScre
     }
     const s = score(scoring, ed.breaks);
     if (!s.ok) return;
-    ctx.update((p) => withSetting(p, level, ed.breaks, s.total));
+    ctx.update((p) => withSetting(p, level, ed.breaks, s.total, ed.moves));
     // The first answer for this key on this device, kept pending until the server records or refuses it (AC-15).
     ctx.update((p) => withFirst(p, level, { key: level.key, answer: ed.breaks, moves: ed.moves, state: 'pending' }));
     const sol = solutionOf(level);
@@ -647,7 +647,9 @@ export function mountLevel(main: HTMLElement, level: Level, ctx: Ctx): LevelScre
       const mine = currentFirst();
       const s = mine?.state === 'recorded' ? score(scoring, mine.answer) : null;
       const you = s?.ok ? s.total : null;
-      const histogram = you === null ? g.body : withOwn(g.body, you);
+      // With answers left out of the listing (omitted > 0), the player's own may be among them: the histogram is then
+      // drawn as it comes, as the first reveal draws the POST's, so both reveals count the same (R1b.F1-1).
+      const histogram = you === null || g.body.omitted > 0 ? g.body : withOwn(g.body, you);
       showHist(token, { kind: 'data', histogram, you, betterThan: you === null ? null : betterThan(you, histogram.scores), note: null });
     } else if (g.kind === 'changed') showHist(token, { kind: 'changed' });
     else showHist(token, { kind: 'unavailable', retry });

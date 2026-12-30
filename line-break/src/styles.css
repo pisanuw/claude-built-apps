@@ -316,3 +316,33 @@ h2 { font-size: 1.2rem; margin: 1.75rem 0 0.5rem; }
 .sources li { margin-bottom: 0.35rem; }
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+/* ---- milestone 3: sign-in, the account line, #/me and #/admin ---------------------------------------------------- */
+/* The sign-in controls at the right of the top bar (UpvoteMe's look; src/lib/signin-styles.ts draws them). */
+#signin { flex: none; }
+/* The panel in this page's colours, light or dark; the bar's buttons keep Google's light theme (D-66). */
+.hw-signin-panel { background: var(--paper); color: var(--ink); border-color: var(--line); }
+.hw-signin-panel input { background: var(--paper); color: var(--ink); border-color: var(--muted); }
+/* The code step's hint, error and text links in the page's colours, so they read on the panel in both themes (R3.1-3):
+   the template's fixed #444746, #B3261E and #0B57D0 fall to 1.7 to 2.6:1 on the dark panel. */
+.hw-signin-panel .hw-signin-hint { color: var(--muted); }
+.hw-signin-panel .hw-signin-error { color: var(--over-ink); }
+.hw-signin-panel input.hw-signin-code-input[aria-invalid='true'] { border-color: var(--over-ink); }
+.hw-signin-panel .hw-signin-text { color: var(--accent); }
+.sync-note { max-width: 52rem; margin: 0.5rem auto 0; padding: 0 1rem; box-sizing: border-box; width: 100%; }
+.sync-note p { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; margin: 0; background: var(--diff); padding: 0.5rem 0.75rem; border-radius: 6px; }
+.me .solved-list { padding-left: 1.25rem; }
+.me .solved-list li { margin: 0.35rem 0; }
+.me-action { margin: 0.75rem 0; }
+.me .confirm { max-width: 40rem; padding: 0.75rem 1rem; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); }
+.me .confirm .buttons { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.me-message:empty { display: none; }
+.hw-account-delete { margin: 0.75rem 0; max-width: 40rem; }
+/* A summary keeps its marker (display: list-item), so "Delete my account" reads as a control (R3.1-9); 44 px tall. */
+.hw-account-delete summary { cursor: pointer; display: list-item; padding: 12px 0; line-height: 20px; }
+.hw-account-delete input { min-height: 40px; margin: 0.25rem 0.5rem 0.25rem 0; font: inherit; background: var(--paper); color: var(--ink); border: 1px solid var(--muted); border-radius: 6px; padding: 0 0.5rem; }
+.hw-account-delete button { min-height: 44px; font: inherit; }
+.table-wrap { overflow-x: auto; max-width: 100%; }
+.admin-table { border-collapse: collapse; font-size: 0.92rem; }
+.admin-table th, .admin-table td { text-align: left; padding: 0.35rem 0.75rem 0.35rem 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+.admin-table td.num { text-align: right; font-variant-numeric: tabular-nums; }

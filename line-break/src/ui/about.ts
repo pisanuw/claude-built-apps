@@ -2,7 +2,8 @@
  * `#/about` (AC-34, AC-35): how the scoring works, the credits (each level's source and the font with its licence)
  * and what is stored. The personal-data sentences follow SPEC section 5's table: visits, counted without cookies;
  * progress in this browser; and, from milestone 1b (AC-15), the anonymous first answers and the device id their hash
- * is made from. HANDOFF.md lists each claim with the code that bears it out.
+ * is made from; from milestone 3 (AC-53), signed-in progress, the sign-in record and the sign-in panel's two items.
+ * HANDOFF.md lists each claim with the code that bears it out.
  */
 import { LEVELS } from '../levels';
 import { h } from './dom';
@@ -19,13 +20,23 @@ export const STORED = {
   visitsKept:
     'The counts are kept in HintWise’s database with no set end date; nothing in the game deletes them, and none of them can be traced back to you. Only HintWise’s administrators see them, as totals.',
   browser:
-    'Your progress stays in this browser: the breaks you place, your move counts, your undo steps and your best setting for each level, kept in its local storage. Apart from your first answer to each level (below), it is never sent anywhere. It is kept until you clear it: clearing this site’s data in your browser deletes it. Anyone who uses this browser can see it.',
+    'Your progress stays in this browser: the breaks you place, your move counts, your undo steps and your best setting for each level, kept in its local storage. Signed out, apart from your first answer to each level (below), it is never sent anywhere. It is kept until you clear it: “Clear it” on Your progress, “Delete my data”, or clearing this site’s data in your browser deletes it. Anyone who uses this browser can see it.',
   answers:
     'Your first answer to each level is sent, with no name and no account, so that every player can see where they land: its break positions, its move count, and a code made from this browser’s device id and the level by a one-way hash. The server scores it again and keeps it in HintWise’s database with no end date, within fixed limits on how many are kept; nothing in the game deletes it. Anyone sees them grouped, as each level’s histogram, with no code and no time; whoever administers the database can see each stored row. An answer holds nothing that points to you, so it cannot be picked out to delete.',
   device:
     'This browser keeps the device id that code is made from: 32 random characters in its local storage, never sent anywhere. Clearing this site’s data deletes it; your next answer then gets a new code.',
+  signIn:
+    'Signing in is optional, with Google or a 6-digit code sent to your email address, through HintWise’s shared sign-in (one account for every HintWise app). It keeps your progress in your account, so it shows on every device you sign in on.',
+  account:
+    'Signed in, your best setting for each level (its break positions, its move count, the level’s version and when it was saved) is kept in HintWise’s database until you delete it or your account. When you sign in, the best settings this browser holds are added to your account (the better score of each level wins), its other progress moves to your copy on this browser, and the browser’s signed-out copy is emptied. While you are signed in, this browser keeps its copy of your progress apart, under your account’s id, with a note of any level not yet saved to your account; signing out removes both, and the browser gets a new device id. If your session ends another way (it expires or is revoked), your copy stays in this browser, shown to no one, until you sign in here again, use “Delete my data”, or clear this site’s data. You and whoever administers the database can see it. “Delete my data” on Your progress deletes it, with this browser’s copy; “Delete my account” deletes it too.',
+  record:
+    'Signing in also keeps a sign-in record: your email address and name in HintWise’s shared sign-in, and in this game when you first came and when you last came (updated at most once an hour). It is kept until you delete your account; “Delete my data” keeps it. You and HintWise’s administrators can see it (your email address, name, first and last visit). While you are signed in, this browser keeps your sign-in session in its local storage; signing out removes it.',
+  panel:
+    'The sign-in panel keeps two things in this browser’s local storage: a random browser id (hintwise.browserId), sent with a request for a code so that the code works only in the browser that asked for it, and the time you last asked for a code (hintwise.signInCodeAt), never the address or the code. The browser id stays until this site’s data is cleared; the time, until a code signs you in or the site’s data is cleared. Pressing “Sign in with Google”, or sending a code, also notes the screen open then (line-break:return), so that a sign-in that leaves the page comes back to it; the note is removed when that sign-in comes back, when you sign in here without leaving the page, and when you sign out.',
+  export:
+    '“Download my data” on Your progress saves a file with your progress, your saved rule, your classes and your first and last visit, and, added by the page from your sign-in, the email address and name of your account (“none” when it has no name).',
   processors:
-    'Who handles data: Netlify serves the pages and runs the function that checks answers, so it receives every visitor’s IP address, as any web host does; Cloudflare runs the address’s DNS; Supabase (US East) holds the visit counts and the anonymous answers.',
+    'Who handles data: Netlify serves the pages and runs the function that checks answers, so it receives every visitor’s IP address, as any web host does; Cloudflare runs the address’s DNS, and its Turnstile check may be asked for when one address or browser asks for many sign-in codes; Supabase (US East) holds the visit counts, the anonymous answers, the sign-in and your account’s progress; Resend sends the sign-in email, through HintWise’s sign-in service; Google signs you in when you choose “Sign in with Google”.',
 } as const;
 
 export function renderAbout(): HTMLElement {
@@ -56,8 +67,15 @@ export function renderAbout(): HTMLElement {
     h('p', {}, STORED.browser),
     h('p', {}, STORED.answers),
     h('p', {}, STORED.device),
+    h('h3', {}, 'If you sign in'),
+    h('p', {}, STORED.signIn),
+    h('p', {}, STORED.account),
+    h('p', {}, STORED.record),
+    h('p', {}, STORED.panel),
+    h('p', {}, STORED.export),
+    h('h3', {}, 'Who handles data'),
     h('p', {}, STORED.processors),
-    h('p', {}, 'There is no sign-in, no cookie notice and no email address to give.'),
+    h('p', {}, 'There is no cookie notice: the game sets no cookie, and nobody has to sign in to play.'),
     h('p', {}, h('a', { href: '#/', class: 'button' }, 'Back to the levels')),
   );
 }

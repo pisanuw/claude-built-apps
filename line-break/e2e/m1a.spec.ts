@@ -25,8 +25,11 @@ test('AC-1: the first screen shows the name, a sentence and "Play level 1" witho
     const box = await loc.boundingBox();
     expect(box && box.y + box.height).toBeLessThanOrEqual(vh);
   }
-  await expect(page.locator('input, dialog, form, [role="dialog"], iframe')).toHaveCount(0);
-  await expect(page.getByText(/cookie|sign in|email/i)).toHaveCount(0);
+  // From milestone 3 the top bar has AC-48's optional sign-in buttons on every page (their form is in a closed
+  // panel); the home screen itself asks nothing (HANDOFF.md, spec issue on AC-1 and AC-48).
+  await expect(page.locator('main').locator('input, dialog, form, [role="dialog"], iframe')).toHaveCount(0);
+  await expect(page.locator('input:visible, dialog:visible, [role="dialog"]:visible, iframe:visible')).toHaveCount(0);
+  await expect(page.locator('main').getByText(/cookie|sign in|email/i)).toHaveCount(0);
   await expect(page.locator('.world')).toHaveCount(4);
   await expect(page.locator('.soon')).toHaveCount(2); // World 2 is built from milestone 2
   await expect(page.locator('.level-link')).toHaveCount(16);
@@ -150,6 +153,13 @@ async function screens(page: Page, touch: boolean): Promise<[string, () => Promi
       await page.getByRole('button', { name: 'Step ▶' }).click();
     }],
     ['about', async () => { await page.goto('/#/about'); }],
+    // Milestone 3: #/me signed out, and the sign-in panel open (the preview's buttons, as on the live site).
+    ['me', async () => { await page.goto('/#/me'); await expect(page.getByText('Your progress is kept in this browser.')).toBeVisible(); }],
+    ['sign-in panel', async () => {
+      await page.goto('/#/');
+      await page.getByRole('button', { name: 'Email code' }).click();
+      await expect(page.getByLabel('Email for a sign-in code')).toBeVisible();
+    }],
     ['not found', async () => { await page.goto('/#/nowhere'); }],
   ];
 }
@@ -195,7 +205,7 @@ test('AC-31: the theme switch follows the device first, switches the whole page 
 test('AC-33: visiting every route and solving a level asks only the allowed hosts', async ({ page, baseURL }, info) => {
   const requests: string[] = [];
   page.on('request', (r) => requests.push(r.url()));
-  for (const hash of ['#/', '#/about', '#/nowhere', '#/level/w2-01', '#/level/w1-01']) await page.goto(`/${hash}`);
+  for (const hash of ['#/', '#/about', '#/me', '#/admin', '#/nowhere', '#/level/w2-01', '#/level/w1-01']) await page.goto(`/${hash}`);
   await setOptimum(page, 'w1-01', isPhone(info.project.name));
   await page.getByRole('button', { name: 'Set it' }).click();
   await expect(page.locator('.reveal h2')).toHaveText('★ Optimal');
@@ -234,7 +244,7 @@ test('R1a.1-1 (AC-7, AC-14, AC-36): two tabs of one browser keep each other\'s p
   await tabA.locator('.level-link').nth(1).click();
   await tapWord(tabA, 3, touch);
   const stored = await tabA.evaluate(() => JSON.parse(localStorage.getItem('line-break:progress') ?? 'null'));
-  expect(stored.levels['w1-01'].best).toEqual({ key: 'w1-01.a0c831bc', answer: [5, 9, 15, 21, 26], total: 85 });
+  expect(stored.levels['w1-01'].best).toEqual({ key: 'w1-01.a0c831bc', answer: [5, 9, 15, 21, 26], total: 85, moves: 5 });
   expect(stored.levels['w1-02'].breaks).toEqual([4]);
   expect([...stored.tracked].sort()).toEqual(['level_solved:w1-01', 'level_start:w1-01', 'level_start:w1-02']);
   // both tabs on level 1: a break placed in tab A reaches tab B's open level
