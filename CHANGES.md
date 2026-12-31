@@ -904,4 +904,12 @@ Format: `YYYY-MM-DD [type] description` (max 200 chars). Types: decision, plan, 
 2026-12-29 [code] nobody-said-that day 4: milestone 6 "Polish and finish" (AC-38 to AC-45, AC-55 to AC-58): #how explains the counting rule with the privacy sentences P-1 to P-7 (CR-13), cookieless events that carry the case and never a line (kept until the analytics script loads), axe and Lighthouse checks, every account state in plain words, the "Delete my account" notice until the platform redeploy, sign-in panels at 320 px, a failed merge said out loud, finish files (LICENSE, mirror CI, catalog row, PROJECTS.md); review r3 APPROVE at f47d897, accepted (PR #159, stacked on #156)
 2026-12-30 [code] ci: the five Postgres jobs install postgresql-17 from apt.postgresql.org (.github/actions/postgres); ECR Public refused the anonymous image pulls ("Data limit exceeded").
 2026-12-30 [code] line-break hotfix (AC-36 live): an event asked for before the deploy's tracker exists (a level opened as the first page, since /hw-events.js runs after the app's module script) waits for it, at DOMContentLoaded or load, at most 16, and is marked as sent only when a tracker takes it; nothing is marked or kept when no tracker comes (D-194).
+
+2026-12-31 [code] will-it-stop: milestone 7, launch text (#171): the privacy note names the sign-in's own browser data, an About page, a link preview
+
+2026-12-31 [code] worst-case-workshop: launch text (#170): what the sign-in keeps in the browser, who the app is for, a link preview
+
+2026-12-31 [code] two-losing-games: release l1 (#172): a pattern link opened fresh counts its run and its reveal; About names what the sign-in keeps
+
+2026-12-31 [code] share-a-deck: fix L-2 (#173): every dialog fits the window and scrolls inside it, so "Send report" can be reached on laptops
 2026-12-31 [code] platform: the LLM gateway reserves a call before it makes it (shared/0019_llm_reservations.sql, src/gateway/reserve.ts), so parallel calls cannot all pass the caps; the platform CI job runs the gateway's database tests on Postgres. Order: apply-shared, then deploy-gateway.
