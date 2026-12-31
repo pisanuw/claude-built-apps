@@ -324,9 +324,10 @@ describe('another tab signs Bob in between the page\'s last answer and a press i
     await annsPage('#/');
     after = { request: 'GET ladders', run: bobSignsIn };
     window.location.hash = '#/classes';
-    await vi.waitFor(() => expect(text('#class-list')).toContain(NOT_SENT), SOON);
+    await vi.waitFor(() => expect(text('#class-list')).toMatch(/could not confirm|not in a class ladder/), SOON);
     expect(after).toBeNull();
     expect(asBob()).toEqual([]);
+    expect(text('#class-list')).toContain(NOT_SENT);
   }, 30_000);
 
   it('a class made while Ann\'s session is late waits for it, and is hers', async () => {
