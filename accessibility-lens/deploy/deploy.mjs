@@ -34,6 +34,7 @@ import { parse } from 'yaml';
 import { injectFooterIntoDir } from '../../scripts/site-footer.mjs';
 import { analyticsOrigin, injectAnalyticsIntoDir } from '../../scripts/site-analytics.mjs';
 import { addSitemapFiles, sitemapHost } from '../../scripts/site-sitemap.mjs';
+import { addSiteHeaders, describeHeaders, headerSettings } from '../../scripts/site-headers.mjs';
 import { ensureDomainDns, keepOldAlias, resolves } from './cloudflare-dns.mjs';
 import { appDomainFor, oldDomainFor } from '../../scripts/domains.mjs';
 import { waitForRenderDeploy } from './render-wait.mjs';
@@ -501,6 +502,7 @@ async function deployNetlify(cfg) {
     siteFooter: cfg.footer !== false,
     analytics: cfg.analytics === false ? 'off' : cfg.projectName,
     sitemap: sitemapHost(cfg) ? `https://${sitemapHost(cfg)}/sitemap.xml` : cfg.sitemap === false ? 'off' : '(no customDomain)',
+    securityHeaders: headerSettings(cfg).off ? 'off' : { frameAncestors: headerSettings(cfg).frames },
     customDomain: appDomainFor(n.customDomain) || '(none)',
     ...(n.customDomain && appDomainFor(n.customDomain) !== n.customDomain ? { customDomainInTargetYml: n.customDomain } : {}),
   };
@@ -547,6 +549,14 @@ async function deployNetlify(cfg) {
     const { result: r, warnings } = addSitemapFiles(cfg, publishDir);
     if (r) log(`robots.txt ${r.robots}; sitemap.xml ${r.sitemap}${r.urls.length ? `: ${r.urls.join(', ')}` : ''}.`);
     for (const w of warnings) ghNotice(`warning: ${cfg.projectName}: ${w}`);
+  }
+  // Baseline security headers in _headers (scripts/site-headers.mjs), beside the
+  // app's own, which always win. `headers` in target.yml switches them off or
+  // lets other sites frame the app. Best effort, like the sitemap.
+  {
+    const headers = addSiteHeaders(cfg, publishDir);
+    log(describeHeaders(headers));
+    for (const w of headers.warnings) ghNotice(`warning: ${cfg.projectName}: ${w}`);
   }
 
   // Resolve the site id, in order of reliability:

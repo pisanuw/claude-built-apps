@@ -80,6 +80,38 @@ not forced, so Netlify serves the files. A failure writing them is a warning,
 not a failed deploy. Like the footer, changing the script deploys nothing by
 itself.
 
+## Security headers
+
+Every Netlify deploy also writes a `_headers` file into the publish dir from
+[`scripts/site-headers.mjs`](../../scripts/site-headers.mjs), with
+`X-Content-Type-Options: nosniff`,
+`Referrer-Policy: strict-origin-when-cross-origin` and
+`X-Frame-Options: SAMEORIGIN` for every path. The Netlify CLI reads the file
+from the `--dir` it uploads. An app's own `_headers` is kept byte for byte; the
+deploy appends only the headers that file does not set on any path, and no
+frame restriction when the app sets `X-Frame-Options` or a policy with
+`frame-ancestors`. At the top level of `target.yml`:
+
+```yaml
+headers: false               # none of the three
+
+headers:
+  frameAncestors: any        # any site may frame the app
+
+headers:
+  frameAncestors:            # these sites may, and the app itself
+    - https://canvas.example.edu
+```
+
+A list is sent as `Content-Security-Policy: frame-ancestors 'self' <origins>`
+in place of `X-Frame-Options`, unless the app has its own policy: then the
+deploy warns, and the origins belong in that policy. A full
+Content-Security-Policy goes in the app's own `_headers`
+([docs/new-app-guide.md](../../docs/new-app-guide.md), "Security headers"). A
+setting the runner does not understand is a warning and keeps the default. A
+failure writing the file is a warning, not a failed deploy. Like the footer,
+changing the script deploys nothing by itself.
+
 ## Removing a secret
 
 Taking a name out of `envPassthrough` only stops the deploy sending it; the

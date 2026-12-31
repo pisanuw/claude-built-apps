@@ -174,6 +174,38 @@ Every HintWise app has a light and dark mode switch (owner, 27 Nov 2026; Manager
 - **Option A:** the deploy writes `robots.txt` and `sitemap.xml` for `https://<app>.hintwise.org` (`scripts/site-sitemap.mjs`) when the built publish dir has none: the root plus every other top-level `.html` page, skipping `404.html` and pages with `<meta name="robots" content="noindex">`. **Don't add them yourself** unless the app needs more (then ship both, with a `Sitemap:` line in robots.txt). Set `sitemap: false` in target.yml only if the app must stay out of search.
 - **Option B:** ship `robots.txt` (with `Sitemap: https://<host>/sitemap.xml`) and `sitemap.xml` in the app's static files, and keep any SPA fallback non-forced so the files are served.
 
+### Security headers
+
+- **Option A:** the deploy writes Netlify's `_headers` file into the built publish dir (`scripts/site-headers.mjs`), with three headers for every path. **Don't add them yourself.**
+
+  ```
+  /*
+    X-Content-Type-Options: nosniff
+    Referrer-Policy: strict-origin-when-cross-origin
+    X-Frame-Options: SAMEORIGIN
+  ```
+
+  An app gets them on its next deploy after this step was added.
+- **No other site can frame the app by default.** An app meant to be embedded (in Canvas, in slides) says so at the top level of target.yml:
+
+  ```yaml
+  headers:
+    frameAncestors:          # these sites, and the app itself
+      - https://canvas.example.edu
+  ```
+
+  `frameAncestors: any` lets every site frame it. An app where people sign in or delete data should name its origins. `headers: false` switches off all three headers; use it only if the app can't work with them.
+- **An app's own `_headers` always wins.** Put it in the app's static files (`public/_headers` for Vite). The deploy keeps it byte for byte and appends only the headers it doesn't set on any path. If it sets one on some paths only, set it under `/*` too: the deploy warns and adds nothing.
+- **A Content-Security-Policy is the app's own work**, since each app has its own list of sources. Generate `_headers` from the files the policy allows, and test it, as share-a-deck does (`scripts/csp.ts`, `test/csp.test.ts`) or bot-ladder (its build writes `dist/_headers`). The list needs:
+  - `style-src`: `FOOTER_STYLE_CSP` (the footer) and the sign-in panel's style, by hash;
+  - `script-src`: the theme's inline head script, by hash, and the Turnstile hosts if people sign in;
+  - `connect-src`: `https://auth.hintwise.org` (analytics, sign-in, the gateway);
+  - `frame-ancestors`: `'none'`, or the sites that may frame the app. `headers.frameAncestors` in target.yml can't change an app's own policy.
+- **Permissions-Policy** is not in the default, because some apps use the microphone, the camera or the clipboard. An app may add its own.
+- **Functions:** `_headers` covers the files Netlify serves, not what a function answers. A function that returns a page sets its own headers.
+- **Option B:** set the same headers in the app's own `netlify.toml` (`[[headers]]`) or framework config.
+- **Live check:** `curl -sI https://<slug>.hintwise.org/ | grep -iE 'x-content-type-options|referrer-policy|x-frame-options|content-security-policy'`.
+
 ## 7. Model calls
 
 Details: docs/platform.md section 3.
