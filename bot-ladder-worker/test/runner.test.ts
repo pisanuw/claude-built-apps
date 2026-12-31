@@ -3,7 +3,8 @@
  * (iii) on a real bot, AC-89's hub half, AC-90's hub half, AC-43's self-test). These run in Node at full CPU in the
  * test process; the same on the hub's image at 0.5 CPU is the image test's (HANDOFF.md, what is left).
  */
-import { execFileSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import { describe, expect, it } from 'vitest';
 import { HOUSE_BOTS, playMatch, RULES, sha256, type BotSpec, type MatchOutcome } from '../../bot-ladder/src/core/index.ts';
 import { hubInterpreter, hubSandboxes } from '../src/interpreter.ts';
@@ -26,6 +27,36 @@ function replayOf(r: PlayResult) {
   expect(out.kind).toBe('replay');
   return (out as Extract<MatchOutcome, { kind: 'replay' }>).replay;
 }
+
+interface Proc { pid: number; ppid: number; pgid: number; args: string }
+/** Every process on the machine, without the `ps` that lists them. */
+function processes(): Proc[] {
+  const ps = spawnSync('ps', ['-e', '-o', 'pid=,ppid=,pgid=,args='], { encoding: 'utf8' });
+  if (ps.status !== 0) throw new Error(`ps failed: ${ps.error?.message ?? ps.stderr}`);
+  return ps.stdout.trim().split('\n').map((line) => {
+    const [, pid, ppid, pgid, args] = /^\s*(\d+)\s+(\d+)\s+(\d+)\s*(.*)$/.exec(line)!;
+    return { pid: Number(pid), ppid: Number(ppid), pgid: Number(pgid), args };
+  }).filter((p) => p.pid !== ps.pid);
+}
+/**
+ * The processes of the runner under test: it runs in threads of this process, so what it starts is a child of this
+ * process, or a child's child. One whose parent has ended is no longer in that tree but is still in this process's
+ * group, with a parent outside the group. Nothing else on the machine counts.
+ */
+function ownProcesses(): Proc[] {
+  const all = processes();
+  const self = all.find((p) => p.pid === process.pid)!;
+  const group = new Set(all.filter((p) => p.pgid === self.pgid).map((p) => p.pid));
+  const own = new Set([self.pid, ...all.filter((p) => group.has(p.pid) && p.pid !== p.pgid && !group.has(p.ppid)).map((p) => p.pid)]);
+  for (let size = 0; size !== own.size;) {
+    size = own.size;
+    for (const p of all) if (own.has(p.ppid)) own.add(p.pid);
+  }
+  own.delete(self.pid);
+  return all.filter((p) => own.has(p.pid));
+}
+/** The runner's processes that were not there `before`. */
+const startedSince = (before: Proc[]) => ownProcesses().filter((p) => !before.some((b) => b.pid === p.pid));
 
 describe('the hub\'s runner, in worker threads', () => {
   it('AC-42 (the hub\'s half): a match in the runner\'s thread gives the same replay, byte for byte, as playMatch in this process', async () => {
@@ -103,12 +134,26 @@ describe('the hub\'s runner, in worker threads', () => {
       if (found.length) api.log(found.join(","));
       if (found.length === 0 && view.tick === 0) api.log("none");
     }`;
-    const ps = () => execFileSync('ps', ['-e', '-o', 'pid=']).toString().trim().split('\n').length;
-    const before = ps();
+    const before = ownProcesses();
     const r = await threadPlayer()({ ...spec(visitor(probe), house('idle')), keepLogs: true });
     const replay = replayOf(r);
     expect(replay.logs?.[0]?.[2]).toBe('none');
-    expect(ps()).toBeLessThanOrEqual(before + 1);
+    expect(startedSince(before)).toEqual([]);
+  });
+
+  it('AC-41, the check itself: a process this one starts is counted, and so is one whose parent has ended', async () => {
+    const before = ownProcesses();
+    const child = spawn('sleep', ['300'], { stdio: 'ignore' });
+    const orphan = Number(spawnSync('sh', ['-c', 'sleep 300 >/dev/null 2>&1 & echo $!'], { encoding: 'utf8' }).stdout);
+    try {
+      expect(orphan).toBeGreaterThan(0);
+      expect(startedSince(before).map((p) => p.pid).sort((a, b) => a - b)).toEqual([child.pid!, orphan].sort((a, b) => a - b));
+    } finally {
+      const gone = once(child, 'exit');
+      child.kill();
+      if (orphan > 0) process.kill(orphan);
+      await gone;
+    }
   });
 
   it('AC-46 (iii) on a real bot: a tick that runs past the bound with its fuel unspent (CR-10\'s throw from a deep stack) stops the play at once', async () => {
