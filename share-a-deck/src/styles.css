@@ -574,8 +574,18 @@ main button[aria-disabled="true"] { opacity: 0.6; cursor: not-allowed; }
   border: 2px solid var(--border);
   border-radius: 12px;
   box-shadow: 0 0 0 100vmax color-mix(in srgb, var(--text) 45%, transparent);
+  /* L-2 (D-174): never taller than the window; a longer dialog scrolls inside, and the wheel stays in it. */
+  box-sizing: border-box;
+  max-height: calc(100vh - 2rem);
+  max-height: calc(100dvh - 2rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
-@media (min-width: 640px) { .dialog { inset: 20vh 1rem auto 1rem; } }
+/* From 640 px wide: at the top of a short window (a laptop's 625 to 730 px), a fifth of the way down a tall one. */
+@media (min-width: 640px) { .dialog { inset: 1rem 1rem auto 1rem; } }
+@media (min-width: 640px) and (min-height: 800px) {
+  .dialog { inset: 20vh 1rem auto 1rem; max-height: calc(80vh - 1rem); max-height: calc(80dvh - 1rem); }
+}
 .dialog h2 { margin-top: 0; font-size: 1.15rem; }
 .dialog input[type='text'] { width: 100%; box-sizing: border-box; font-size: 1rem; min-height: 44px; }
 .check-row { display: flex; align-items: center; gap: 0.5rem; min-height: 44px; }

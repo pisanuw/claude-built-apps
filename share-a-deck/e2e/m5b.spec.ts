@@ -203,7 +203,8 @@ for (const order of ['copy, then Save', 'Save, then copy'] as const) {
         await page.evaluate((d) => sessionStorage.setItem('share-a-deck.draft', JSON.stringify(d)), { title: 'My own words', topic: '', cards: words(6), source: 'pasted' });
         await hash(page, '#/edit/new');
         await page.getByRole('button', { name: 'Save', exact: true }).click();
-        await expect(page.getByText('Sign in to save your deck.', { exact: false })).toBeVisible();
+        await expect(page.getByRole('status').filter({ hasText: 'Sign in to save your deck.' })).toBeVisible();
+        await expect(page.locator('.signin-needed')).toContainText('Sign in to save your deck.');
       };
       if (order === 'copy, then Save') {
         await pressCopy();
