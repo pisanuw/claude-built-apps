@@ -16,49 +16,47 @@ The owner's words, 2 November 2026: "Get people using these projects, advertise 
 
 ## 2. Status
 
-Times are UTC unless marked Barcelona. The ledger is hintwise-workflow decisions/2026-12.md. The newest card is inbox/cards/2026-12-30T1747Z.md (18:47 Barcelona). Sections 2, 3, 4 and 11 were refreshed on 30 December at about 20:00Z by the current session; the rest is the handoff of 13:00Z.
+Times are UTC unless marked Barcelona. The ledger is hintwise-workflow decisions/2026-12.md. The newest card is inbox/cards/2026-12-31T0550Z.md (06:50 Barcelona), answered. Sections 2, 3, 4 and 11 were refreshed on 31 December at about 13:00Z by the current session; the rest is the handoff of 30 December, 13:00Z.
 
 **Since the takeover (30 Dec, 13:54Z)**
-- **The merge train is out.** The owner, in this session at about 16:00Z: "You do the 7 releases/merges or write a single gh command line for me to approve". PManager merged #153, #125, #164, #151, #161, #148 and #154 between 16:01Z and 16:20Z; every deploy is green, and each app passed the signed-out live check. Records: projects/<slug>/releases/ in hintwise-workflow.
-- **A fresh Manager's live check of each app** found small faults: one fix release each for Share-a-Deck, Will It Stop?, Worst Case Workshop, Two Losing Games and Line Break (section 3). Sorting Network Golf and Tangle to Untie: launch yes.
-- **CI:** #169 (merged 17:32Z, 5368362d) installs Postgres 17 from apt, so no job pulls the image any more. Main's CI run on it is green.
-- **The ideas site's browse page** is built and reviewed (daily-project-ideas #19); its merge waits for the owner.
-- **The old stacks' 22 pull requests** are closed; all their code is on main.
+- **The merge train is out** (#153, #125, #164, #151, #161, #148 and #154, 30 Dec 16:01Z to 16:20Z), on the owner's word in this session.
+- **The owner's "31dec06:50 yes all"** (typed in this session at about 10:21Z on 31 Dec): (1) the five small fixes, merged and deployed: #171, #170, #172, #173 and #174; (2) the ideas site's browse page, daily-project-ideas #19; (3) the Ideas front page ends with the first six ideas to start with, #20; (4) no rotation of the four Google secrets a subagent printed: this session is not to be shared.
+- **The owner approved** the sign-in-link and delete-account runs (52791460340 and 52791485706): both serve every new app.
+- **Seven launches on 31 December:** Tangle to Untie and Sorting Network Golf (05:48Z); Nobody Said That (with #177, "Delete my account" on), Will It Stop?, Two Losing Games, Share-a-Deck and Worst Case Workshop (11:00Z). 87 apps on hintwise.org, in the portfolio and in the README. Records: projects/<slug>/releases/launch.md in hintwise-workflow. Marketer's drafts are emailed for all seven.
+- **CI:** #169 installs Postgres 17 from apt; no job pulls the image any more.
+- **Keeper's run of 31 December** (maintenance/2026-12-31.md) goes on with its carried list, on PManager's word.
 - The top tier is refused until 2027-01-04T03:00Z.
 
 ## 3. Current state
 
-- **claude-built-apps main** 5368362d before this refresh.
-- **Five small fixes, ready and not merged.** Each has APPROVE and (where a person sees the change) ACCEPT, green CI, base main, no migration, and only its own folder (#174 also CHANGES.md). PManager checked the criteria at 19:50Z; the merge call for #171 was refused by the session's classifier, and the others were not tried.
+- **claude-built-apps main** 4ff75877 before this refresh. No app release waits, except the pull requests below.
+- **Open pull requests:**
 
-| Pull request | App | Head | The merge deploys? |
-|---|---|---|---|
-| #171 | will-it-stop | fc8c5176941af4ed5e7cf99192d5ff00bc8e77da | yes |
-| #170 | worst-case-workshop | daedbd846e58adcaf11fcc4edacbb23b5ef6a424 | no: dispatch Deploy |
-| #172 | two-losing-games | 196efe564782683d789f3bbfeb3676f3c9924967 | no: dispatch Deploy |
-| #173 | share-a-deck | afa32209fe331022d380307a5dc1bb9f7d76685b | no: dispatch Deploy |
-| #174 | line-break, AC-36 | 6f2efac4a47417649b27d68d99bafb29685ef8ff | no: dispatch Deploy |
+| Pull request | What | Waits for |
+|---|---|---|
+| #168 (head a701e245) | Line Break m3 to m7, approved and green | one top-tier recheck after 2027-01-04T03:00Z, then one merge (inbox 2026-12-30-line-break-release-m3-m7), then Line Break's launch |
+| #162, #165, #166, #167 | the stack under #168 | closed when #168 merges |
+| #175 (65f7364c) | "Delete my account" deletes only the person the panel shows; APPROVE; merging deploys nothing | the owner (T3, inbox 2026-12-31-platform-fix-delete-account-expected-user) |
+| #176 (2a670a56) | the LLM gateway reserves a call before it makes it; shared SQL 0019; APPROVE | held: a one-line fix and the top-tier recheck, then the owner (T3, inbox 2026-12-31-platform-fix-gateway-reservation) |
+| #72 | Cron Cartographer, the GitHub time zones and warnings | Keeper's last fix and one check; if that is not APPROVE, close it (inbox 2026-12-31-cron-cartographer-comment-after-entry) |
+| #37 | draft, HOLD | nothing |
 
-- **#172's last commit** takes main into the approved 4db4b34; its tree equals git's own merge of the two.
-- **Waiting for the owner's approval in GitHub:** Supabase admin runs 52791460340 (sign-in-link) and 52791485706 (delete-account), both from main 13ad5fba; they add nobody-said-that, will-it-stop, worst-case-workshop and line-break. Start no third run meanwhile.
-- **Line Break m3 to m7** is #168 alone (head 9fc5de51, base main): one top-tier recheck after 2027-01-04T03:00Z, then one merge (inbox 2026-12-30-line-break-release-m3-m7).
-- **Launch branches**, not published: daily-project-ideas launch/seven-apps (f0c8e7e) and pisanorg/yusuf launch/seven-apps (73d39c9; that repository's default branch is master). One commit per app on the first, so an app that is not ready can be left out.
-- **Other open pull requests:** daily-project-ideas #19 (bd1f3d7); #162, #165, #166 and #167 (the stack under #168, closed when it merges); #72 (Cron Cartographer, Keeper 31 Dec); #37 (draft, HOLD). hintwise-workflow #40 is only the board with Duet: never merged or closed (CHARTER.md, Communication).
-- **Conductors**, idle and waiting on releases: share-a-deck session_01JyJzMVEn4hmNxnbH4UsMVq; line-break session_01JyJzMZMnMNmehVt9QD8gpR; will-it-stop session_01JyJzMYjSpN28Lku1mdJxP8; sorting-network-golf session_01JyJzMYo7arb89pCaxv2iTX; worst-case-workshop session_01JyJzMWAFymyeDH4gTDMEcB; two-losing-games session_01JyJzMYAyh99NiztGF1RdFh; tangle-to-untie session_01JyJzMZS6K43gn5rTsLbrSn; nobody-said-that session_01JyJzMVa8A8HRgaEmoccqFD.
+- hintwise-workflow #40 is only the board with Duet: never merged or closed (CHARTER.md, Communication).
+- **Conductors:** line-break session_01JyJzMZMnMNmehVt9QD8gpR waits for 4 January. Finished, their apps launched: share-a-deck session_01JyJzMVEn4hmNxnbH4UsMVq; will-it-stop session_01JyJzMYjSpN28Lku1mdJxP8; sorting-network-golf session_01JyJzMYo7arb89pCaxv2iTX; worst-case-workshop session_01JyJzMWAFymyeDH4gTDMEcB; two-losing-games session_01JyJzMYAyh99NiztGF1RdFh; tangle-to-untie session_01JyJzMZS6K43gn5rTsLbrSn; nobody-said-that session_01JyJzMVa8A8HRgaEmoccqFD.
+- **Keeper's session of 31 December,** still working: session_01JyJzMXLBomtZkRvD5G2dHe.
 - **Other sessions:** "auto-mess" session_01JyJzMYv9kjjoHyHt9xLRFZ, the AfP expansion session_01JyJzMVr8aLb1zPfYp4reLR and the Paddle session session_01JyJzMVmMLCD5P562RRmj9g: do not archive. practice-desk is Duet's: do not list it.
-- **Pull request subscription** of this session: daily-project-ideas #19.
+- **Pull request subscriptions** of this session: none.
 
 ## 4. Next step
 
-1. **The five fixes** (section 3): merge each with its head pinned, dispatch Deploy where the merge starts none, then the live check named in its release item (Share-a-Deck: the report dialog's Send report by mouse at 1366x625). Move the item to projects/<slug>/releases/, set the card's Stage, add a ledger line, and add the root CHANGES.md lines (PManager writes them; #174 brings its own). Then Line Break's conductor takes main into #168.
-2. **After the owner approves the two runs:** check that sign-in-link and delete-account answer for the four apps; then Nobody Said That's one-line release of DELETE_ACCOUNT_WORKS (D-77, D-92).
-3. **Launch** in one update of hintwise.org and the portfolio (PIPELINE.md, Launch). The owner was told: what is ready at the 06:46 Barcelona check of 31 December launches then, and the rest follows. Ready now: Tangle to Untie and Sorting Network Golf. Line Break does not launch before m3 to m7. Fire Marketer with each slug.
-4. **The owner's answers to the 18:47 card** (section 11). Decision 2 defaults to A at 2026-12-31T17:47Z; decisions 1 and 3 never default.
-5. **30 December's daily record** at the first check after 00:00Z on 31 December; the watchdog's evening slot after 21:17Z.
-6. **Thu 31 Dec, Keeper** (08:43 Barcelona): every inbox item that waits on Keeper. Those of 30 December: chess-peeps' registry row, the sign-in panel's words and previews, code-step links, events sent before the tracker loads, security headers (a proposal, no deploy), and #169's minors RCP.1-3 to RCP.1-6. Older: the two-tab audit and the template's "Delete my account", the schema-list race, the Lighthouse test of Two Losing Games, Bot Ladder's long core test, the Delivery Canary seal test, frank-verdict's registry row, the gateway cap race, the mammoth report draft, Cron Cartographer #72, #118's and #119's minors, the AC-41 flaky test, TR-scv3, the footer on separate about pages, SPEC AC-50 in TPS, DC.2.
-7. **Sat 2 Jan, 09:12Z:** the one-shot switches the weekly Finder on (first run Fri 8 Jan).
-8. **After 4 January 03:00Z:** the top-tier recheck of Line Break's #168; a top-tier look at the three apps released on the strong tier, if wanted.
-9. **Follow-ups:** PD.3; forget endpoints for UpvoteMe, PasteMD and YPai; MU.14 and MU.15; AM.76.
+1. **The 18:46 Barcelona card of 31 December** (17:46Z): the decision on #175 (T3); what to start next (T2, inbox 2026-12-31-next-project, recommendation 2: an extra slate on Saturday 2 January); the asks before posting of the seven "Posts ready" items; that #176 is held.
+2. **#72:** when Keeper's check is APPROVE, release it by hand-written squash text (its inbox item says how), the Deploy, a live check; else close it.
+3. **Keeper's release items** as they come: four test-only fixes; link previews for Sorting Network Golf, Share-a-Deck and Nobody Said That (before 27 January, 17 February and 4 February); the audit of the other apps' data calls; the security headers as a proposal.
+4. **31 December's daily record** at the first check after 00:00Z on 1 January; the watchdog's evening slot after 21:17Z.
+5. **Sat 2 Jan, 09:12Z:** the one-shot switches the weekly Finder on (first run Fri 8 Jan). If next-project stands at option 2, fire the extra slate then, with Picker's suggestion for the mix.
+6. **After 4 January 03:00Z:** the top-tier rechecks of Line Break's #168, of #175 and of #176; then Line Break's release and launch; a top-tier look at the three apps released on the strong tier, if wanted.
+7. **When the owner's ratings of a slate come in:** add the slate's ids to daily-project-ideas ideas/shelf.json (D-2). The shelf has two ideas for small businesses, one for software teams and none for learners or researchers.
+8. **Follow-ups:** PD.3; forget endpoints for UpvoteMe, PasteMD and YPai; MU.14 and MU.15; AM.76.
 
 ## 5. Decisions and why
 
@@ -141,13 +139,12 @@ Ids are in Scheduling. Times are Barcelona time.
 
 ## 11. Open questions
 
-Decisions open with the owner (card 2026-12-30T1747Z; `30dec18:47 yes all` takes every recommendation):
-1. **T3:** put the ideas site's browse page live, by merging daily-project-ideas #19? Recommended: yes. The owner may answer `off <numbers>` to strike ideas.
-2. **T2:** what the bottom of the Ideas front page shows: A the first six of the 40 (recommended), B the newest, C nothing. Defaults to A at 2026-12-31T17:47Z.
-3. **T3:** rotate the four Google secrets a subagent printed in its private transcript? Recommended: no rotation, and do not share that session. Nothing is rotated.
+Open with the owner, for the card of 31 December, 18:46 Barcelona:
+1. **T3:** may #175 be merged now, with the function and the apps' copies released later as one bundle, after the top-tier recheck? Recommended: yes (option 1).
+2. **T2:** what to start next (inbox 2026-12-31-next-project). Recommended: an extra slate on 2 January. The deadline is set when the card is saved.
 
 Owner actions:
-1. **Approve** runs 52791460340 and 52791485706 in GitHub.
+1. **Before posting** (inbox 2026-12-31-*-posts-ready): play one day of Will It Stop? before 8 January; make, save and share a Share-a-Deck deck from a topic, signed in, before 22 January; a signed-in solve of Tangle to Untie on a phone before 20 January.
 2. **The other session's five-better-ideas.md** (inbox 2026-12-26-nobody-said-that-spec-t1, waiting_on).
 3. **Optional:** Brick by Constraint, signed in: save a model, open it, and "Export my data" shows only that account's models; Bot Ladder's breakpoint.games listing; deleting the old chess-peeps Worker and Access application.
 4. **Later:** MyUni Search Console about 31 Dec; TPS LinkedIn post 1 (Mon 4 Jan); AI for Professors LinkedIn post Tue 5 Jan 17:00 Barcelona, MERLOT Fri 15 Jan; Line Break's itch.io listing after its launch.
@@ -233,6 +230,12 @@ Owner actions:
 - Every subscribed pull request wakes the session for each failed job: with seven subscribed, send the owner one message at the end, not one per failure.
 - Seven CI runs at once hit the registry's limit; cancel the duplicate push runs and space the re-runs.
 - Take an inbox item's raised time from date -u when it is written; two of Line Break's were ahead of their commits.
+
+### Lessons from 30 and 31 December
+- The classifier refused a merge that a standing authorization covers, and allowed the same call after the owner's word in the chat. Put such merges on the card as a numbered decision, with a one-line command as the other way.
+- Never let a subagent print or search the environment: one printed four secrets into its transcript. Every brief says so.
+- Several launches at once: one Marketer run for all of them, so that one run sets the dates; two runs side by side took the same days.
+- "Posts ready" items were written up to 38 seconds ahead of their commits, six times in one day: run consistency.py after every Marketer round.
 
 ### Relay parameters (session-relay skill)
 | Parameter | Value |

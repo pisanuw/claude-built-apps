@@ -912,4 +912,9 @@ Format: `YYYY-MM-DD [type] description` (max 200 chars). Types: decision, plan, 
 2026-12-31 [code] two-losing-games: release l1 (#172): a pattern link opened fresh counts its run and its reveal; About names what the sign-in keeps
 
 2026-12-31 [code] share-a-deck: fix L-2 (#173): every dialog fits the window and scrolls inside it, so "Send report" can be reached on laptops
-2026-12-31 [code] cron-cartographer: GitHub `timezone:` honoured, warnings on `@daily` and under 5 minutes, all-commented snippets refused (#72); English-reader changes left out, not approved
+
+2026-12-31 [code] nobody-said-that: "Delete my account" switched on (#177), after the platform's delete-account function was redeployed for the app
+
+2026-12-31 [code] four flaky tests made steady: bot-ladder-worker AC-41, bot-ladder m3b-core, delivery-canary seal test, two-losing-games AC-47 Lighthouse (#178); test files only
+
+2026-12-31 [code] cron-cartographer: GitHub `timezone:` honoured, `@daily` and under-5-minute warnings, comments never read as a schedule (#72); English-reader changes left out, not approved
