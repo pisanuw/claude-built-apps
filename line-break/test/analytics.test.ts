@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LEVELS, solutionOf } from '../src/levels';
 import { pageEvents, WAIT_LIMIT, type EventName } from '../src/lib/analytics';
 import { personKey, STORAGE_KEY } from '../src/lib/store';
+import { FakeServer } from './helpers/account';
 import { clickWord, control, FakeStorage, go, mount, type Page } from './helpers/page';
 
 type HW = { hintwise?: unknown };
@@ -217,6 +218,28 @@ describe('D-195: an event that waited is sent only for the person shown when it 
   it('a repeated sign-in event for the person shown is no change: the event is still sent and marked for them', () => {
     const storage = waitingFor(A);
     expect(page!.ctx.cloud.setPerson({ ...A })).toBe(false);
+    tagRuns();
+    expect(trackFn.mock.calls).toEqual([['level_start', { level: W3.id }]]);
+    expect(trackedIn(storage, personKey(A.id))).toEqual([START]);
+  });
+
+  it('a signed-in first page: the account sync while it waits is no change of person, so it is sent and marked for them', async () => {
+    // R7.M2-1: the Cloud emits 'status' (and 'progress') between the ask and the claim; only 'person' is a change.
+    loading();
+    const server = new FakeServer();
+    let who: string | null = null;
+    const storage = new FakeStorage();
+    page = mount(`#/level/${W3.id}`, storage, undefined, undefined, { account: server.as(() => who) });
+    who = A.id;
+    const seen: string[] = [];
+    page.ctx.cloud.on((e) => seen.push(e));
+    page.ctx.cloud.setPerson(A); // the level is drawn for A and asks for level_start; then the sync starts
+    expect(document.querySelector('h1')?.textContent).toBe(W3.title);
+    await vi.waitFor(() => expect(server.calls).toContain('load'));
+    await vi.waitFor(() => expect(page!.ctx.cloud.status()).toBe('idle'));
+    expect(seen.filter((e) => e === 'person')).toEqual(['person']);
+    expect(seen).toContain('status'); // the sync spoke while the event waited
+    expect(trackFn).not.toHaveBeenCalled();
     tagRuns();
     expect(trackFn.mock.calls).toEqual([['level_start', { level: W3.id }]]);
     expect(trackedIn(storage, personKey(A.id))).toEqual([START]);

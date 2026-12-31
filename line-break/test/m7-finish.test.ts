@@ -59,6 +59,8 @@ describe('AC-79: the README, for a player or an instructor', () => {
     expect(stored).toContain('If another app on the same sign-in service still uses that sign-in, it is kept and the page says so.');
     expect(STORED.members).toContain('your own “Delete my data” and “Delete my account” leave it');
     expect(STORED.record).toContain('keeps the sign-in itself, and says so');
+    // The device id is renewed by Clear it, Delete my data, a sign-out and another person's sign-in (R7.2-1).
+    expect(STORED.device).toContain('“Clear it” and “Delete my data” on Your progress, a sign-out and another person signing in here replace it with a new one too.');
   });
 
   it('states one honest limitation under its own heading', () => {
