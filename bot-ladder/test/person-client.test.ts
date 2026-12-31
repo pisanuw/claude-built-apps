@@ -5,7 +5,7 @@
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { isTheirs, personStores, pinnedClient, tokenSubject, waitForSession, type SessionNow } from '../src/lib/person-client.ts';
-import { messageFor, SESSION_MOVED } from '../src/lib/store.ts';
+import { emptyBotLeft, messageFor, SESSION_MOVED } from '../src/lib/store.ts';
 import type { AppClient } from '../src/lib/supabase.ts';
 import { subjectOf, tokenFor } from './pglite-rest.ts';
 
@@ -170,7 +170,23 @@ describe('personStores', () => {
 
   it('the session changes between a save\'s two requests: the second is not sent, nor the one that would tidy up', async () => {
     onSend = () => void (now = own(B));
-    expect(await stores().storeFor(A).saveNewBot('Rush', 'function onTick() {}')).toEqual(REFUSED);
+    expect(await stores().storeFor(A).saveNewBot('n', 'function onTick() {}')).toEqual({ ok: false, message: `${SESSION_MOVED} ${emptyBotLeft('n')}` });
     expect(sent).toEqual(['POST bots as aa']);
+  });
+
+  it('the person is back in time to tidy up: the empty bot goes, and nothing says that one is left', async () => {
+    const { storeFor } = stores();
+    // The client is made first, so its own reading of a token (supabase-js, once) is not counted here.
+    await storeFor(A).touchVisit();
+    sent = [];
+    onSend = () => {
+      onSend = null;
+      now = own(B);
+      // The version's own read of the session finds B; the next one, the removal's, finds A again.
+      const at = reads + 1;
+      during = (call) => void (call > at && (now = own(A)));
+    };
+    expect(await storeFor(A).saveNewBot('n', 'function onTick() {}')).toEqual(REFUSED);
+    expect(sent).toEqual(['POST bots as aa', 'DELETE bots as aa']);
   });
 });

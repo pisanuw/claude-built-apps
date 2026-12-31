@@ -14,7 +14,7 @@ import { PgRest, SCHEMA, subjectOf, tokenFor } from './pglite-rest.ts';
 
 const ANN = '00000000-0000-4000-8000-0000000000aa';
 const BOB = '00000000-0000-4000-8000-0000000000bb';
-const NOT_SENT = 'This browser could not confirm the sign-in for this account, so the request was not sent.';
+const NOT_SENT = 'This browser could not confirm the sign-in for this account, so the request was not sent. Someone else may have signed in here. Copy any code you have not saved, then check which account is signed in, at the top of the page, before you try again.';
 /** The page asks for the session for about a second before it refuses. */
 const SOON = { timeout: 8000, interval: 10 };
 
@@ -236,7 +236,51 @@ describe('another tab signs Bob in between the page\'s last answer and a press i
     expect(await kept(BOB)).toEqual(BOBS);
     expect(await kept(ANN)).toEqual(ANNS);
     expect(asBob()).toEqual([]);
-    expect(text('#data-status')).toContain(NOT_SENT);
+    expect(text('#data-status')).toBe(NOT_SENT);
+    // The page does not ask or try again by itself.
+    const before = sent.length;
+    await new Promise((r) => setTimeout(r, 1500));
+    expect(window.confirm).not.toHaveBeenCalled();
+    expect(sent).toHaveLength(before);
+  }, 30_000);
+
+  it('the words of a refusal: no reload, unsaved code first, then which account is signed in', async () => {
+    const { SESSION_MOVED } = await import('../src/lib/store.ts');
+    expect(SESSION_MOVED).toBe(NOT_SENT);
+    expect(SESSION_MOVED).not.toMatch(/reload|refresh/i);
+    expect(SESSION_MOVED).toMatch(/not sent.*Copy any code you have not saved.*check which account is signed in/);
+  });
+
+  it('after a refusal and a reload the page is Bob\'s, and "Delete all my data" names his account before it deletes', async () => {
+    await annsPage('#/my-bots');
+    const ask = vi.mocked(window.confirm).mockReturnValue(false);
+    $('#delete-all-data').click();
+    await vi.waitFor(() => expect(ask).toHaveBeenCalledTimes(1), SOON);
+    expect(ask.mock.calls[0][0]).toContain('Delete all the Bot Ladder data of ann@example.com: ');
+    bobSignsIn();
+    $('#delete-all-data').click();
+    await vi.waitFor(() => expect(text('#data-status')).toBe(NOT_SENT), SOON);
+    await open('#/my-bots', sessionOf(BOB));
+    await vi.waitFor(() => expect(text('#bots-list')).toContain('Bob bot'), SOON);
+    $('#delete-all-data').click();
+    await vi.waitFor(() => expect(ask).toHaveBeenCalledTimes(2), SOON);
+    expect(ask.mock.calls[1][0]).toContain('Delete all the Bot Ladder data of bob@example.com: ');
+    expect(await kept(BOB)).toEqual(BOBS);
+  }, 30_000);
+
+  it('a save cut between the bot and its version says that an empty bot is left', async () => {
+    await annsPage('#/');
+    type('#bot-source', 'function onTick() { /* cut */ }');
+    type('#bot-name', 'Cut');
+    after = { request: 'POST bots', run: bobSignsIn };
+    $('#save').click();
+    await vi.waitFor(() => expect(text('#save-area')).not.toBe(''), SOON);
+    expect(text('#save-area')).toBe(`${NOT_SENT} Before that, an empty bot named "Cut" was made in My bots. It counts toward your 10 bots, and you can delete it there.`);
+    // As it says: hers, with no version, and nothing of it is Bob's.
+    expect(await kept(ANN)).toEqual({ ...ANNS, bots: ['Ann bot', 'Cut'] });
+    expect(await su(`select 1 from ${SCHEMA}.bot_versions v join ${SCHEMA}.bots b on b.id = v.bot_id where b.name = 'Cut'`)).toEqual([]);
+    expect(await kept(BOB)).toEqual(BOBS);
+    expect(asBob()).toEqual([]);
   }, 30_000);
 
   it('Delete all my data: Bob signs in after the question has been read and before the yes is sent', async () => {
@@ -273,6 +317,38 @@ describe('another tab signs Bob in between the page\'s last answer and a press i
     expect(await kept(ANN)).toEqual(ANNS);
     expect(asBob()).toEqual([]);
     expect(text('#create-status')).toContain(NOT_SENT);
+  }, 30_000);
+
+  it('the list of classes: its second request, a class\'s join code, does not go out as Bob', async () => {
+    await su(`insert into ${SCHEMA}.ladders (kind, name, owner_id, join_code) values ('class', 'Ann class', $1, 'ABCDEFGH')`, [ANN]);
+    await annsPage('#/');
+    after = { request: 'GET ladders', run: bobSignsIn };
+    window.location.hash = '#/classes';
+    await vi.waitFor(() => expect(text('#class-list')).toContain(NOT_SENT), SOON);
+    expect(after).toBeNull();
+    expect(asBob()).toEqual([]);
+  }, 30_000);
+
+  it('a class made while Ann\'s session is late waits for it, and is hers', async () => {
+    await annsPage('#/classes');
+    await vi.waitFor(() => expect(text('#class-list')).not.toBe(''), SOON);
+    type('#class-name', 'Period 4');
+    localStorage.removeItem(key);
+    $('#create-class').click();
+    setTimeout(() => store(sessionOf(ANN)), 150);
+    await vi.waitFor(() => expect(text('#create-status')).toContain('Created.'), SOON);
+    expect((await kept(ANN)).classes).toEqual(['Period 4']);
+  }, 30_000);
+
+  it('after a sign-out the public ladder is read as a visitor', async () => {
+    await annsPage('#/ladder');
+    await vi.waitFor(() => expect(sent).toContain('POST rpc/public_standings as Ann'), SOON);
+    sent = [];
+    $('.hw-signin-signout').click();
+    await vi.waitFor(() => expect($('#my-bots-link').hidden).toBe(true), SOON);
+    await vi.waitFor(() => expect(sent).toContain('POST rpc/public_standings as nobody'), SOON);
+    await vi.waitFor(() => expect(text('#other-page')).toContain('No bots'), SOON);
+    expect(sent.filter((s) => !s.endsWith(' as nobody'))).toEqual([]);
   }, 30_000);
 
   it('the last 90 seconds of Ann\'s token: supabase-js refreshes it, Bob signs in meanwhile, and nothing is deleted', async () => {

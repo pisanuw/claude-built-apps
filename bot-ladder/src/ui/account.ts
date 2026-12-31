@@ -320,6 +320,8 @@ export class SaveFlow {
 
 export interface MyBotsDeps {
   store: BotStore | null;
+  /** The signed-in account as the top bar names it, for the question of "Delete all my data". */
+  account: string;
   /** The ladders, for each bot's entry controls (milestone 5); absent in a build without them. */
   ladder?: { store: LadderStore; userId: string };
   confirm: (text: string) => boolean;
@@ -557,7 +559,7 @@ export function mountMyBots(root: HTMLElement, d: MyBotsDeps): void {
         dataStatus.textContent = t.message;
         return;
       }
-      let text = 'Delete all your Bot Ladder data: your bots and every version, your ladder entries, saved replays, class memberships and your display name? Your account stays.';
+      let text = `Delete all the Bot Ladder data of ${d.account}: your bots and every version, your ladder entries, saved replays, class memberships and your display name? Your account stays.`;
       if (t.value.length) {
         text += ` The class ladders you teach go too, with your students' entries in them: ${t.value.map((l) => `${l.name} (${l.students} ${l.students === 1 ? 'student' : 'students'})`).join(', ')}.`;
       }

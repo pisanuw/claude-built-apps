@@ -29,9 +29,12 @@ export const REPLAY_TOO_LARGE = 'This replay was too large to keep';
 export const NO_CHANGES = 'No changes to save';
 /**
  * Why a call was not sent (src/lib/person-client.ts). True of the one request it is about: an earlier request of the
- * same call may have gone.
+ * same call may have gone. It does not say to reload: the page would then be the other person's, a second "Delete all
+ * my data" would delete theirs, and the first person's unsaved code would be gone (D-37).
  */
-export const SESSION_MOVED = 'This browser could not confirm the sign-in for this account, so the request was not sent. Reload the page, then try once more.';
+export const SESSION_MOVED = 'This browser could not confirm the sign-in for this account, so the request was not sent. Someone else may have signed in here. Copy any code you have not saved, then check which account is signed in, at the top of the page, before you try again.';
+/** Said after SESSION_MOVED when a save stopped between a new bot and its first version, and the bot could not be removed. */
+export const emptyBotLeft = (name: string) => `Before that, an empty bot named "${name}" was made in My bots. It counts toward your 10 bots, and you can delete it there.`;
 
 const HANDLE = /^[A-Za-z0-9_-]{3,20}$/;
 // eslint-disable-next-line no-control-regex
@@ -261,8 +264,8 @@ export function supabaseStore(client: StoreClient, userId: string): BotStore {
       const v = await insertVersion(bot.id, source);
       if (!v.ok) {
         // Nothing else changes (AC-32): a bot whose first version was refused is removed again.
-        await run(client.from('bots').delete().eq('id', bot.id), 'bots');
-        return fail(v.message);
+        const removed = await run(client.from('bots').delete().eq('id', bot.id), 'bots');
+        return fail(v.message === SESSION_MOVED && !removed.ok ? `${v.message} ${emptyBotLeft(bot.name)}` : v.message);
       }
       return ok({ bot, version: v.value });
     },

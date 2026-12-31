@@ -738,6 +738,7 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
       else
         mountMyBots(other, {
           store,
+          account: person?.email ?? person?.id ?? '',
           ladder: ladder && person ? { store: ladder, userId: person.id } : undefined,
           confirm: confirmFn,
           download: deps.download ?? browserDownload,
