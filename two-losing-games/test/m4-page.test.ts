@@ -659,7 +659,7 @@ describe('AC-52 About once sign-in is there', () => {
       'When you first and last used this app signed in.',
       'they are recorded again if you come back signed in',
       'On this device when you sign in.',
-      'the last pattern goes when the tab closes',
+      'until it is read or the tab closes',
       'A record of each request for a sign-in code.',
       '30 days',
     ]) {

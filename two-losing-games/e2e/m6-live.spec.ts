@@ -5,9 +5,12 @@
  * and the default width (AC-43); their sizes at 375 x 667 and 320 x 568 (AC-45; the sign-in panel's own buttons keep the
  * template's size below 640 px); and every request of a game played signed out and then signed in (AC-48).
  */
-import { expect, test, type Page } from '@playwright/test';
+import fs from 'node:fs';
+import path from 'node:path';
+import { expect, test, type Browser, type Page } from '@playwright/test';
 import { PgRest, SCHEMA } from '../test/pglite-rest';
 import { axeIssues, landmarks, sideways, smallTargets } from './a11y';
+import { canShape, shapedSite } from './shaped';
 import { ANN, BOB, personOf, serve, session, SESSION_KEY, signedIn, signInByCode } from './stubs';
 
 let rest: PgRest;
@@ -297,4 +300,79 @@ test('RTR-1 and RTR-2: with two tabs, the tab that did not act asks with the tok
     expect(seen, `round ${i + 1}, My data`).not.toContain(ANN.email);
     await ctx.close();
   }
+});
+
+test.describe('L-1 (D-82): events on a deploy-shaped copy, with the real hw-events.js loading after the page', () => {
+  test.skip(() => !canShape(), "the monorepo's scripts/ (and its hw-events.js) are not beside the app");
+
+  /**
+   * A fresh page on the shaped copy that records what the deploy's script would send. The script is silent when
+   * `navigator.webdriver` is true, so that is hidden; `navigator.sendBeacon` is replaced by a recorder, so nothing
+   * leaves. `sent()` makes the script flush (a `pagehide`) and lists the events with their props.
+   */
+  async function recorder(browser: Browser) {
+    const ctx = await browser.newContext({ viewport: { width: 375, height: 667 } });
+    await ctx.addInitScript(() => {
+      Object.defineProperty(Navigator.prototype, 'webdriver', { get: () => false });
+      const w = window as unknown as { __sent: Promise<string>[] };
+      w.__sent = [];
+      navigator.sendBeacon = (_u: string | URL, data?: BodyInit | null) => {
+        w.__sent.push(new Response(data ?? '').text());
+        return true;
+      };
+    });
+    const sent = (page: Page) =>
+      page.evaluate(async () => {
+        window.dispatchEvent(new Event('pagehide'));
+        const bodies = await Promise.all((window as unknown as { __sent: Promise<string>[] }).__sent);
+        return bodies.flatMap((b) => (JSON.parse(b).e as { n: string; x?: Record<string, unknown> }[]).map((e) => `${e.n}${e.x ? JSON.stringify(e.x) : ''}`));
+      });
+    return { ctx, sent };
+  }
+  const count = (events: string[], name: string) => events.filter((e) => e === name || e.startsWith(`${name}{`)).length;
+
+  test('a pattern link opened as a fresh page sends pattern_run and why_shown once each; a run by its button still does; a reload with a climber in the list sends why_shown; no pattern, seed or email', async ({ browser }) => {
+    const site = await shapedSite();
+    try {
+      const html = fs.readFileSync(path.join(site.dir, 'index.html'), 'utf8');
+      expect(html.indexOf('/hw-events.js')).toBeGreaterThan(html.indexOf('type="module"')); // the deploy's order
+      // The case named: #/p/ABB, a fresh page.
+      let r = await recorder(browser);
+      let page = await r.ctx.newPage();
+      await page.goto(`${site.base}/#/p/ABB`);
+      await expect(page.locator('.result-pattern')).toHaveText('ABB');
+      await expect(page.locator('.reveal')).toBeVisible();
+      let ev = await r.sent(page);
+      expect(ev.filter((e) => e.startsWith('pattern_run'))).toEqual(['pattern_run{"length":3,"verdict":"Climbs"}']);
+      expect(count(ev, 'why_shown')).toBe(1);
+      expect(ev.indexOf('pageview')).toBeLessThan(ev.indexOf('pattern_run{"length":3,"verdict":"Climbs"}'));
+      // Another form: a seeded link, its run sent without the seed or the pattern.
+      const seeded = await r.ctx.newPage();
+      await seeded.goto(`${site.base}/#/p/AAB/7`);
+      await expect(seeded.locator('.result-pattern')).toHaveText('AAB');
+      const ev2 = await r.sent(seeded);
+      expect(count(ev2, 'pattern_run')).toBe(1);
+      expect([...ev, ...ev2].filter((e) => /ABB|AAB|"7"|seed|@/.test(e))).toEqual([]);
+      await r.ctx.close();
+      // The nearest case: a run by its button after the page has loaded.
+      r = await recorder(browser);
+      page = await r.ctx.newPage();
+      await page.goto(`${site.base}/`);
+      await page.getByRole('button', { name: 'Play game A', exact: true }).click();
+      await expect(page.locator('.result-pattern')).toHaveText('A');
+      ev = await r.sent(page);
+      expect(ev.filter((e) => e.startsWith('pattern_run'))).toEqual(['pattern_run{"length":1,"verdict":"Sinks"}']);
+      // Another form: a reload with a climbing pattern in the list sends why_shown once.
+      await page.evaluate(() => localStorage.setItem('two-losing-games.patterns', '["ABB"]'));
+      const again = await r.ctx.newPage();
+      await again.goto(`${site.base}/`);
+      await expect(again.locator('.reveal')).toBeVisible();
+      ev = await r.sent(again);
+      expect(count(ev, 'why_shown')).toBe(1);
+      expect(count(ev, 'pattern_run')).toBe(0);
+      await r.ctx.close();
+    } finally {
+      await site.close();
+    }
+  });
 });

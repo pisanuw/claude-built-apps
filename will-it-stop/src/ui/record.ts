@@ -254,6 +254,34 @@ export function recordScreens(d: RecordDeps) {
   };
 }
 
+/**
+ * CR-9 (AC-44, standing requirement 16): what sign-in itself keeps in this browser, and the platform's log of code
+ * requests, after Tangle to Untie's `SIGN_IN_KEPT` (same template). Borne out by: supabase-js's session under
+ * `sb-auth-auth-token` (`signInKeyOf`), removed by "Sign out" (`signOut({ scope: 'local' })`), by a refused renewal and by
+ * "Delete my account" (`src/lib/account.ts` signs out); `BROWSER_ID_KEY`, made by `browserId()` when a code is asked
+ * for (`sendMagicLink`) or typed (`verifySignInCode`), sent with both, and removed by nothing in the app (`dropOwner` takes
+ * only `wis.` keys); `CODE_ASKED_KEY`, a time only, removed by `forgetCodeAsked` when the panel draws a signed-in
+ * person (`src/lib/auth.ts`); the PKCE verifier of a Google sign-in (`flowType: 'pkce'`), which supabase-js 2.121 keeps
+ * in a per-flow key with a flow index as well as the plain key, and of these the return removes only the plain key: a
+ * sign-out (`removeAllPKCEVerifiers`) or clearing the site removes the rest (CR-13, R7.1-1); Google's `provider_token`,
+ * which supabase-js saves with the session if Supabase Auth sends it (R7.1-4; not proven live, so "may"); the
+ * platform's `sign_in_requests` (HMAC hashes of email, network address and browser id; `sign_in_prune()`, run only
+ * when a later request is logged, deletes rows older than 30 days: CR-14, R7.1-3) and `sign_in_codes` (an HMAC of the code,
+ * 10 minutes; the row goes when the code is used or a new one is issued, and an expired one is deleted at a later
+ * issue, from an hour after it ran out) (`platform/supabase/shared/0002_sign_in.sql`, `0017_sign_in_codes.sql`).
+ */
+export const SIGN_IN_KEPT =
+  'Signing in also keeps a few things in this browser. While you are signed in, it keeps your sign-in, until you press "Sign out" or the sign-in ends. That is your email address, your account\u2019s id, the keys that keep you signed in, how you signed in, the account\u2019s dates (such as when it was made and last signed in), your name and picture address where the account has them and, if you have used Google sign-in, Google\u2019s own id for you; after a Google sign-in it may also hold the key Google gave for that sign-in. Asking for a code by email keeps a random id for this browser, which the sign-in service uses against abuse. The id is sent with each request for a code and each code you type. It stays after "Sign out", "Delete my account" and "Delete my history", until you clear the site\u2019s data. The time of your last code request (a time only, not your address or the code) is kept until your next sign-in. Signing in with Google keeps a one-time value that checks Google\u2019s answer. It holds nothing about you and cannot be used again once Google has sent you back, and it stays until you sign out or clear the site\u2019s data. HintWise\u2019s sign-in service logs each request for a code for 30 days, then deletes it when a later request is logged. The log holds your email address, your network address and the browser id only as keyed hashes, never as plain text. The code itself is kept only as a keyed hash, until it is used or a new code replaces it; an unused code is deleted an hour or more after its 10 minutes are up.';
+
+/**
+ * CR-10 and CR-14 (AC-43, AC-44): the two lists that belong to the browser (`COUNTED_KEY` and `SAID_KEY`, at most
+ * `SAID_KEEP` programs, in `src/lib/crowd.ts`). `wis.counted` also gets the programs of a signed-in person's saved
+ * record, from any device (`markCounted` in `applyDaily` and `readSaved`, `src/ui/app.ts`), and each `wis.crowd.said`
+ * entry keeps `at`, when the bet's call was written. Nothing removes them: clearing them would count a bet twice (AC-28).
+ */
+export const CROWD_KEPT =
+  'This browser also keeps a list of program numbers: the programs bet on here and, once you sign in, every program in your saved record, so that no bet is counted twice. For the last 20 of them it also keeps the counts it was sent and when the bet was sent. The list holds no side and no result, and it stays after "Delete my history", "Sign out" and "Delete my account", until you clear the site\u2019s data.';
+
 /** The privacy note (AC-44): section 5's "Personal data" table, in plain words. */
 export const PRIVACY: readonly [string, readonly string[]][] = [
   ['', ['You can play every part of Will It Stop? without signing in. This page says what is kept about you, where, for how long, and who sees it.']],
@@ -265,7 +293,7 @@ export const PRIVACY: readonly [string, readonly string[]][] = [
       'Your bets (the program\u2019s number, the day, whether it was one of today\u2019s five or from "More programs", your side, your stake, any bonus guess and whether it was right, whether you were right, the chips, and when the bet was saved) are kept in the HintWise database until you delete them with "Delete my history" or delete your account. The admins see only how many bets and days you have, not the bets.',
       'Each browser where you were signed in keeps a copy of your bets, and shows it only to your signed-in account. "Delete my history" or "Delete my account" in that browser removes that copy, and so does clearing the browser. Deleting your account in one browser does not reach the copies in other browsers: clear those browsers to remove them.',
       '"Download my data" on My record gives you a file with your email, when you first and last used the app, and every bet saved in your record.',
-      'While you are signed in, this browser also keeps your sign-in until you sign out: your email, the key that shows it is you, and what your sign-in says about you (if you sign in with Google: your name, the address of your picture and your Google account id).',
+      SIGN_IN_KEPT,
     ],
   ],
   [
@@ -278,6 +306,7 @@ export const PRIVACY: readonly [string, readonly string[]][] = [
     'For everyone',
     [
       'The crowd counts are two numbers per program: how many bets said it stops and how many said it never stops. They hold nothing about who bet.',
+      CROWD_KEPT,
       'A challenge link holds only the program, and a bet on a challenge is not kept anywhere.',
       'Visits to the page are counted without cookies, with three game events: a bet (its level, its side and whether it was right), a finished day (its chips) and a copied challenge link.',
     ],

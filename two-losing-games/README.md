@@ -59,8 +59,15 @@ If you sign in (with Google, or with a code sent to your email), also:
   in this app" or "Delete my account"). HintWise admins see how many you have, not which.
 - **When you first and last used the app signed in**: at Supabase (US East), until you delete them (they are recorded
   again if you come back signed in).
-- **On this device**: your session, a random id for the sign-in code and the time you asked for one, and the last
-  pattern you ran while a sign-in takes you away from the page (it goes when it is read, or when the tab closes).
+- **On this device**:
+  - your sign-in, as the sign-in service sends it: your email address, your name and picture address (if your sign-in
+    has them), your account's id, how and when you signed in, Google's id for you if you have used Google sign-in, and
+    the keys that keep you signed in, sent with your requests to Supabase. "Sign out" removes all of it;
+  - while a sign-in is under way, a one-time value that checks its answer, until it is used or you sign out;
+  - a random id for this browser, sent with each request for a code and each code you type, which the sign-in service
+    uses against abuse; it stays after "Sign out", until you clear the browser's data;
+  - the time you last asked for a code, until the code or another way signs you in;
+  - the last pattern you ran while a sign-in takes you away from the page, until it is read or the tab closes.
 - **A record of each request for a sign-in code**, with the address and network scrambled, for 30 days.
 
 ## How to delete it

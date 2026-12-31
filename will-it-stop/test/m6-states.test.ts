@@ -31,6 +31,8 @@ export const STATES: Record<string, { empty: readonly string[] | null; loading: 
   '#/c/<code>': { empty: null, loading: [MSG.checking], error: [MSG.brokenChallenge, MSG.cannotProve] },
   '#/stats': { empty: [MSG.noBets], loading: [MSG.readingRecord], error: [MSG.recordFailed, MSG.tryAgain] },
   '#/privacy': { empty: null, loading: null, error: null },
+  // CR-11 (AC-53): fixed text, no states.
+  '#/about': { empty: null, loading: null, error: null },
   '#/admin': { empty: [MSG.adminEmpty], loading: [MSG.adminLoading], error: [MSG.adminFailed, MSG.tryAgain] },
 };
 
@@ -97,13 +99,17 @@ describe('AC-47: each screen shows its words in that state', () => {
   it('Today: before the script, the static heading and line (index.html)', () => {
     const html = readFileSync('index.html', 'utf8');
     expect(html).toContain(`<h1>${MSG.title}</h1>`);
-    expect(html).toContain(`<p class="intro">${MSG.intro}</p>`);
+    expect(html).toContain(`<p class="intro">${MSG.intro} <a href="#/about" class="intro-about">${MSG.whatIsThis}</a></p>`);
   });
 
   it('Today: a bank or storage fault', () => {
     open('#/', { bank: { not: 'a bank' } });
     expect(document.querySelector('.error')?.textContent).toBe(MSG.readError);
     expect(document.querySelector('.error')?.getAttribute('role')).toBe('alert');
+    // R7.1-7: the line above the error is Today's line, with its link to the About page (CR-11).
+    expect(document.querySelectorAll('main .intro')).toHaveLength(1);
+    expect(document.querySelector('main .intro')?.textContent).toBe(`${MSG.intro} ${MSG.whatIsThis}`);
+    expect(document.querySelector('main .intro a[href="#/about"]')?.textContent).toBe(MSG.whatIsThis);
   });
 
   it('Today: the crowd line counting, then failed', async () => {
@@ -224,12 +230,14 @@ describe('AC-47: each screen shows its words in that state', () => {
     expect(text()).toContain(MSG.adminEmpty);
   });
 
-  it('Why? and Privacy: fixed text, with no state', () => {
-    open('#/why');
-    expect(document.querySelector('main h2')).not.toBeNull();
-    app!.stop();
-    open('#/privacy');
-    expect(document.querySelector('main h2')).not.toBeNull();
+  it('Why?, Privacy and About: fixed text, with no state', () => {
+    for (const hash of ['#/why', '#/privacy', '#/about']) {
+      open(hash);
+      expect(document.querySelector('main h2'), hash).not.toBeNull();
+      expect(document.querySelector('main [role="alert"], main [role="status"]:not(.why-outcome)'), hash).toBeNull();
+      app!.stop();
+      app = null;
+    }
   });
 });
 

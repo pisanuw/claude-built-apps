@@ -69,6 +69,9 @@ export const HOW_IT_WORKS = 'How it works';
 export const NAV_MORE = 'More';
 
 export const ABOUT_TITLE = 'About';
+/** AC-43 (launch, CR-3): who the app is for, directly under About's heading, before "How it counts". */
+export const ABOUT_FOR_WHOM =
+  'Worst Case Workshop is for anyone who likes a puzzle; you need no programming background. In a class on sorting, students can try to beat an average shuffle and then par, and a teacher can use "Watch the adversary" to show an input that is decided only when the sort forces it.';
 export const WHAT_IS_STORED = 'What is stored';
 export const BACK_TO_WORKSHOP = 'Back to the workshop';
 

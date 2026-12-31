@@ -45,7 +45,7 @@ function accountRows(): HTMLElement[] {
       'li',
       {},
       el('strong', {}, 'On this device when you sign in. '),
-      'Your session, a random id for the sign-in code and the time you asked for one, and the last pattern you ran. "Sign out" ends the session, the last pattern goes when the tab closes, and the rest stays until you clear the browser\'s data. Only this browser uses them. They are not in the download.',
+      'Your sign-in, as the sign-in service sends it: your email address, your name and picture address (if your sign-in has them), your account\'s id, how and when you signed in, Google\'s id for you if you have used Google sign-in, and the keys that keep you signed in, sent with your requests to Supabase. "Sign out" removes all of it. While a sign-in is under way, a one-time value that checks its answer, until it is used or you sign out. A random id for this browser, sent with each request for a code and each code you type, which the sign-in service uses against abuse; it stays after "Sign out", until you clear the browser\'s data. The time you last asked for a code, until the code or another way signs you in. The last pattern you ran, while a sign-in takes you away from the page, until it is read or the tab closes. They are not in the download.',
     ),
     el(
       'li',
