@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { naturalLanguageToCron } from '../src/core/nl.js';
 
@@ -353,13 +355,117 @@ describe('naturalLanguageToCron', () => {
     });
   });
 
+  describe('an "Nth" with no month beside it (review RCC.F2-1)', () => {
+    it('is not a day of the month when a word next to it is not read', () => {
+      for (const phrase of [
+        // Read without their "Nth" before; a day of the month was wrong.
+        'every monday at 9am for 2nd team', 'every monday at 9am for 5th graders', '3rd shift every day at 11pm',
+        'send 2nd reminder every friday at 4pm', 'every sunday at 10am 1st service', 'every day at 9am on 5th avenue',
+        '15th of the month at nine', '15th of each month at midday', '1st and 15th at nine', '10th working day of the month',
+        '6th working day of each month', '1st day of the year', '1st of the year', '1st day of the week', '1st half of the month',
+        '15th or next working day', 'my 21st birthday', 'friday 13th', '15th of the month at 9 p.m.', 'every day except 15th',
+        // Words close to the ones that are read.
+        '1st of each year', '1st of a year', '15th every year', '1st of each quarter', '1st of the quarter', '15th every 2 days',
+        'each 2nd day of the month', '15th at 9am every 2 hours', '15th hourly every other month', '15th in march every 2 months',
+        '1st of every month every year', '15th of', 'or 15th', '15th of 16th', '15th and jan 9',
+        '1st in march and 15th in june', '1st at 9am and 15th at 5pm',
+      ]) expect(naturalLanguageToCron(phrase), phrase).toBeNull();
+    });
+
+    it('is one when every word is read', () => {
+      const right: Record<string, string> = {
+        '1st and 15th of the month at 9am': '0 9 1,15 * *',
+        '15th of every month at noon': '0 12 15 * *',
+        '1st day of every month': '0 0 1 * *',
+        '15th of month': '0 0 15 * *',
+        'once a month on 15th': '0 0 15 * *',
+        'first of the month and 15th': '0 0 1,15 * *',
+        '15th of every other month': '0 0 15 */2 *',
+        '1st day of every quarter at 9am': '0 9 1 1,4,7,10 *',
+        '1st of every year': '0 0 1 1 *',
+        '15th in march every year': '0 0 15 3 *',
+        '1st and 15th in march and in june': '0 0 1,15 3,6 *',
+        'every 2 hours on 15th': '0 */2 15 * *',
+        '15th every minute': '* * 15 * *',
+        'run on 15th at 9am and 5pm': '0 9,17 15 * *',
+      };
+      for (const [phrase, want] of Object.entries(right)) expect(cron(phrase), phrase).toBe(want);
+    });
+  });
+
+  describe('"every N weeks" and words no rule reads (review RCC.F2-2)', () => {
+    const rrule = (text: string): string | null => naturalLanguageToCron(text)?.rrule ?? null;
+
+    it('refuses a word, a second schedule or a time it would drop', () => {
+      for (const phrase of [
+        'every 2 weeks on friday at nine', 'every 2 weeks on friday at midday', 'every other week on monday at lunchtime',
+        'every 2 weeks on friday at 9 p.m.', 'every 2 weeks except monday', 'every 2 weeks monday to friday at 9am',
+        'every 3 weeks on monday except holidays', 'every other friday at nine', 'every 2 weeks mon-fri', 'every 2 weeks and monday',
+        'every 2 weeks on monday and every friday', 'every monday and every 2 weeks on friday', 'every other monday and every friday',
+        'every 2 weeks on monday and weekends', 'every 2 weeks on monday at 9am and friday at 5pm',
+        'every 2 weeks on monday at 9:30am and 5pm', 'every 2 weeks on monday every year', 'every 2 weeks starting monday',
+      ]) expect(naturalLanguageToCron(phrase), phrase).toBeNull();
+    });
+
+    it('keeps the nearest phrases it reads', () => {
+      const weeks = (n: number, days: string, h = 0, m = 0): string => `FREQ=WEEKLY;INTERVAL=${n};BYDAY=${days};BYHOUR=${h};BYMINUTE=${m}`;
+      expect(rrule('every 2 weeks on friday at 9am')).toBe(weeks(2, 'FR', 9));
+      expect(rrule('every 2 weeks at 9am on friday')).toBe(weeks(2, 'FR', 9));
+      expect(rrule('at 9:30 fridays of every other week')).toBe(weeks(2, 'FR', 9, 30));
+      expect(rrule('every 2 weeks on sat at 10:00')).toBe(weeks(2, 'SA', 10)); // the "at" in "sat"
+      expect(rrule('every other sat at noon')).toBe(weeks(2, 'SA', 12));
+      expect(rrule('once every 3 weeks on mon, wed, and fri')).toBe(weeks(3, 'MO,WE,FR'));
+      expect(rrule('every 2 weeks on weekdays, 9am')).toBe(weeks(2, 'MO,TU,WE,TH,FR', 9));
+      expect(rrule('every 2 weeks on friday at 6am, noon and 6pm')).toBe('FREQ=WEEKLY;INTERVAL=2;BYDAY=FR;BYHOUR=6,12,18;BYMINUTE=0');
+      expect(rrule('every 2 weeks on friday in march and in june')).toBe('FREQ=WEEKLY;INTERVAL=2;BYDAY=FR;BYMONTH=3,6;BYHOUR=0;BYMINUTE=0');
+      expect(cron('every 1 week on monday')).toBe('0 0 * * 1');
+    });
+  });
+
+  it('reads "sharp", and "a.m." or "p.m." where it only repeats the hour', () => {
+    expect(cron('15th of the month at 8 a.m.')).toBe('0 8 15 * *');
+    expect(cron('1st and 15th at 8am sharp')).toBe('0 8 1,15 * *');
+    expect(cron('the 4th of july at 9:15 a.m. sharp')).toBe('15 9 4 7 *');
+    expect(cron("dec 25 at 9 o'clock sharp")).toBe('0 9 25 12 *');
+    expect(cron('the 4th of july at 12 p.m.')).toBe('0 12 4 7 *');
+    // Where it would change the hour it is still not read.
+    expect(naturalLanguageToCron('15th at 8 p.m.')).toBeNull();
+    expect(naturalLanguageToCron('15th at 12 a.m.')).toBeNull();
+    expect(naturalLanguageToCron('15th at 9 sharp pm')).toBeNull();
+  });
+
+  it('never joins the words around a time or a date it took out', () => {
+    expect(naturalLanguageToCron('march at 9am 15th')).toBeNull();
+    expect(naturalLanguageToCron('every other 9am tuesday')).toBeNull();
+    expect(naturalLanguageToCron('dec 24th at 9am and dec 25th at 5pm')).toBeNull(); // four runs, not two
+    expect(cron('dec 24th at 9am and dec 25th at 9am')).toBe('0 9 24,25 12 *');
+    expect(naturalLanguageToCron('dec 25 at 9am every 2 hours')).toBeNull(); // the 9am would be dropped
+  });
+
+  it('answers the saved phrases as written down, or refuses them', () => {
+    // Vitest runs in the package folder.
+    const saved = JSON.parse(readFileSync(resolve('test/nl-phrases.json'), 'utf8')) as { reads: Record<string, string>; refuses: string[] };
+    const wrong: string[] = [];
+    const check = (phrase: string, want: string | null): void => {
+      const r = naturalLanguageToCron(phrase);
+      const got = r === null ? null : (r.cron ?? r.rrule);
+      if (got !== want) wrong.push(`${phrase}: ${got}, not ${want}`);
+    };
+    for (const [phrase, want] of Object.entries(saved.reads)) check(phrase, want);
+    for (const phrase of saved.refuses) check(phrase, null);
+    expect(wrong).toEqual([]);
+    expect(Object.keys(saved.reads).length + saved.refuses.length).toBeGreaterThan(3000);
+  });
+
   it('answers long hostile phrases without backtracking', () => {
     // 10,000 characters each: a pattern that backtracks exponentially would
     // never finish, and the test's own limit would stop it.
-    for (const unit of ['dec 25 ', 'dec 25th and ', 'dec 25 or ', 'and ', 'every ', 'every 1', ', ', 'tues, ', 'tues and ']) {
+    for (const unit of ['dec 25 ', 'dec 25th and ', 'dec 25 or ', 'and ', 'every ', 'every 1', ', ', 'tues, ', 'tues and ', '1st ', 'at 9 ', 'in march and ']) {
       const long = unit.repeat(Math.ceil(10_000 / unit.length));
       expect(naturalLanguageToCron(`dec 25 ${long}nine`), unit).toBeNull();
       expect(naturalLanguageToCron(`${long}nine 10:00`), unit).toBeNull();
+      expect(naturalLanguageToCron(`1st ${long}nine`), unit).toBeNull();
+      expect(naturalLanguageToCron(`every 2 weeks on friday ${long}nine`), unit).toBeNull();
     }
   }, 20_000);
 });

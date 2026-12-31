@@ -81,9 +81,16 @@ and the same input always produces the same answer, offline.
   26", "dec 25 21h", "dec 25 morning"), and a 24-hour time without "at"
   ("every weekday 17:45"), unless the phrase is only day names and the time
   ("sat 10:00"). After a month and day, any word outside a short list is
-  refused ("dec 25 at nine", "jan 1st at midday", "dec 25 at 9am sharp"), and
-  so is a second day rule ("monday, dec 25th"). A time is read once, so "every day in december 9
-  am" is not December 9th, and "9.30pm" is read as 9:30 pm.
+  refused ("dec 25 at nine", "jan 1st at midday", "dec 25 at 9am please"), and
+  so is a second day rule ("monday, dec 25th"). The same holds for an "Nth"
+  with neither "the" nor a month beside it, which may count anything ("every
+  monday at 9am for 2nd team", "10th working day of the month", "15th of the
+  month at nine"), and for "every other Tuesday" and "every N weeks", which
+  take only days, times and "in <month>" ("every 2 weeks except monday" is
+  refused). Dotted "a.m." and "p.m." are read only after "at" and where they
+  repeat the hour ("at 8 a.m.", "at 12 p.m."): next to a date "at 9 p.m." is
+  refused, and elsewhere it still gives 09:00. A time is read once, so "every
+  day in december 9 am" is not December 9th, and "9.30pm" is read as 9:30 pm.
 - A GitHub Actions snippet with several `cron:` entries previews the first
   one (each entry is still checked for the warnings above). GitHub's docs
   do not say what happens in the hour repeated in autumn; the preview runs
@@ -108,7 +115,7 @@ npm run typecheck  # tsc --noEmit
 npm run build      # typecheck + vite build to dist/
 ```
 
-139 tests cover the cron parser, describer, natural-language converter,
+146 tests cover the cron parser, describer, natural-language converter,
 RRULE parser/expander, time-zone engine (including exact 2026 DST
 transition instants for America/Los_Angeles), heatmap aggregation, share
 links, GitHub Actions schedules (time zones, the spring-forward rule, the
