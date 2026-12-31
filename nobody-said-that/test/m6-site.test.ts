@@ -38,14 +38,15 @@ describe('AC-44 the README, for a player or a teacher', () => {
     for (const h of headings) expect(h).not.toMatch(/npm|vite|database|table|schema|develop|install|build|test/i);
   });
 
-  it('R1.T-1: says how a person\'s record goes: with the account, through HintWise\'s account service, or by email meanwhile', () => {
+  it('R1.T-1: says how a person\'s record goes: with the account', () => {
     expect(flat).toContain('Deleting your progress keeps the record of when you first and last used this app; that record and your solved cases go when you delete your account.');
   });
 
   it('R6.1-5: does not promise the sign-in goes with the account: the platform keeps it when another app on the service uses it (data-deleted), and says so', () => {
     expect(flat).toContain('Your sign-in goes with them, unless another app on the same sign-in service still uses it or its removal fails: the page then says so, and how to have it removed.');
     expect(flat).not.toMatch(/your sign-in and your solved cases all go/);
-    expect(flat).toContain('Until that service is set up for this app, **My data** and your account\'s panel say that deleting your account does not work here yet: delete it from another HintWise app, which also removes what this app keeps, or email support@hintwise.org.');
+    expect(flat).toContain('"Delete my account", on **My data** and in your account\'s panel, deletes your HintWise account and what HintWise apps keep for it, this one included. It does not reach UpvoteMe, PasteMD, YPai, Chess TD or MeetMe: delete what you made there first.');
+    expect(flat).not.toMatch(/does not work here yet|Until that service is set up/);
   });
 
   it('CR-13: agrees with P-1 and P-7 on what "Clear progress on this device" clears', () => {
