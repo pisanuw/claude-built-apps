@@ -916,3 +916,5 @@ Format: `YYYY-MM-DD [type] description` (max 200 chars). Types: decision, plan, 
 2026-12-31 [code] nobody-said-that: "Delete my account" switched on (#177), after the platform's delete-account function was redeployed for the app
 
 2026-12-31 [code] four flaky tests made steady: bot-ladder-worker AC-41, bot-ladder m3b-core, delivery-canary seal test, two-losing-games AC-47 Lighthouse (#178); test files only
+
+2026-12-31 [code] cron-cartographer: a comment after a plain cron never replaces it, and several plain crons are refused; live only after a deploy/target.yml change

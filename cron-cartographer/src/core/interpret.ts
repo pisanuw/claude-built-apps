@@ -27,10 +27,41 @@ export interface InterpretFailure {
   hint: string;
 }
 
+function isCron(text: string): boolean {
+  try {
+    parseCron(text);
+    return true;
+  } catch (e) {
+    if (e instanceof CronParseError) return false;
+    throw e;
+  }
+}
+
+/** The lines without their comments: a "#" at the start of a line or after white space, to its end. */
+function uncommentedLines(text: string): string[] {
+  return text
+    .split(/\r\n?|\n/)
+    .map((line) => {
+      const at = line.search(/(?:^|\s)#/);
+      return (at < 0 ? line : line.slice(0, at)).trim();
+    })
+    .filter((line) => line.length > 0);
+}
+
 export function interpretInput(raw: string): Interpreted | InterpretFailure {
-  const text = raw.trim();
+  let text = raw.trim();
   if (text.length === 0) {
     return { ok: false, error: 'nothing to parse', hint: 'Paste a cron expression, an RRULE, or plain English like "every weekday at 4:15am".' };
+  }
+
+  // A comment beside a plain cron ("0 13 * * 1 # every monday at 9am") is a remark, never
+  // the schedule. Anything that is not a plain cron without its comments stays as pasted.
+  const lines = uncommentedLines(text);
+  const uncommented = lines.join('\n');
+  if (isCron(uncommented)) {
+    text = uncommented;
+  } else if (lines.length > 1 && lines.every(isCron)) {
+    return { ok: false, error: `${lines.length} cron expressions found, one per line`, hint: 'Paste one cron expression at a time.' };
   }
 
   if (/^RRULE\s*:/i.test(text) || /(^|;)\s*FREQ=/i.test(text)) {
