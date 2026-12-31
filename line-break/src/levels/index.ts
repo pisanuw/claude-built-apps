@@ -8,6 +8,8 @@ import { greedy, optimum, score, type Optimum, type Scoring } from '../core/mode
 import type { LevelSource } from './types';
 import { WORLD1 } from './world1';
 import { badnessLevelOf, WORLD2_DATA } from './world2';
+import { hyphenPositions, penaltyLevelOf, WORLD3_DATA } from './world3';
+import { TERM_ORDER } from '../core/penalties';
 
 export type { LevelSource } from './types';
 
@@ -64,13 +66,40 @@ const WORLD2_LEVELS: readonly Level[] = WORLD2_DATA.levels.map((d, i) => {
   };
 });
 
-export const LEVELS: readonly Level[] = [...WORLD1_LEVELS, ...WORLD2_LEVELS];
+const WORLD3_LEVELS: readonly Level[] = WORLD3_DATA.levels.map((d, i) => {
+  const scoring = penaltyLevelOf(d);
+  const { glue } = scoring;
+  return {
+    id: d.id,
+    world: 3,
+    number: i + 1,
+    title: d.title,
+    text: d.text,
+    edition: d.edition,
+    source: d.source,
+    scoring,
+    // The parts and widths, where the hyphenation points are, the hyphen, the glue, the tolerance and the five terms.
+    key: levelKey(
+      d.id,
+      {
+        model: 'penalties',
+        width: d.width,
+        words: scoring.words,
+        numbers: [scoring.widths, hyphenPositions(scoring), scoring.hyphenWidth, [glue.width, glue.stretch, glue.shrink], d.tolerance, TERM_ORDER.map((t) => scoring.terms[t])],
+      },
+      d.edition,
+    ),
+  };
+});
+
+export const LEVELS: readonly Level[] = [...WORLD1_LEVELS, ...WORLD2_LEVELS, ...WORLD3_LEVELS];
 
 export const WORLDS: readonly World[] = [
   { number: 1, name: 'Monospace', blurb: 'Every letter is as wide as every other. A line costs the square of its empty space.', levels: WORLD1_LEVELS, built: true },
   { number: 2, name: 'Stretch and shrink', blurb: 'A real typeface, whose spaces stretch and shrink, scored by badness.', levels: WORLD2_LEVELS, built: true },
-  { number: 3, name: 'Hyphens and penalties', blurb: 'Break inside words, at a price, and pay for uneven neighbours.', levels: [], built: false },
-  { number: 4, name: 'Write the rule', blurb: 'Write the small program that sets ten paragraphs on its own.', levels: [], built: false },
+  { number: 3, name: 'Hyphens and penalties', blurb: 'Break inside words, at a price, and pay for uneven neighbours.', levels: WORLD3_LEVELS, built: true },
+  // World 4 is the rule's screen, `#/rules`, and its ten paragraphs (src/levels/world4.ts), loaded only there.
+  { number: 4, name: 'Write the rule', blurb: 'Write the small program that sets ten paragraphs on its own.', levels: [], built: true },
 ];
 
 const BY_ID = new Map(LEVELS.map((l) => [l.id, l]));

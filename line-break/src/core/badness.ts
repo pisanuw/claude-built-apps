@@ -164,9 +164,13 @@ export function score(level: BadnessLevel, answer: unknown): Score<BadnessLine> 
 
 /**
  * Whether no line ending at the same position and starting further left can be allowed: this one is already overfull
- * or too tight, and a longer line is only tighter.
+ * or too tight, and a longer line is only tighter. One more word makes the line longer by the word and a space, and
+ * lets it shrink more by that space's shrink; so the line gets tighter only while a space shrinks by no more than its
+ * own width. With glue that shrinks by more (no shipped level has it: `glueOf` shrinks by half), a too long line can
+ * become allowed by taking another word, and nothing is cut short (R2.1-1).
  */
-export const tooLongFromHere = (line: BadnessLine): boolean => line.state === 'over' || line.state === 'too_tight';
+export const tooLongFromHere = (level: BadnessLevel, line: BadnessLine): boolean =>
+  level.glue.shrink <= level.glue.width && (line.state === 'over' || line.state === 'too_tight');
 
 /**
  * The lowest total of any allowed answer, by dynamic programming over end positions, as World 1's: among equal totals
@@ -180,7 +184,7 @@ export function optimum(level: BadnessLevel): Optimum | null {
   for (let j = 1; j <= n; j++) {
     for (let i = j - 1; i >= 0; i--) {
       const line = lineOf(level, i, j, 0);
-      if (tooLongFromHere(line)) break;
+      if (tooLongFromHere(level, line)) break;
       if (best[i] === Infinity || line.cost === Infinity) continue;
       if (best[i] + line.cost <= best[j]) {
         best[j] = best[i] + line.cost;

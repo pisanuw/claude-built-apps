@@ -1,2 +1,7 @@
 test-results/
 playwright-report/
+dist-live/
+node_modules/
+dist/
+coverage/
+.env

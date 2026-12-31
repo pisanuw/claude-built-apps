@@ -7,14 +7,16 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { allowedHost } from '../src/core/hosts';
-import { fakeAnswers, noSidewaysScroll, optimumOf, setOptimum, tapWord, watchErrors } from './helpers';
+import fs from 'node:fs';
+import { fakeAnswers, greedyOf, noSidewaysScroll, optimumOf, seededSets, setOptimum, tapWord, watchErrors } from './helpers';
 
 const isPhone = (name: string) => name === 'phone';
 
 // Every "Set it" posts to /api/answers, which `vite preview` does not serve: a seeded fake answers (milestone 1b).
 test.beforeEach(async ({ context }) => {
-  await fakeAnswers(context);
+  seededSets((await fakeAnswers(context)).store);
 });
+const LOOKAHEAD_RULE = fs.readFileSync('test/rules/lookahead.rule', 'utf8');
 const OPT_LAST = optimumOf('w1-01').at(-1)!;
 
 test('AC-1: the first screen shows the name, a sentence and "Play level 1" without scrolling, and nothing to sign', async ({ page }, info) => {
@@ -25,11 +27,15 @@ test('AC-1: the first screen shows the name, a sentence and "Play level 1" witho
     const box = await loc.boundingBox();
     expect(box && box.y + box.height).toBeLessThanOrEqual(vh);
   }
-  await expect(page.locator('input, dialog, form, [role="dialog"], iframe')).toHaveCount(0);
-  await expect(page.getByText(/cookie|sign in|email/i)).toHaveCount(0);
+  // From milestone 3 the top bar has AC-48's optional sign-in buttons on every page (their form is in a closed
+  // panel); the home screen itself asks nothing (HANDOFF.md, spec issue on AC-1 and AC-48).
+  await expect(page.locator('main').locator('input, dialog, form, [role="dialog"], iframe')).toHaveCount(0);
+  await expect(page.locator('input:visible, dialog:visible, [role="dialog"]:visible, iframe:visible')).toHaveCount(0);
+  await expect(page.locator('main').getByText(/cookie|sign in|email/i)).toHaveCount(0);
   await expect(page.locator('.world')).toHaveCount(4);
-  await expect(page.locator('.soon')).toHaveCount(2); // World 2 is built from milestone 2
-  await expect(page.locator('.level-link')).toHaveCount(16);
+  await expect(page.locator('.soon')).toHaveCount(0); // World 2 is built from milestone 2, World 3 from 4, World 4 from 5
+  await expect(page.locator('.level-link')).toHaveCount(27); // 26 levels and World 4's rule
+  await expect(page.getByRole('link', { name: /^Write the rule/ })).toHaveAttribute('href', '#/rules');
 });
 
 test('AC-3 and AC-4: text rows at least 36 px high, buttons at least 44 px, a tap anywhere in a row, a drag of an end marker', async ({ page }, info) => {
@@ -149,7 +155,57 @@ async function screens(page: Page, touch: boolean): Promise<[string, () => Promi
       await page.getByRole('button', { name: 'Step ▶' }).click();
       await page.getByRole('button', { name: 'Step ▶' }).click();
     }],
+    // Milestone 4: a World 3 level with hyphenated lines, terms beside them, a note and its rules open; its reveal with
+    // the table open and stepped.
+    ['world 3 level', async () => {
+      await page.goto('/#/level/w3-05');
+      for (const k of greedyOf('w3-05')) await tapWord(page, k - 1, touch);
+      await page.locator('summary', { hasText: 'Rules of this level' }).click();
+      await expect(page.locator('.play .editor .term').first()).toBeVisible();
+    }],
+    ['world 3 reveal and table', async () => {
+      await page.goto('/#/about');
+      await page.goto('/#/level/w3-04');
+      await setOptimum(page, 'w3-04', touch);
+      await page.getByRole('button', { name: 'Set it' }).click();
+      await expect(page.locator('.reveal')).toBeVisible();
+      await page.getByRole('button', { name: 'Show how it was found' }).click();
+      await page.getByRole('button', { name: 'Step ▶' }).click();
+      await page.getByRole('button', { name: 'Step ▶' }).click();
+    }],
+    // Milestone 5: World 4 with a refused rule's error line; then a run of a rule with optimal and worse paragraphs,
+    // a worse paragraph beside the optimum, and the submission's histogram with its table open.
+    ['world 4 refused rule', async () => {
+      await page.goto('/#/rules');
+      await page.getByLabel('Your rule').fill('function breakLines(p) {\n  return new Array(1);\n}\n');
+      await page.getByRole('button', { name: 'Run' }).click();
+      await expect(page.locator('.rule-error')).toBeVisible();
+    }],
+    ['world 4 results, a paragraph and the histogram', async () => {
+      await page.goto('/#/about');
+      await page.goto('/#/rules');
+      await page.getByLabel('Your rule').fill(LOOKAHEAD_RULE);
+      await page.getByRole('button', { name: 'Run' }).click();
+      await expect(page.locator('.run-status')).toHaveText('Done: 10 of 10 paragraphs allowed.');
+      await page.locator('tr.result-gap th button').first().click();
+      await expect(page.locator('.rule-view figure.setting')).toHaveCount(2);
+      await page.locator('summary', { hasText: 'Hint 1' }).click();
+      await page.getByRole('button', { name: 'Submit' }).click();
+      await expect(page.locator('.set-histogram .score-bars li').first()).toBeVisible();
+      await page.locator('.set-histogram .hist-table summary').click();
+    }],
     ['about', async () => { await page.goto('/#/about'); }],
+    // Milestone 3: #/me signed out, and the sign-in panel open (the preview's buttons, as on the live site).
+    ['me', async () => { await page.goto('/#/me'); await expect(page.getByText('Your progress is kept in this browser.')).toBeVisible(); }],
+    ['sign-in panel', async () => {
+      await page.goto('/#/');
+      await page.getByRole('button', { name: 'Email code' }).click();
+      await expect(page.getByLabel('Email for a sign-in code')).toBeVisible();
+    }],
+    // Milestone 6: #/teach signed out (the class link explained, the sign-in buttons) and a class link in the preview
+    // (classes work on the live site; the live build's class screens: e2e/m6-live.spec.ts).
+    ['teach', async () => { await page.goto('/#/teach'); await expect(page.getByRole('heading', { level: 1, name: 'Teach with a class link' })).toBeVisible(); }],
+    ['class link', async () => { await page.goto('/#/class/abcdefgh'); await expect(page.getByText('Classes work on line-break.hintwise.org, not in this preview.')).toBeVisible(); }],
     ['not found', async () => { await page.goto('/#/nowhere'); }],
   ];
 }
@@ -195,7 +251,11 @@ test('AC-31: the theme switch follows the device first, switches the whole page 
 test('AC-33: visiting every route and solving a level asks only the allowed hosts', async ({ page, baseURL }, info) => {
   const requests: string[] = [];
   page.on('request', (r) => requests.push(r.url()));
-  for (const hash of ['#/', '#/about', '#/nowhere', '#/level/w2-01', '#/level/w1-01']) await page.goto(`/${hash}`);
+  // World 4's screen and a run in its worker (milestone 5).
+  await page.goto('/#/rules');
+  await page.getByRole('button', { name: 'Run' }).click();
+  await expect(page.locator('.run-status')).toHaveText('Done: 10 of 10 paragraphs allowed.');
+  for (const hash of ['#/', '#/about', '#/me', '#/admin', '#/teach', '#/class/abcdefgh', '#/nowhere', '#/level/w2-01', '#/level/w3-01', '#/level/w1-01']) await page.goto(`/${hash}`);
   await setOptimum(page, 'w1-01', isPhone(info.project.name));
   await page.getByRole('button', { name: 'Set it' }).click();
   await expect(page.locator('.reveal h2')).toHaveText('★ Optimal');
@@ -234,7 +294,7 @@ test('R1a.1-1 (AC-7, AC-14, AC-36): two tabs of one browser keep each other\'s p
   await tabA.locator('.level-link').nth(1).click();
   await tapWord(tabA, 3, touch);
   const stored = await tabA.evaluate(() => JSON.parse(localStorage.getItem('line-break:progress') ?? 'null'));
-  expect(stored.levels['w1-01'].best).toEqual({ key: 'w1-01.a0c831bc', answer: [5, 9, 15, 21, 26], total: 85 });
+  expect(stored.levels['w1-01'].best).toEqual({ key: 'w1-01.a0c831bc', answer: [5, 9, 15, 21, 26], total: 85, moves: 5 });
   expect(stored.levels['w1-02'].breaks).toEqual([4]);
   expect([...stored.tracked].sort()).toEqual(['level_solved:w1-01', 'level_start:w1-01', 'level_start:w1-02']);
   // both tabs on level 1: a break placed in tab A reaches tab B's open level

@@ -8,15 +8,17 @@
 import { expect, test, type Page } from '@playwright/test';
 import { build } from 'vite';
 import { handle } from '../src/server/api';
-import { linesOf, naturalWidth, score } from '../src/core/model';
+import { lineOf as anyLine, linesOf, naturalWidth, score, type Scoring } from '../src/core/model';
 import { lineOf, type BadnessLevel } from '../src/core/badness';
 import { MemoryStore } from '../test/helpers/memory-store';
 import { intBetween, seeded } from '../test/helpers/random';
-import { fakeAnswers, LEVELS, optimumOf, setOptimum, watchErrors } from './helpers';
+import { fakeAnswers, LEVELS, optimumOf, setOptimum, settled, watchErrors } from './helpers';
 import type { Scored } from './scorer-entry';
 
 const isPhone = (name: string) => name === 'phone';
 const W2 = LEVELS.filter((l) => l.world === 2);
+/** AC-59: AC-42's identity test includes World 3. */
+const W23 = LEVELS.filter((l) => l.world === 2 || l.world === 3);
 
 test.beforeEach(async ({ context }) => {
   await fakeAnswers(context);
@@ -26,7 +28,7 @@ test.beforeEach(async ({ context }) => {
  * 1,000 seeded answers for a level: half walk the paragraph choosing at random among the next lines that are allowed
  * (most end allowed), half are random break sets of every density (most not allowed).
  */
-function answersFor(level: BadnessLevel, seed: number): number[][] {
+function answersFor(level: Scoring, seed: number): number[][] {
   const rnd = seeded(seed);
   const n = level.words.length;
   const out: number[][] = [];
@@ -36,7 +38,7 @@ function answersFor(level: BadnessLevel, seed: number): number[][] {
       let from = 0;
       while (from < n) {
         const next: number[] = [];
-        for (let to = from + 1; to <= n; to++) if (lineOf(level, from, to, 0).cost !== Infinity) next.push(to);
+        for (let to = from + 1; to <= n; to++) if (anyLine(level, from, to, 0).cost !== Infinity) next.push(to);
         const to = next.length ? next[intBetween(rnd, 0, next.length - 1)] : Math.min(n, from + intBetween(rnd, 1, 9));
         if (to < n) a.push(to);
         from = to;
@@ -50,9 +52,9 @@ function answersFor(level: BadnessLevel, seed: number): number[][] {
   return out;
 }
 
-test('AC-42: the browser build of the scorer and the function’s handler give the same badness, totals and "not allowed"', async ({ page }, info) => {
+test('AC-42 (and AC-59, World 3): the browser build of the scorer and the function’s handler give the same badness, line costs, totals and "not allowed"', async ({ page }, info) => {
   test.skip(isPhone(info.project.name), 'one Chromium run is enough; the scorer does not depend on the viewport');
-  test.setTimeout(240_000);
+  test.setTimeout(480_000);
   const built = await build({
     configFile: false,
     logLevel: 'silent',
@@ -63,35 +65,48 @@ test('AC-42: the browser build of the scorer and the function’s handler give t
   await page.goto('/#/about');
   await page.addScriptTag({ content: code });
   let allowed = 0;
-  for (const [li, level] of W2.entries()) {
-    const answers = answersFor(level.scoring as BadnessLevel, 9000 + li);
+  let allowed3 = 0;
+  for (const [li, level] of W23.entries()) {
+    const answers = answersFor(level.scoring, 9000 + li);
     const inBrowser = await page.evaluate(
       ([id, a]) => (window as unknown as { LineBreakScorer: { scoreAll: (id: string, a: number[][]) => Scored[] } }).LineBreakScorer.scoreAll(id, a),
       [level.id, answers] as const,
     );
     expect(inBrowser).toHaveLength(1000);
-    // The handler, in Node: each answer posted under its own hash to an empty store.
-    const store = new MemoryStore();
+    // Compared in plain code, with one expect a level (CI-AC42): Playwright's expect records a step for every call, and
+    // the 90,000 calls of the step-by-step form took 7 to 8 minutes; each difference is still listed with its answer.
+    const differ: string[] = [];
+    const same = (i: number, what: string, a: unknown, b: unknown) => {
+      if (JSON.stringify(a) !== JSON.stringify(b)) differ.push(`${level.id} answer ${i} ${what}: browser ${JSON.stringify(a)}, Node ${JSON.stringify(b)}`);
+    };
     for (let i = 0; i < answers.length; i++) {
+      // The handler, in Node: each answer posted under its own hash to an empty store (one store a post, so the
+      // histogram it reads back holds that answer alone).
+      const store = new MemoryStore();
       const res = await handle({ method: 'POST', path: '/api/answers', body: JSON.stringify({ key: level.key, answer: answers[i], moves: answers[i].length, hash: (li * 10000 + i + 1).toString(16).padStart(64, '0') }) }, () => store);
       const body = JSON.parse(res.body) as { recorded?: boolean; score?: number; error?: string };
       const b = inBrowser[i];
       const node = score(level.scoring, answers[i]);
       // every line's badness: the scorer the handler runs, in Node
-      const nodeBadness = node.ok || node.reason === 'not_allowed' ? linesOf(level.scoring as BadnessLevel, answers[i]).map((l) => ('badness' in l ? l.badness : -1)) : [];
-      expect([i, b.badness]).toEqual([i, nodeBadness]);
+      const nodeLines = node.ok || node.reason === 'not_allowed' ? linesOf(level.scoring, answers[i]) : [];
+      same(i, 'badness', b.badness, nodeLines.map((l) => ('badness' in l ? l.badness : -1)));
+      // every line's cost, World 3's terms included (Infinity, not allowed, as -1)
+      same(i, 'costs', b.costs, nodeLines.map((l) => (l.cost === Infinity ? -1 : l.cost)));
       if (b.ok) {
-        allowed++;
-        expect([i, res.status, body.score]).toEqual([i, 200, b.total]);
-        expect(node.ok && node.total).toBe(b.total);
+        if (level.world === 3) allowed3++;
+        else allowed++;
+        same(i, 'handler', [200, b.total], [res.status, body.score]);
+        same(i, 'total', b.total, node.ok && node.total);
       } else {
-        expect([i, res.status, body.error]).toEqual([i, 400, 'not_allowed']);
-        expect(node.ok).toBe(false);
-        expect(node.ok === false && node.reason === 'not_allowed' ? node.line : null).toBe(b.line);
+        same(i, 'handler', [400, 'not_allowed'], [res.status, body.error]);
+        same(i, 'allowed', false, node.ok);
+        same(i, 'line', b.line, node.ok === false && node.reason === 'not_allowed' ? node.line : null);
       }
     }
+    expect(differ.slice(0, 20), `${level.id}: ${differ.length} differences`).toEqual([]);
   }
   expect(allowed).toBeGreaterThan(2000);
+  expect(allowed3).toBeGreaterThan(2500);
 });
 
 /** The drawn editor: each word's box, the column's left edge and the scale (px per font unit). */
@@ -221,7 +236,8 @@ test('M1b-AC-3b on World 2: no end marker covers any other word or is cut by the
         await page.goto('/#/about');
         await page.evaluate(([lid, key, br]) => localStorage.setItem('line-break:progress', JSON.stringify({ v: 1, levels: { [lid as string]: { key, breaks: br, moves: (br as number[]).length, history: [] } }, tracked: [] })), [level.id, level.key, breaks] as const);
         await page.goto(`/#/level/${level.id}`);
-        await page.evaluate(() => document.fonts.ready);
+        await page.locator('.play .editor .row').first().waitFor();
+        await settled(page); // the fonts and a settled layout before any box is read (R2.F2-2)
         const r = await page.evaluate(() => {
           const out: string[] = [];
           const cutOff: string[] = [];
@@ -258,4 +274,49 @@ test('M1b-AC-3b on World 2: no end marker covers any other word or is cut by the
   expect(markers).toBeGreaterThan(400);
   expect(covered).toEqual([]);
   expect(cut).toEqual([]);
+});
+
+test('R2.F1-2: on overfull rows between 320 and 540 px, no end marker is cut off by the page’s edge or covers a word', async ({ page }, info) => {
+  test.skip(info.project.name !== 'phone', 'the narrow widths are swept once');
+  test.setTimeout(240_000);
+  const problems: string[] = [];
+  let markers = 0;
+  for (const width of [320, 360, 414, 480, 540]) {
+    await page.setViewportSize({ width, height: 800 });
+    for (const level of W2) {
+      const b = level.scoring as BadnessLevel;
+      const settings: number[][] = [];
+      for (let k = 1; k < b.words.length; k++) if (lineOf(b, 0, k, 0).state === 'over' && naturalWidth(b, 0, k) <= 2.5 * b.width) settings.push([k]);
+      for (const breaks of settings) {
+        await page.goto('/#/about');
+        await page.evaluate(([lid, key, br]) => localStorage.setItem('line-break:progress', JSON.stringify({ v: 1, levels: { [lid as string]: { key, breaks: br, moves: (br as number[]).length, history: [] } }, tracked: [] })), [level.id, level.key, breaks] as const);
+        await page.goto(`/#/level/${level.id}`);
+        await page.locator('.play .editor .row').first().waitFor();
+        await settled(page);
+        const r = await page.evaluate(() => {
+          const out: string[] = [];
+          const pg = document.querySelector<HTMLElement>('.play .page') as HTMLElement;
+          const edge = pg.getBoundingClientRect().left + pg.clientLeft + pg.clientWidth;
+          const words = [...document.querySelectorAll<HTMLElement>('.play .editor .w')].map((w) => ({ i: w.dataset.i, r: w.getBoundingClientRect() }));
+          const ends = [...document.querySelectorAll<HTMLElement>('.play .editor .row-over .end')];
+          for (const end of ends) {
+            const e = end.getBoundingClientRect();
+            if (e.right > edge + 0.5) out.push(`marker ${end.dataset.k} ends ${(e.right - edge).toFixed(1)} px past the edge`);
+            const own = end.closest('.tail')?.querySelector<HTMLElement>('.w')?.dataset.i;
+            for (const w of words) {
+              if (w.i === own) continue;
+              const x = Math.min(e.right, w.r.right) - Math.max(e.left, w.r.left);
+              const y = Math.min(e.bottom, w.r.bottom) - Math.max(e.top, w.r.top);
+              if (x > 0 && y > 0) out.push(`marker ${end.dataset.k} covers word ${w.i}`);
+            }
+          }
+          return { n: ends.length, out };
+        });
+        markers += r.n;
+        for (const c of r.out) problems.push(`${width} px, ${level.id} [${breaks.join(',')}]: ${c}`);
+      }
+    }
+  }
+  expect(markers).toBeGreaterThan(50);
+  expect(problems).toEqual([]);
 });

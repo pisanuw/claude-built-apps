@@ -1,0 +1,232 @@
+{
+  "font": {
+    "file": "public/fonts/IBMPlexSerif-Regular-Latin1.woff2",
+    "sha256": "324a502545695a3e8dd9e9d9273ec56e3aa2a729689807756b9439e2c7a48071"
+  },
+  "patterns": {
+    "file": "scripts/hyphenation/hyph-en-us.tex",
+    "sha256": "f4ffcd96c5cbc886bdad23f95dcae8edc3cd3620eae62f7946eceda97c4e68f8"
+  },
+  "levels": [
+    {
+      "id": "w4-01",
+      "title": "No walk that day",
+      "edition": 1,
+      "width": 21250,
+      "tolerance": 400,
+      "terms": {
+        "hyphen": 50,
+        "doubleHyphen": 0,
+        "finalHyphen": 0,
+        "fitness": 0,
+        "shortLast": 2500
+      },
+      "text": "There was no possibility of taking a walk that day. We had been wandering, indeed, in the leafless shrubbery an hour in the morning; but since dinner (Mrs. Reed, when there was no company, dined early) the cold winter wind had brought with it clouds so sombre, and a rain so penetrating, that further outdoor exercise was now out of the question.",
+      "source": {
+        "author": "Charlotte Brontë",
+        "authorDied": 1855,
+        "work": "Jane Eyre",
+        "published": 1847,
+        "excerpt": "the opening"
+      }
+    },
+    {
+      "id": "w4-02",
+      "title": "Two kings, two queens",
+      "edition": 1,
+      "width": 19250,
+      "tolerance": 400,
+      "terms": {
+        "hyphen": 50,
+        "doubleHyphen": 0,
+        "finalHyphen": 0,
+        "fitness": 0,
+        "shortLast": 2500
+      },
+      "text": "There were a king with a large jaw and a queen with a plain face, on the throne of England; there were a king with a large jaw and a queen with a fair face, on the throne of France. In both countries it was clearer than crystal to the lords of the State preserves of loaves and fishes, that things in general were settled for ever.",
+      "source": {
+        "author": "Charles Dickens",
+        "authorDied": 1870,
+        "work": "A Tale of Two Cities",
+        "published": 1859,
+        "excerpt": "the second paragraph of the first chapter"
+      }
+    },
+    {
+      "id": "w4-03",
+      "title": "Alone in the woods",
+      "edition": 1,
+      "width": 18250,
+      "tolerance": 400,
+      "terms": {
+        "hyphen": 50,
+        "doubleHyphen": 0,
+        "finalHyphen": 0,
+        "fitness": 0,
+        "shortLast": 2500
+      },
+      "text": "When I wrote the following pages, or rather the bulk of them, I lived alone, in the woods, a mile from any neighbor, in a house which I had built myself, on the shore of Walden Pond, in Concord, Massachusetts, and earned my living by the labor of my hands only. I lived there two years and two months. At present I am a sojourner in civilized life again.",
+      "source": {
+        "author": "Henry David Thoreau",
+        "authorDied": 1862,
+        "work": "Walden",
+        "published": 1854,
+        "excerpt": "the opening"
+      }
+    },
+    {
+      "id": "w4-04",
+      "title": "A tale from a friend",
+      "edition": 1,
+      "width": 22500,
+      "tolerance": 400,
+      "terms": {
+        "hyphen": 50,
+        "doubleHyphen": 0,
+        "finalHyphen": 0,
+        "fitness": 0,
+        "shortLast": 2500
+      },
+      "text": "Once a certain tall soldier developed virtues and went resolutely to wash a shirt. He came flying back from a brook waving his garment bannerlike. He was swelled with a tale he had heard from a reliable friend, who had heard it from a truthful cavalryman, who had heard it from his trustworthy brother, one of the orderlies at division headquarters. He adopted the important air of a herald in red and gold.",
+      "source": {
+        "author": "Stephen Crane",
+        "authorDied": 1900,
+        "work": "The Red Badge of Courage",
+        "published": 1895,
+        "excerpt": "the second paragraph of the first chapter"
+      }
+    },
+    {
+      "id": "w4-05",
+      "title": "Endless forms",
+      "edition": 1,
+      "width": 21750,
+      "tolerance": 400,
+      "terms": {
+        "hyphen": 50,
+        "doubleHyphen": 0,
+        "finalHyphen": 0,
+        "fitness": 0,
+        "shortLast": 2500
+      },
+      "text": "Thus, from the war of nature, from famine and death, the most exalted object which we are capable of conceiving, namely, the production of the higher animals, directly follows. There is grandeur in this view of life, with its several powers, having been originally breathed into a few forms or into one; and that, whilst this planet has gone cycling on according to the fixed law of gravity, from so simple a beginning endless forms most beautiful and most wonderful have been, and are being, evolved.",
+      "source": {
+        "author": "Charles Darwin",
+        "authorDied": 1882,
+        "work": "On the Origin of Species",
+        "published": 1859,
+        "excerpt": "the last two sentences"
+      }
+    },
+    {
+      "id": "w4-06",
+      "title": "A light in the shed",
+      "edition": 1,
+      "width": 21750,
+      "tolerance": 400,
+      "terms": {
+        "hyphen": 50,
+        "doubleHyphen": 0,
+        "finalHyphen": 0,
+        "fitness": 0,
+        "shortLast": 2500
+      },
+      "text": "Farmer Oak went towards the plantation and pushed through its lower boughs to the windy side. A dim mass under the slope reminded him that a shed occupied a place here, the site being a cutting into the slope of the hill, so that at its back part the roof was almost level with the ground. In front it was formed of board nailed to posts and covered with tar as a preservative. Through crevices in the roof and side spread streaks and dots of light, a combination of which made the radiance that had attracted him. Oak stepped up behind, where, leaning down upon the roof and putting his eye close to a hole, he could see into the interior clearly.",
+      "source": {
+        "author": "Thomas Hardy",
+        "authorDied": 1928,
+        "work": "Far from the Madding Crowd",
+        "published": 1874,
+        "excerpt": "a paragraph of the second chapter"
+      }
+    },
+    {
+      "id": "w4-07",
+      "title": "The family of Dashwood",
+      "edition": 1,
+      "width": 22250,
+      "tolerance": 400,
+      "terms": {
+        "hyphen": 50,
+        "doubleHyphen": 10000,
+        "finalHyphen": 5000,
+        "fitness": 10000,
+        "shortLast": 2500
+      },
+      "text": "The family of Dashwood had long been settled in Sussex. Their estate was large, and their residence was at Norland Park, in the centre of their property, where, for many generations, they had lived in so respectable a manner as to engage the general good opinion of their surrounding acquaintance. The late owner of this estate was a single man, who lived to a very advanced age, and who for many years of his life, had a constant companion and housekeeper in his sister. But her death, which happened ten years before his own, produced a great alteration in his home; for to supply her loss, he invited and received into his house the family of his nephew Mr. Henry Dashwood, the legal inheritor of the Norland estate, and the person to whom he intended to bequeath it.",
+      "source": {
+        "author": "Jane Austen",
+        "authorDied": 1817,
+        "work": "Sense and Sensibility",
+        "published": 1811,
+        "excerpt": "the first four sentences"
+      }
+    },
+    {
+      "id": "w4-08",
+      "title": "Two in a bed",
+      "edition": 1,
+      "width": 22000,
+      "tolerance": 400,
+      "terms": {
+        "hyphen": 50,
+        "doubleHyphen": 10000,
+        "finalHyphen": 5000,
+        "fitness": 10000,
+        "shortLast": 2500
+      },
+      "text": "No man prefers to sleep two in a bed. In fact, you would a good deal rather not sleep with your own brother. I don’t know how it is, but people like to be private when they are sleeping. And when it comes to sleeping with an unknown stranger, in a strange inn, in a strange town, and that stranger a harpooneer, then your objections indefinitely multiply. Nor was there any earthly reason why I as a sailor should sleep two in a bed, more than anybody else; for sailors no more sleep two in a bed at sea, than bachelor Kings do ashore. To be sure they all sleep together in one apartment, but you have your own hammock, and cover yourself with your own blanket, and sleep in your own skin.",
+      "source": {
+        "author": "Herman Melville",
+        "authorDied": 1891,
+        "work": "Moby-Dick",
+        "published": 1851,
+        "excerpt": "a paragraph of the third chapter"
+      }
+    },
+    {
+      "id": "w4-09",
+      "title": "Ill fate",
+      "edition": 1,
+      "width": 22750,
+      "tolerance": 400,
+      "terms": {
+        "hyphen": 50,
+        "doubleHyphen": 10000,
+        "finalHyphen": 5000,
+        "fitness": 10000,
+        "shortLast": 2500
+      },
+      "text": "But my ill fate pushed me on now with an obstinacy that nothing could resist; and though I had several times loud calls from my reason and my more composed judgment to go home, yet I had no power to do it. I know not what to call this, nor will I urge that it is a secret overruling decree, that hurries us on to be the instruments of our own destruction, even though it be before us, and that we rush upon it with our eyes open. Certainly, nothing but some such decreed unavoidable misery, which it was impossible for me to escape, could have pushed me forward against the calm reasonings and persuasions of my most retired thoughts, and against two such visible instructions as I had met with in my first attempt.",
+      "source": {
+        "author": "Daniel Defoe",
+        "authorDied": 1731,
+        "work": "Robinson Crusoe",
+        "published": 1719,
+        "excerpt": "a paragraph of the first chapter"
+      }
+    },
+    {
+      "id": "w4-10",
+      "title": "To sea again",
+      "edition": 1,
+      "width": 22000,
+      "tolerance": 400,
+      "terms": {
+        "hyphen": 50,
+        "doubleHyphen": 10000,
+        "finalHyphen": 5000,
+        "fitness": 10000,
+        "shortLast": 2500
+      },
+      "text": "But my good master Bates dying in two years after, and I having few friends, my business began to fail; for my conscience would not suffer me to imitate the bad practice of too many among my brethren. Having therefore consulted with my wife, and some of my acquaintance, I determined to go again to sea. I was surgeon successively in two ships, and made several voyages, for six years, to the East and West Indies, by which I got some addition to my fortune. My hours of leisure I spent in reading the best authors, ancient and modern, being always provided with a good number of books; and when I was ashore, in observing the manners and dispositions of the people, as well as learning their language; wherein I had a great facility, by the strength of my memory.",
+      "source": {
+        "author": "Jonathan Swift",
+        "authorDied": 1745,
+        "work": "Gulliver’s Travels",
+        "published": 1726,
+        "excerpt": "the third paragraph of the first chapter"
+      }
+    }
+  ]
+}

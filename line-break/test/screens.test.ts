@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 /** The home screen (AC-1, AC-14), the router (AC-29) and About (AC-34, AC-35), in jsdom. */
+import fs from 'node:fs';
+import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { parseRoute, hrefOf } from '../src/core/router';
 import { LEVELS, solutionOf } from '../src/levels';
-import { STORED, FONTS } from '../src/ui/about';
+import { STORED, FONTS, PATTERNS } from '../src/ui/about';
 import { TAGLINE } from '../src/ui/home';
 import { all, clickWord, control, FakeStorage, go, mount, type Page } from './helpers/page';
 
@@ -29,7 +31,7 @@ describe('AC-1: the home screen', () => {
     expect(document.body.textContent).not.toMatch(/sign in|e-?mail|cookie/i);
   });
 
-  it('lists the four worlds, Worlds 1 and 2 with 8 levels each, each world not yet built marked "Coming soon"', () => {
+  it('lists the four worlds, Worlds 1 and 2 with 8 levels each, World 3 with 10, World 4 a link to #/rules', () => {
     page = mount('#/');
     const worlds = all('.worlds > li');
     expect(worlds.map((w) => w.querySelector('h2')?.textContent)).toEqual([
@@ -41,9 +43,13 @@ describe('AC-1: the home screen', () => {
     expect(all('.level-link', worlds[0]).length).toBe(8);
     expect(all('.level-link', worlds[1]).length).toBe(8);
     expect(all('.level-link', worlds[1])[0].getAttribute('href')).toBe('#/level/w2-01');
-    expect(worlds.slice(2).every((w) => w.querySelector('.soon')?.textContent === 'Coming soon')).toBe(true);
-    expect(worlds[0].querySelector('.soon')).toBeNull();
-    expect(worlds[1].querySelector('.soon')).toBeNull();
+    expect(all('.level-link', worlds[2]).length).toBe(10);
+    expect(all('.level-link', worlds[2])[0].getAttribute('href')).toBe('#/level/w3-01');
+    // Milestone 5: World 4 is built, one screen for the rule (AC-65), with nothing submitted yet.
+    expect(all('.soon').length).toBe(0);
+    const rules = worlds[3].querySelector('a.rules-link');
+    expect(rules?.getAttribute('href')).toBe('#/rules');
+    expect(rules?.textContent).toBe('Write the ruleTen paragraphs, one programNot submitted yet');
   });
 });
 
@@ -106,8 +112,17 @@ describe('AC-29: the router', () => {
     expect(parseRoute('')).toEqual({ name: 'home' });
     expect(parseRoute('#/')).toEqual({ name: 'home' });
     expect(parseRoute('#/about')).toEqual({ name: 'about' });
+    // Milestone 5: World 4's screen (its drawing: test/rules-page.test.ts).
+    expect(parseRoute('#/rules')).toEqual({ name: 'rules' });
+    expect(parseRoute('#/rules/')).toEqual({ name: 'notfound' });
+    expect(hrefOf({ name: 'rules' })).toBe('#/rules');
+    // Milestone 6: the instructor's screen, one class's results and a class link (their drawing: test/m6.test.ts).
+    expect(parseRoute('#/teach')).toEqual({ name: 'teach' });
+    expect(parseRoute('#/teach/0a1b2c3d-0000-4000-8000-00000000abcd')).toEqual({ name: 'teach', classId: '0a1b2c3d-0000-4000-8000-00000000abcd' });
+    expect(parseRoute('#/class/abcdefgh')).toEqual({ name: 'class', code: 'abcdefgh' });
+    for (const bad of ['#/teach/', '#/teach/x', '#/class/', '#/class/A']) expect(parseRoute(bad)).toEqual({ name: 'notfound' });
     for (const l of LEVELS) expect(parseRoute(`#/level/${l.id}`)).toEqual({ name: 'level', id: l.id });
-    for (const bad of ['#/nowhere', '#/level/none', '#/level/', '#/level/w1-01/x', '#/about/', '#/LEVEL/w1-01', '#/level/w2-09', '#/level/w3-01'])
+    for (const bad of ['#/nowhere', '#/level/none', '#/level/', '#/level/w1-01/x', '#/about/', '#/LEVEL/w1-01', '#/level/w2-09', '#/level/w3-11', '#/level/w4-01'])
       expect(parseRoute(bad)).toEqual({ name: 'notfound' });
     expect(hrefOf({ name: 'level', id: 'w1-02' })).toBe('#/level/w1-02');
     expect(hrefOf({ name: 'about' })).toBe('#/about');
@@ -167,6 +182,18 @@ describe('AC-34 and AC-35: About', () => {
     expect(text).toContain('translated by Constance Garnett');
     expect(text).toContain('its badness is 100 × |r|³');
     expect(text).toContain('(10 + badness)² demerits');
+  });
+
+  it('names World 3’s hyphenation patterns, their authors and their licence, and explains the terms (AC-55)', () => {
+    page = mount('#/about');
+    const text = document.body.textContent ?? '';
+    expect(text).toContain('World 3’s hyphenation points were found with TeX’s US English hyphenation patterns (the file hyph-en-us.tex of the hyph-utf8 package), by Frank M. Liang, Donald E. Knuth and Gerard D.C. Kuiken.');
+    expect(text).toContain(`Their licence: “${PATTERNS.licence}”`);
+    expect(fs.readFileSync('scripts/hyphenation/hyph-en-us.tex', 'utf8').replace(/\n%\s*/g, ' ')).toContain(PATTERNS.licence);
+    expect(control('The licence and the authors').getAttribute('href')).toBe('licences/hyphenation-patterns.txt');
+    expect(fs.existsSync(path.join('public', PATTERNS.licenceFile))).toBe(true);
+    for (const s of ['at least 2 letters before a point and 3 after it', '50² = 2,500', '10,000 for the second of two hyphenated lines in a row', '5,000 for a hyphen before the last line', 'fitness class (tight, decent, loose or very loose)', '2,500 for a last line narrower than a quarter of the column', '“Rules of this level”'])
+      expect(text).toContain(s);
   });
 
   it('says what is stored about visits and in the browser, for how long, who sees it and which processors receive it', () => {

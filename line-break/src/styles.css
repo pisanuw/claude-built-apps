@@ -104,6 +104,25 @@ a { color: var(--accent); }
 .top-link { display: inline-flex; align-items: center; min-height: 44px; padding: 0 0.5rem; color: var(--ink); }
 hw-theme-toggle:not([hidden]) { display: inline-flex; flex: none; width: 44px; height: 44px; }
 @media print { hw-theme-toggle { display: none !important; } }
+/* The sound switch (AC-74): a round icon button beside the theme switch, hidden in print. */
+.sound-toggle { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0; box-sizing: border-box; border: 1.5px solid var(--line); border-radius: 50%; background: var(--paper); color: var(--ink); cursor: pointer; }
+.sound-toggle[aria-pressed='true'] { border-color: var(--ink); }
+.sound-toggle:hover { background: var(--bg); }
+.sound-icon { display: inline-flex; }
+@media print { .sound-toggle { display: none !important; } }
+/* With the sound switch the bar holds five controls: on a phone they sit closer, and the name keeps one line at 375 px. */
+@media (max-width: 420px) {
+  .top-bar { gap: 0.25rem; padding-left: 0.5rem; padding-right: 0.5rem; }
+  .top-bar .brand-mark { display: none; }
+  .top-link { padding: 0 0.25rem; }
+}
+/* Below 320 px (a phone zoomed in, or a very small one) the bar's six controls still fit without a sideways scroll
+   (R2.F1-3). */
+@media (max-width: 319.98px) {
+  .top-bar { gap: 0.125rem; padding-left: 0.25rem; padding-right: 0.25rem; }
+  .top-bar .brand { font-size: 1rem; }
+  .top-link { padding: 0 0.125rem; }
+}
 
 main { flex: 1; width: 100%; max-width: 64rem; margin: 0 auto; padding: 1.25rem 1rem 3rem; box-sizing: border-box; }
 h1, h2 { font-family: var(--mono); font-weight: 600; letter-spacing: -0.01em; line-height: 1.2; }
@@ -164,7 +183,7 @@ h2 { font-size: 1.2rem; margin: 1.75rem 0 0.5rem; }
    makes W characters (each 0.6 em in IBM Plex Mono), 1 more for an overfull line's start, and the margin fit the
    page's width (a container query). */
 .page { --w: 30; container-type: inline-size; max-width: 52rem; margin: 1rem 0 0.75rem; padding: 0.5rem 0.75rem; background: var(--paper); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 1px 0 var(--line); overflow: hidden; }
-.editor { --margin: 4.5rem; font-family: var(--mono); font-size: clamp(10px, calc((100cqw - var(--margin) - 2px) / ((var(--w) + 1) * 0.6)), 21px); line-height: 1.4; }
+.editor { --margin: 4.5rem; font-family: var(--mono); font-size: clamp(8px, calc((100cqw - var(--margin) - 2px) / ((var(--w) + 1) * 0.6)), 21px); line-height: 1.4; }
 .editor:focus-visible { outline: 3px solid var(--focus); outline-offset: 6px; border-radius: 4px; }
 .row { position: relative; display: grid; grid-template-columns: calc((var(--w) + 1) * 1ch) var(--margin); align-items: center; min-height: 44px; cursor: pointer; }
 .txt { position: relative; white-space: nowrap; padding: 0.35rem 0; }
@@ -262,7 +281,7 @@ h2 { font-size: 1.2rem; margin: 1.75rem 0 0.5rem; }
    widths with kerning and ligatures off, and each set line's spaces are widened or narrowed by its word-spacing, so an
    allowed line ends at the ruled edge. The margin holds a gauge and the badness. */
 .serif { font-family: 'IBM Plex Serif', Georgia, serif; text-rendering: geometricPrecision; font-kerning: none; font-variant-ligatures: none; font-feature-settings: 'kern' 0, 'liga' 0, 'clig' 0, 'calt' 0; letter-spacing: 0; }
-.editor.serif { --margin: 4.25rem; font-size: clamp(10px, calc((100cqw - var(--margin) - 2px) / (var(--wem) + 0.5)), 22px); line-height: 1.45; }
+.editor.serif { --margin: 4.25rem; font-size: clamp(8px, calc((100cqw - var(--margin) - 2px) / (var(--wem) + 0.5)), 22px); line-height: 1.45; }
 .editor.serif .row { grid-template-columns: calc((var(--wem) + 0.5) * 1em) var(--margin); }
 .editor.serif .row::after { left: calc(var(--wem) * 1em); }
 .editor.serif .row-over .txt { background: linear-gradient(to right, transparent calc(var(--wem) * 1em), var(--over-bg) calc(var(--wem) * 1em)); }
@@ -278,13 +297,40 @@ h2 { font-size: 1.2rem; margin: 1.75rem 0 0.5rem; }
    go under each line, at the column's right edge, and the paragraph takes the page's whole width. */
 @container (max-width: 34rem) {
   /* 24 px after the column hold a set line's end marker (22 px), so none of it is cut off by the page (D-59). */
-  .editor.serif { --margin: 0px; font-size: clamp(10px, calc((100cqw - 26px) / var(--wem)), 22px); }
+  .editor.serif { --margin: 0px; font-size: clamp(8px, calc((100cqw - 26px) / var(--wem)), 22px); }
   .editor.serif .row { grid-template-columns: calc(var(--wem) * 1em + 24px); }
-  .editor.serif .cost { flex-direction: row; justify-content: flex-end; align-items: center; gap: 0.4rem; width: calc(var(--wem) * 1em); box-sizing: border-box; padding: 0 0.4rem 0.2rem 0; min-height: 0.9rem; }
+  /* The line's numbers fill the column up to its ruled edge and stop there: the row's cell less the marker's 24 px.
+     (A width in em here would count the margin's own font, larger than the paragraph's at 320 px, and the numbers
+     ran through the rule: M4-O1.) */
+  .editor.serif .cost { flex-direction: row; justify-content: flex-end; align-items: center; gap: 0.4rem; width: auto; margin-right: 24px; box-sizing: border-box; padding: 0 0.4rem 0.2rem 0; min-height: 0.9rem; }
   .editor.serif .cost-badness .c1 { width: 4.5rem; }
   /* An overfull row wraps at its cell's width, and its marker (no width of its own) follows the last word: the text
      stops 22 px short of the cell, so the marker ends inside it and the page cuts none of it (R2.F1-2, D-74). */
   .editor.serif .row-over .txt { padding-right: 22px; }
+}
+
+/* World 3 (AC-57, AC-58): a hyphenation point is a small tick between two parts of a word that takes no room (an
+   empty inline span, so it adds no place to wrap), and a line that ends at one is drawn with its hyphen. The margin
+   is wider, for the line's demerits and each term as its own amount; on a phone they wrap under the line. */
+.hp { position: relative; }
+.hp::after { content: ''; position: absolute; left: -0.5px; bottom: 0.15em; width: 1px; height: 0.4em; background: var(--muted); pointer-events: none; }
+.row-unset .hp::after { opacity: 0.7; }
+.editor.serif.penalties { --margin: 6.75rem; }
+.cost .c3 { display: block; }
+.cost .term { color: var(--better); }
+.cost .sum { border-top: 1px solid var(--line); }
+.new-term { margin: 0.75rem 0 0; padding: 0.6rem 0.9rem; background: var(--diff); border-left: 4px solid var(--better); border-radius: 8px; }
+.new-term p { margin: 0.25rem 0; }
+.rules { margin: 0.75rem 0 0; }
+.rules summary { cursor: pointer; font-weight: 600; min-height: 44px; padding: 0.65rem 0; box-sizing: border-box; display: list-item; }
+.rules ul { margin: 0.25rem 0 0.5rem; padding-left: 1.25rem; }
+.rules li { margin: 0.2rem 0; }
+.dp-text .hp::after { bottom: 0.2em; }
+@container (max-width: 34rem) {
+  .editor.serif.penalties { --margin: 0px; }
+  .editor.serif.penalties .cost { flex-wrap: wrap; row-gap: 0.1rem; white-space: normal; }
+  .editor.serif.penalties .cost .c3 { display: inline; white-space: nowrap; }
+  .editor.serif.penalties .cost .sum { border-top: 0; }
 }
 
 /* "Show how it was found" (AC-46, AC-47). */
@@ -316,3 +362,114 @@ h2 { font-size: 1.2rem; margin: 1.75rem 0 0.5rem; }
 .sources li { margin-bottom: 0.35rem; }
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+/* ---- milestone 3: sign-in, the account line, #/me and #/admin ---------------------------------------------------- */
+/* The sign-in controls at the right of the top bar (UpvoteMe's look; src/lib/signin-styles.ts draws them). */
+#signin { flex: none; }
+/* Google's button themes (BUILD_ROUTINE.md, "Google sign-in button"; R3.1-11): Light on the light page, Dark (#131314,
+   stroke #8E918F, text #E3E3E3, with the Dark G asset) on the dark page. "Email code", the person and "Sign out" share
+   the button's look, so no option is more prominent than another. */
+.hw-signin-google-logo.hw-g-dark { display: none; }
+@media screen {
+  :root[data-theme='dark'] .hw-signin-button { background: #131314; border-color: #8E918F; color: #E3E3E3; }
+  :root[data-theme='dark'] .hw-signin-button:hover { background: #2A2B2E; }
+  :root[data-theme='dark'] .hw-signin-button:focus-visible { outline-color: var(--focus); }
+  :root[data-theme='dark'] .hw-signin-glyph { color: #C4C7C5; }
+  :root[data-theme='dark'] .hw-signin-google-logo.hw-g-light { display: none; }
+  :root[data-theme='dark'] .hw-signin-google-logo.hw-g-dark { display: inline-flex; }
+}
+/* The panel in this page's colours, light or dark. */
+.hw-signin-panel { background: var(--paper); color: var(--ink); border-color: var(--line); }
+.hw-signin-panel input { background: var(--paper); color: var(--ink); border-color: var(--muted); }
+/* The code step's hint, error and text links in the page's colours, so they read on the panel in both themes (R3.1-3):
+   the template's fixed #444746, #B3261E and #0B57D0 fall to 1.7 to 2.6:1 on the dark panel. */
+.hw-signin-panel .hw-signin-hint { color: var(--muted); }
+.hw-signin-panel .hw-signin-error { color: var(--over-ink); }
+.hw-signin-panel input.hw-signin-code-input[aria-invalid='true'] { border-color: var(--over-ink); }
+.hw-signin-panel .hw-signin-text { color: var(--accent); }
+.sync-note { max-width: 52rem; margin: 0.5rem auto 0; padding: 0 1rem; box-sizing: border-box; width: 100%; }
+.sync-note p { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; margin: 0; background: var(--diff); padding: 0.5rem 0.75rem; border-radius: 6px; }
+.me .solved-list { padding-left: 1.25rem; }
+.me .solved-list li { margin: 0.35rem 0; }
+.me-action { margin: 0.75rem 0; }
+.me .confirm { max-width: 40rem; padding: 0.75rem 1rem; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); }
+.me .confirm .buttons { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.me-message:empty { display: none; }
+.hw-account-delete { margin: 0.75rem 0; max-width: 40rem; }
+/* A summary keeps its marker (display: list-item), so "Delete my account" reads as a control (R3.1-9); 44 px tall. */
+.hw-account-delete summary { cursor: pointer; display: list-item; padding: 12px 0; line-height: 20px; }
+.hw-account-delete input { min-height: 40px; margin: 0.25rem 0.5rem 0.25rem 0; font: inherit; background: var(--paper); color: var(--ink); border: 1px solid var(--muted); border-radius: 6px; padding: 0 0.5rem; }
+.hw-account-delete button { min-height: 44px; font: inherit; }
+.table-wrap { overflow-x: auto; max-width: 100%; }
+.admin-table { border-collapse: collapse; font-size: 0.92rem; }
+.admin-table th, .admin-table td { text-align: left; padding: 0.35rem 0.75rem 0.35rem 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+.admin-table td.num { text-align: right; font-variant-numeric: tabular-nums; }
+/* World 4, #/rules (AC-65 to AC-67). */
+.world4 .lead { max-width: 44rem; }
+.rule-editor { margin: 0.75rem 0; }
+.rule-editor label { font-weight: 600; }
+.rule-editor .small { margin: 0.15rem 0 0.4rem; color: var(--muted); font-size: 0.92rem; }
+.rule-editor .code { display: grid; grid-template-columns: auto 1fr; max-width: 52rem; border: 1px solid var(--muted); border-radius: 8px; background: var(--paper); overflow: hidden; }
+.rule-editor .code:focus-within { outline: 3px solid var(--focus); outline-offset: 2px; }
+.rule-editor .gutter, .rule-source { margin: 0; font: 0.9rem/1.45 var(--mono); padding: 0.5rem; }
+.rule-editor .gutter { min-width: 2ch; text-align: right; color: var(--muted); border-right: 1px solid var(--line); overflow: hidden; user-select: none; white-space: pre; }
+.rule-source { display: block; width: 100%; box-sizing: border-box; min-height: 18rem; resize: vertical; border: 0; background: transparent; color: var(--ink); tab-size: 2; white-space: pre; overflow: auto; }
+.rule-source:focus { outline: none; }
+.world4 .buttons { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.5rem 0; }
+.world4 .confirm[hidden], .world4 [hidden] { display: none; }
+.world4 .confirm { max-width: 40rem; }
+.run-status { font: 0.95rem var(--mono); min-height: 1.4em; }
+.rule-error { color: var(--over-ink); font-weight: 600; font-family: var(--mono); white-space: pre-wrap; }
+.rule-account .offer { max-width: 44rem; }
+.world4 details.reference, .world4 details.hint { margin: 0.5rem 0; max-width: 44rem; }
+.world4 details summary { cursor: pointer; font-weight: 600; min-height: 44px; padding: 0.65rem 0; box-sizing: border-box; display: list-item; }
+.world4 details ul { padding-left: 1.25rem; }
+.world4 details li { margin: 0.3rem 0; }
+.world4 code { font-family: var(--mono); font-size: 0.92em; }
+.table-box { overflow-x: auto; max-width: 100%; border: 1px solid var(--line); border-radius: 6px; }
+.table-box:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.results { border-collapse: collapse; font-size: 0.92rem; width: 100%; }
+.results caption { text-align: left; padding: 0.35rem 0.5rem; color: var(--muted); }
+.results th, .results td { text-align: left; padding: 0.3rem 0.5rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+.results td.num { text-align: right; font-family: var(--mono); white-space: nowrap; }
+.results tr.selected { background: var(--diff); }
+.results tfoot th, .results tfoot td { font-weight: 600; border-bottom: 0; }
+.results td.result { min-width: 12rem; }
+@media (max-width: 420px) { .results td.result { min-width: 9.5rem; } }
+.link-button { min-height: 44px; padding: 0.25rem 0; background: none; border: 0; color: var(--accent); font: inherit; font-weight: 600; text-align: left; text-decoration: underline; cursor: pointer; }
+.rule-view { margin: 1rem 0; }
+.results-empty { color: var(--muted); }
+.submit-note { color: var(--muted); }
+
+/* Classes (AC-68 to AC-71). */
+.class-bar { max-width: 64rem; margin: 0.5rem auto 0; padding: 0 1rem; box-sizing: border-box; width: 100%; }
+.class-bar p { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.5rem; margin: 0; background: var(--diff); padding: 0.35rem 0.75rem; border-radius: 6px; }
+.class-bar .class-line .button { margin-left: auto; }
+.class-bar .confirm { margin-top: 0.5rem; }
+.class-join .nickname-line { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; font-size: 1.1rem; }
+.class-join .nickname { font-family: var(--mono); font-size: 1.25rem; }
+.teach .make-class label { display: block; font-weight: 600; margin-bottom: 0.35rem; }
+.teach .make-class .row { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.teach .make-class input { min-height: 44px; min-width: 0; flex: 1 1 14rem; max-width: 24rem; padding: 0 0.75rem; box-sizing: border-box; border: 1.5px solid var(--muted); border-radius: 8px; background: var(--paper); color: var(--ink); font: inherit; }
+.teach .classes { list-style: none; padding: 0; margin: 0; }
+.teach .class-item { border: 1px solid var(--line); border-radius: 8px; padding: 0.5rem 0.75rem; margin: 0.75rem 0; }
+.teach .class-item h3 { margin: 0.25rem 0; font-family: var(--mono); font-size: 1.05rem; overflow-wrap: anywhere; }
+.teach .link-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.teach .link-box { min-height: 44px; min-width: 0; flex: 1 1 16rem; max-width: 30rem; padding: 0 0.5rem; box-sizing: border-box; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); font: 0.9rem var(--mono); }
+.teach .confirm { margin: 0.5rem 0; }
+.teach-signin { display: flex; flex-wrap: wrap; gap: 0.75rem; margin: 1rem 0; }
+/* The box is the containing block of the visually hidden words in its cells, so they scroll with it, not the page. */
+.teach .table-box { position: relative; }
+.class-table { border-collapse: collapse; font-size: 0.92rem; }
+.class-table th, .class-table td { padding: 0.3rem 0.6rem; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; vertical-align: top; }
+.class-table th[scope='row'] { text-align: left; font-family: var(--mono); }
+.class-table td.optimal { font-weight: 600; }
+.class-table td.changed { color: var(--muted); white-space: normal; min-width: 8rem; text-align: left; }
+.class-table td .confirm { white-space: normal; min-width: 16rem; text-align: left; margin-top: 0.35rem; }
+.class-table abbr { text-decoration: none; }
+.class-slot { margin-top: 1rem; }
+.class-gone { color: var(--muted); }
+
+/* Share and picture (AC-72, AC-73). */
+.share { margin: 1rem 0; }
+.share-text { width: 100%; max-width: 36rem; box-sizing: border-box; font: 0.9rem var(--mono); padding: 0.5rem; border: 1px solid var(--line); border-radius: 6px; background: var(--paper); color: var(--ink); }

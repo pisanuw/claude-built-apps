@@ -1,0 +1,7 @@
+# Netlify headers for every path, written by scripts/csp.ts (R7.1-6).
+# Do not edit by hand: UPDATE_HEADERS=1 npx vitest run test/csp.test.ts writes it again from the files it allows.
+/*
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: strict-origin-when-cross-origin
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'sha256-GhyjaPQKUCt6Zif2GMbTG7M6cUY6iW77/obk7CBvquk=' https://challenges.cloudflare.com https://*.challenges.cloudflare.com; style-src 'self' 'unsafe-hashes' 'sha256-2SIeDnxECeRlHKddZsCTOrbMBPWIGXoRoYq3awhLl10=' 'sha256-4VDViIffTKl8oDDJg58VHCVBOHSQm7GPM7eZ1fAKuzc=' 'sha256-riDx+e8PuqEqVZnqIQJuEdyilsR6UvNLZlmo1dcUBUQ=' 'sha256-QIjW/+aUzfg58HcITJNHkkCTGmLovNUIQbL+Zq2TsIE=' 'sha256-2LBff+ZJlJxkM8SFdDjtw2nmc28qZvirrWOZ1lfthg8='; img-src 'self' data:; font-src 'self'; connect-src 'self' https://auth.hintwise.org https://challenges.cloudflare.com https://*.challenges.cloudflare.com; worker-src 'self'; frame-src https://challenges.cloudflare.com https://*.challenges.cloudflare.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'

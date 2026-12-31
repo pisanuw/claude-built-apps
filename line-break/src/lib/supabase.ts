@@ -12,6 +12,7 @@
  * `vite preview` and the Playwright walkthrough never touch the network.
  */
 import { createClient } from '@supabase/supabase-js';
+import { afterFirstScreen } from './first-paint';
 
 export const APP_SLUG = 'line-break';
 export const APP_SCHEMA = 'app_line_break';
@@ -40,7 +41,8 @@ export function hasSupabase(): boolean {
 export const CLIENT_OPTIONS = { db: { schema: APP_SCHEMA }, auth: { flowType: 'pkce' as const } };
 
 function makeClient(url: string, anonKey: string) {
-  return createClient(url, anonKey, CLIENT_OPTIONS);
+  // The Data API's requests start once the first screen is painted (src/lib/first-paint.ts, AC-75).
+  return createClient(url, anonKey, { ...CLIENT_OPTIONS, global: { fetch: afterFirstScreen((...a) => fetch(...a)) } });
 }
 
 /** The app's client type: a SupabaseClient bound to APP_SCHEMA. */

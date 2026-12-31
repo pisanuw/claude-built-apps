@@ -36,12 +36,12 @@ describe('AC-12: the eight World 1 levels', () => {
     expect(sol.greedyTotal).toBeGreaterThanOrEqual(1.25 * sol.optimum.total);
   });
 
-  it('lists the worlds, Worlds 1 and 2 built with 8 levels each and the others coming', () => {
+  it('lists the worlds, Worlds 1 and 2 built with 8 levels each, World 3 with 10, and World 4 (its own screen, milestone 5)', () => {
     expect(WORLDS.map((w) => [w.number, w.built, w.levels.length])).toEqual([
       [1, true, 8],
       [2, true, 8],
-      [3, false, 0],
-      [4, false, 0],
+      [3, true, 10],
+      [4, true, 0],
     ]);
     expect(levelById('w1-03')?.title).toBe('The best of times');
     expect(levelById('none')).toBeUndefined();

@@ -24,6 +24,14 @@ const GREEDY1 = SOL1.greedyAnswer; // 179
 const noStore = (): AnswerStore => {
   throw new Error('the database was asked');
 };
+/** World 4's two calls of a store, for the stores a test writes out. */
+const sets = (store: MemoryStore) => ({
+  recordSet: store.recordSet.bind(store),
+  setAnswers: store.setAnswers.bind(store),
+  recordClass: store.recordClass.bind(store),
+  classLevelAnswers: store.classLevelAnswers.bind(store),
+  classSetAnswers: store.classSetAnswers.bind(store),
+});
 const call = (req: ApiRequest, store: () => AnswerStore = noStore) => handle(req, store);
 const post = (body: unknown, store: AnswerStore) =>
   call({ method: 'POST', path: '/api/answers', body: typeof body === 'string' ? body : JSON.stringify(body) }, () => store);
@@ -152,10 +160,10 @@ describe('AC-19: POST /api/answers with a fake store', () => {
   });
 
   it('answers 400 when the database calls the input bad, and 503 for an answer that is not the contract', async () => {
-    const odd = (error: string): AnswerStore => ({ record: async () => ({ ok: false, error }), levelAnswers: store.levelAnswers.bind(store) });
+    const odd = (error: string): AnswerStore => ({ ...sets(store), record: async () => ({ ok: false, error }), levelAnswers: store.levelAnswers.bind(store) });
     expect((await post(ok(), odd('bad_input'))).status).toBe(400);
     expect((await post(ok(), odd('what')).then((r) => r.status))).toBe(503);
-    const unread: AnswerStore = { record: store.record.bind(store), levelAnswers: async () => ({ ok: false, error: 'bad_input' }) };
+    const unread: AnswerStore = { ...sets(store), record: store.record.bind(store), levelAnswers: async () => ({ ok: false, error: 'bad_input' }) };
     expect((await post(ok(), unread)).status).toBe(503);
   });
 

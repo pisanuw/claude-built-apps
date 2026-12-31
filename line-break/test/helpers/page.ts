@@ -1,7 +1,7 @@
 /** Helpers for the jsdom page tests: mount the app on a fake storage, change the route, find controls by their text. */
-import { makeCtx, mountApp, type App, type Ctx } from '../../src/ui/app';
+import { makeCtx, mountApp, type App, type Ctx, type CtxDeps } from '../../src/ui/app';
 import { localStore, STORAGE_KEY } from '../../src/lib/store';
-import type { AnswersApi, ApiResult, FirstAnswerBody, Histogram, PostAnswer } from '../../src/lib/answers-api';
+import type { AnswersApi, ApiResult, ClassFields, FirstAnswerBody, Histogram, LevelReply, PostAnswer, SetHistogram, SetPostAnswer, SetSubmissionBody } from '../../src/lib/answers-api';
 import { localDevice, type Device } from '../../src/lib/device';
 
 /**
@@ -10,23 +10,48 @@ import { localDevice, type Device } from '../../src/lib/device';
  */
 export class FakeApi implements AnswersApi {
   posts: FirstAnswerBody[] = [];
+  /** The class fields sent with each post (AC-70), in the same order as `posts`. */
+  postClasses: (ClassFields | undefined)[] = [];
   gets: string[] = [];
-  auto: { post?: ApiResult<PostAnswer>; get?: ApiResult<Histogram> } | null = { post: { kind: 'unavailable' }, get: { kind: 'unavailable' } };
+  /** The class code asked for with each get, in the same order as `gets`. */
+  getClasses: (string | undefined)[] = [];
+  auto: { post?: ApiResult<PostAnswer>; get?: ApiResult<LevelReply> } | null = { post: { kind: 'unavailable' }, get: { kind: 'unavailable' } };
   private waiting: ((r: ApiResult<never>) => void)[] = [];
-  post(body: FirstAnswerBody): Promise<ApiResult<PostAnswer>> {
+  post(body: FirstAnswerBody, cls?: ClassFields): Promise<ApiResult<PostAnswer>> {
     this.posts.push(body);
+    this.postClasses.push(cls);
     return this.next(this.auto?.post);
   }
-  get(key: string): Promise<ApiResult<Histogram>> {
+  get(key: string, classCode?: string): Promise<ApiResult<Histogram>> {
     this.gets.push(key);
+    this.getClasses.push(classCode);
     return this.next(this.auto?.get);
+  }
+  /** World 4's calls (AC-67): kept, and settled by `autoSet` when set or by `answer`. */
+  submits: SetSubmissionBody[] = [];
+  submitClasses: (ClassFields | undefined)[] = [];
+  setGets: string[] = [];
+  setGetClasses: (string | undefined)[] = [];
+  /** The recorded best's total each World 4 read named (R5.1-11). */
+  setGetBests: (number | undefined)[] = [];
+  autoSet: { post?: ApiResult<SetPostAnswer>; get?: ApiResult<SetHistogram> } | null = null;
+  submitSet(body: SetSubmissionBody, cls?: ClassFields): Promise<ApiResult<SetPostAnswer>> {
+    this.submits.push(body);
+    this.submitClasses.push(cls);
+    return this.next(this.autoSet?.post);
+  }
+  getSet(key: string, classCode?: string, best?: number): Promise<ApiResult<SetHistogram>> {
+    this.setGets.push(key);
+    this.setGetClasses.push(classCode);
+    this.setGetBests.push(best);
+    return this.next(this.autoSet?.get);
   }
   private next<T>(auto: ApiResult<T> | undefined): Promise<ApiResult<T>> {
     if (auto) return Promise.resolve(auto);
     return new Promise((resolve) => this.waiting.push(resolve as (r: ApiResult<never>) => void));
   }
   /** Settles the oldest call still waiting. */
-  answer(r: ApiResult<PostAnswer> | ApiResult<Histogram>): void {
+  answer(r: ApiResult<PostAnswer> | ApiResult<Histogram> | ApiResult<LevelReply> | ApiResult<SetPostAnswer> | ApiResult<SetHistogram>): void {
     const next = this.waiting.shift();
     if (!next) throw new Error('no call is waiting');
     next(r as ApiResult<never>);
@@ -56,6 +81,13 @@ export class FakeStorage {
   removeItem(k: string) {
     this.map.delete(k);
   }
+  get length() {
+    if (this.throwing) throw new Error('blocked');
+    return this.map.size;
+  }
+  key(i: number) {
+    return [...this.map.keys()][i] ?? null;
+  }
   progress() {
     return JSON.parse(this.map.get(STORAGE_KEY) ?? 'null');
   }
@@ -75,11 +107,14 @@ export function go(hash: string): void {
   window.dispatchEvent(new HashChangeEvent('hashchange'));
 }
 
-export function mount(hash = '#/', storage = new FakeStorage(), api = new FakeApi(), device?: Device): Page {
+export function mount(hash = '#/', storage = new FakeStorage(), api = new FakeApi(), device?: Device, extra: Omit<CtxDeps, 'api' | 'device' | 'storage'> = {}): Page {
   document.body.innerHTML = '<main id="main"></main>';
   history.replaceState(null, '', hash);
   const main = document.getElementById('main') as HTMLElement;
-  const ctx = makeCtx(localStore(() => storage as unknown as Storage), { api, device: device ?? localDevice(() => storage as unknown as Storage, () => 'd'.repeat(32)) });
+  const store = () => storage as unknown as Storage;
+  const ctx = makeCtx(localStore(store), { api, device: device ?? localDevice(store, () => 'd'.repeat(32)), storage: store, ...extra });
+  // Nobody signed in, known at once, as the preview build does; a page with an account signs in itself.
+  if (!extra.account) ctx.cloud.setPerson(null);
   const app = mountApp(main, ctx, window);
   return { app, ctx, main, storage, api };
 }

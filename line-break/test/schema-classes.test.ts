@@ -162,7 +162,9 @@ describe('AC-26: record_class_answer and class_level_answers', () => {
     await join(c.code, hash(1), 1, 1);
     const locks = await d.db.transaction(async (tx) => {
       await tx.query(`select ${S}.record_class_answer($1, $2, $3, '[3]', 1, null)`, [c.code, hash(1), KEY]);
-      const adv = (await tx.query<{ n: number }>(`select count(*)::int as n from pg_locks where locktype = 'advisory' and pid = pg_backend_pid()`)).rows[0].n;
+      // The records' lock, as record_answer's (R2.1-3): exclusive, pg_advisory_xact_lock(hashtext('app_line_break'), 1).
+      const adv = (await tx.query<{ n: number }>(`select count(*)::int as n from pg_locks where locktype = 'advisory' and pid = pg_backend_pid() and mode = 'ExclusiveLock' and objsubid = 2
+        and classid::bigint = (hashtext('app_line_break')::bigint & 4294967295) and objid::bigint = 1`)).rows[0].n;
       const row = (await tx.query<{ n: number }>(`select count(*)::int as n from pg_locks l join pg_class c on c.oid = l.relation
         where c.relname = 'class_members' and l.mode = 'RowShareLock' and l.pid = pg_backend_pid()`)).rows[0].n;
       return [adv, row];
@@ -381,7 +383,7 @@ describe('AC-26: class_results, remove_member and the delete triggers', () => {
   it('takes its row locks and the person lock, as pg_locks shows: the member row, the class row and the person (R1a.2-4 e)', async () => {
     const ROLLBACK = new Error('rollback');
     const locksAfter = async (who: string | null, call: string, params: unknown[]) => {
-      let seen: { rel: string[]; person: number; advisory: number } | null = null;
+      let seen: { rel: string[]; person: number; advisory: number; records: number } | null = null;
       await d.db
         .transaction(async (tx) => {
           if (who) {
@@ -393,9 +395,11 @@ describe('AC-26: class_results, remove_member and the delete triggers', () => {
           const rel = (await tx.query<{ r: string }>(`select c.relname as r from pg_locks l join pg_class c on c.oid = l.relation
             where l.pid = pg_backend_pid() and l.mode = 'RowShareLock' and c.relkind = 'r' order by 1`)).rows.map((x) => x.r);
           const person = (await tx.query<{ n: number }>(`select count(*)::int as n from pg_locks where pid = pg_backend_pid() and locktype = 'advisory'
-            and objsubid = 2 and classid::bigint = (hashtext('app_line_break.person')::bigint & 4294967295) and objid::bigint = (hashtext($1)::bigint & 4294967295)`, [who ?? ''])).rows[0].n;
+            and mode = 'ExclusiveLock' and objsubid = 2 and classid::bigint = (hashtext('app_line_break.person')::bigint & 4294967295) and objid::bigint = (hashtext($1)::bigint & 4294967295)`, [who ?? ''])).rows[0].n;
           const advisory = (await tx.query<{ n: number }>(`select count(*)::int as n from pg_locks where pid = pg_backend_pid() and locktype = 'advisory'`)).rows[0].n;
-          seen = { rel, person, advisory };
+          const records = (await tx.query<{ n: number }>(`select count(*)::int as n from pg_locks where locktype = 'advisory' and pid = pg_backend_pid() and mode = 'ExclusiveLock' and objsubid = 2
+        and classid::bigint = (hashtext('app_line_break')::bigint & 4294967295) and objid::bigint = 1`)).rows[0].n;
+          seen = { rel, person, advisory, records };
           throw ROLLBACK;
         })
         .catch((e) => {
@@ -408,12 +412,12 @@ describe('AC-26: class_results, remove_member and the delete triggers', () => {
     expect(await answer(c.code, hash(1), KEY, [3])).toEqual({ ok: true, added: true });
     // record_class_answer: an answer already stored returns after the lock, before any write. It locks the member row
     // (`for update of x`) and not the class row, and takes the records' advisory lock.
-    expect(await locksAfter(null, `select ${S}.record_class_answer($1, $2, $3, '[3]', 1, null)`, [c.code, hash(1), KEY])).toEqual({ rel: ['class_members'], person: 0, advisory: 1 });
+    expect(await locksAfter(null, `select ${S}.record_class_answer($1, $2, $3, '[3]', 1, null)`, [c.code, hash(1), KEY])).toEqual({ rel: ['class_members'], person: 0, advisory: 1, records: 1 });
     // join_class: a repeat by the same hash returns the stored pair after locking the class row, before any write.
-    expect(await locksAfter(null, `select ${S}.join_class($1, $2, 1, 1)`, [c.code, hash(1)])).toEqual({ rel: ['classes'], person: 0, advisory: 0 });
+    expect(await locksAfter(null, `select ${S}.join_class($1, $2, 1, 1)`, [c.code, hash(1)])).toEqual({ rel: ['classes'], person: 0, advisory: 0, records: 0 });
     // create_class: at the 20-class limit it returns after taking the person's lock, before any write.
     for (let i = 1; i < 20; i++) await makeClass(A, `Class ${i}`);
-    expect(await locksAfter(A, `select ${S}.create_class('One more')`, [])).toEqual({ rel: [], person: 1, advisory: 1 });
+    expect(await locksAfter(A, `select ${S}.create_class('One more')`, [])).toEqual({ rel: [], person: 1, advisory: 1, records: 0 });
     expect(await rows(`select count(*) as n from ${S}.classes where user_id = $1`, [A])).toBe(20);
   });
 
@@ -512,7 +516,11 @@ describe('R1a.T-1: the delete triggers take the counter rows in the record funct
   const shared = (list: string[], other: string[]) => list.filter((x) => other.includes(x));
 
   it('answers_deleted locks answers, then each key in the order of its name, then answers_bytes: record_answer\'s order', async () => {
+    // Eight keys recorded with the later names first, so a loop without its `order by` meets them in another order
+    // (R1a.F1-2 a: PGlite's grouping gives two or three keys in name order by chance, these eight as 02 01 03 05 ...).
+    const MORE = ['w1-08', 'w1-07', 'w1-06', 'w1-05', 'w1-04', 'w1-03'].map((id) => `${id}.a0c831bc`);
     try {
+      for (const [i, k] of MORE.entries()) await d.rpc(null, 'record_answer', [k, hash(10 + i), '[3]', 1, null]);
       for (let i = 1; i <= 2; i++) await d.rpc(null, 'record_answer', [KEY2, hash(i), '[3]', 1, null]);
       await d.rpc(null, 'record_answer', [KEY, hash(3), '[3]', 1, null]);
       await watch();
@@ -521,14 +529,29 @@ describe('R1a.T-1: the delete triggers take the counter rows in the record funct
       await d.db.exec('truncate public.counter_log');
       await d.su(`delete from ${S}.answers`);
       const deleted = await log();
-      expect(deleted).toEqual(['answers', KEY, KEY2, 'answers_bytes']);
+      expect(deleted).toEqual(['answers', KEY, KEY2, ...[...MORE].reverse(), 'answers_bytes']);
       // the rows both take, in the same order
       expect(shared(recorded, deleted)).toEqual(['answers', KEY2, 'answers_bytes']);
       expect(shared(deleted, recorded)).toEqual(shared(recorded, deleted));
-      expect(await rows(`select coalesce(sum(n), 0) as n from ${S}.counters where scope in ('answers', 'answers_bytes', $1, $2)`, [KEY, KEY2])).toBe(0);
+      expect(await rows(`select coalesce(sum(n), 0) as n from ${S}.counters where scope in ('answers', 'answers_bytes', $1, $2) or scope = any($3)`, [KEY, KEY2, MORE])).toBe(0);
     } finally {
       await unwatch();
     }
+  });
+
+  it('never lowers a count below 0: a delete of more rows than counted leaves 0, not the counters_n_check error (R1a.F1-2 b)', async () => {
+    await d.rpc(null, 'record_answer', [KEY, hash(1), '[3]', 1, null]);
+    await d.rpc(null, 'record_answer', [KEY, hash(2), '[3]', 1, null]);
+    const c = await makeClass(A);
+    await join(c.code, hash(1), 1, 1);
+    await answer(c.code, hash(1), KEY, [3]);
+    await answer(c.code, hash(1), KEY, [4]);
+    // Counts set by hand below what the deletes remove (2 rows and 6 bytes in each table).
+    for (const scope of ['answers', KEY, 'answers_bytes', 'class_answers', 'class_answers_bytes']) await setCounter(scope, 1);
+    expect(await failure(d.su(`delete from ${S}.answers`))).toBe('no error');
+    expect(await failure(d.su(`delete from ${S}.class_answers`))).toBe('no error');
+    for (const scope of ['answers', KEY, 'answers_bytes', 'class_answers', 'class_answers_bytes'])
+      expect(await rows(`select n from ${S}.counters where scope = $1`, [scope])).toBe(0);
   });
 
   it('class_answers_deleted locks class_answers, then class_answers_bytes: record_class_answer\'s order', async () => {
@@ -561,42 +584,52 @@ describe('R1a.F1-1: the four fixed counter rows exist from the migration on, so 
   const writes = async (db: Db) => (await db.su<{ scope: string }>('select scope from public.counter_log order by i')).map((r) => r.scope);
   const fixedRows = (db: Db) => db.su<{ scope: string; period: string; n: number }>(
     `select scope, period, n::int as n from ${S}.counters where scope = any($1) order by scope`, [FIXED]);
-
-  it('a database fresh from the migration holds the four rows at 0, and the tests\' reset puts back the same', async () => {
+  // Each of the three cold-start tests builds its own database from the whole migration, which took up to 8.5 s on a
+  // busy host: they get a limit of their own and close the database they open (R1a.F2-1).
+  const FRESH_MS = 60_000;
+  const withFresh = async (fn: (db: Db) => Promise<void>) => {
     const fresh = await startDb();
+    try {
+      await fn(fresh);
+    } finally {
+      await fresh.db.close();
+    }
+  };
+
+  it('a database fresh from the migration holds the four rows at 0, and the tests\' reset puts back the same', () => withFresh(async (fresh) => {
     expect(await fixedRows(fresh)).toEqual(FIXED.map((scope) => ({ scope, period: '', n: 0 })));
     expect(await rows(`select count(*) as n from ${S}.counters`)).toBe(4); // d, after the reset in beforeEach
     expect(COUNTER_SEED).toMatch(/^insert into app_line_break\.counters \(scope\) values .*on conflict \(scope\) do nothing;$/s);
-  });
+  }), FRESH_MS);
 
   it('cold start: before any answer, one transaction that fires each delete trigger twice locks answers before answers_bytes, and class_answers before class_answers_bytes, every time', async () => {
     // Without the seed the updates find no row and take no lock: the log is empty, and a first answer that commits
     // between the two firings leaves the second waiting for `answers` while it holds `answers_bytes` (the deadlock).
-    const fresh = await startDb();
-    await watchAll(fresh);
-    await fresh.db.transaction(async (tx) => {
-      await tx.exec(`delete from ${S}.answers; delete from ${S}.answers;`);
-      await tx.exec(`delete from ${S}.class_answers; delete from ${S}.class_answers;`);
+    await withFresh(async (fresh) => {
+      await watchAll(fresh);
+      await fresh.db.transaction(async (tx) => {
+        await tx.exec(`delete from ${S}.answers; delete from ${S}.answers;`);
+        await tx.exec(`delete from ${S}.class_answers; delete from ${S}.class_answers;`);
+      });
+      expect(await writes(fresh)).toEqual([
+        'answers', 'answers_bytes', 'answers', 'answers_bytes',
+        'class_answers', 'class_answers_bytes', 'class_answers', 'class_answers_bytes',
+      ]);
+      expect(await fixedRows(fresh)).toEqual(FIXED.map((scope) => ({ scope, period: '', n: 0 })));
     });
-    expect(await writes(fresh)).toEqual([
-      'answers', 'answers_bytes', 'answers', 'answers_bytes',
-      'class_answers', 'class_answers_bytes', 'class_answers', 'class_answers_bytes',
-    ]);
-    expect(await fixedRows(fresh)).toEqual(FIXED.map((scope) => ({ scope, period: '', n: 0 })));
-  });
+  }, FRESH_MS);
 
-  it('cold start: a class with two members deleted before any answer fires class_answers_deleted with both rows locked in order', async () => {
-    const fresh = await startDb();
+  // A statement trigger fires once per statement, also for all the rows one statement's cascade removes, so deleting a
+  // class of two members is one firing that sees both rows (R1a.F2-2; PostgreSQL 16 and PGlite agree).
+  it('cold start: deleting a class of two members before any answer fires class_answers_deleted once, locking class_answers before class_answers_bytes', () => withFresh(async (fresh) => {
     await fresh.addUser(A, 'a@example.com');
     const c = await fresh.rpc<{ code: string; id: string }>(A, 'create_class', ['Period 2']);
     await fresh.rpc(null, 'join_class', [c.code, hash(1), 1, 1]);
     await fresh.rpc(null, 'join_class', [c.code, hash(2), 2, 2]);
     await watchAll(fresh);
     await fresh.su(`delete from ${S}.classes where id = $1`, [c.id]);
-    const got = await writes(fresh);
-    expect(got.length).toBeGreaterThan(0);
-    for (let i = 0; i < got.length; i += 2) expect(got.slice(i, i + 2)).toEqual(['class_answers', 'class_answers_bytes']);
-  });
+    expect(await writes(fresh)).toEqual(['class_answers', 'class_answers_bytes']);
+  }), FRESH_MS);
 
   it('nearest case: after the first answers the order and the counts are as before, and applying the migration again keeps every count', async () => {
     for (let i = 1; i <= 3; i++) await d.rpc(null, 'record_answer', [KEY, hash(i), '[3]', 1, null]);

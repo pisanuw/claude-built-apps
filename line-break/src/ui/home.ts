@@ -22,13 +22,27 @@ export function renderHome(ctx: Ctx): HTMLElement {
       h('p', { class: 'blurb' }, w.blurb),
     );
     if (!w.built) item.append(h('p', { class: 'soon' }, 'Coming soon'));
-    else {
+    else if (w.number === 4) {
+      // World 4 is one screen, the rule's (AC-65), with the device's recorded best when it has one (AC-67).
+      const r = ctx.rules.anyRecorded();
+      const mine = r && r.hash === ctx.device.hashFor(r.key) ? r : null;
+      item.append(
+        h('p', {},
+          h('a', { class: 'level-link rules-link', href: '#/rules' },
+            h('span', { class: 'what' }, h('span', { class: 'title' }, 'Write the rule'), h('span', { class: 'by' }, 'Ten paragraphs, one program')),
+            mine
+              ? h('span', { class: `mark mark-${mine.optimal ? 'optimal' : 'set'}` }, h('span', { class: 'mark-icon', 'aria-hidden': 'true' }, mine.optimal ? '★' : '●'), ` ${mine.optimal ? 'Optimal' : 'Submitted'} · best ${mine.total.toLocaleString('en-US')}`)
+              : h('span', { class: 'unplayed' }, 'Not submitted yet'),
+          ),
+        ),
+      );
+    } else {
       const list = h('ol', { class: 'levels', 'aria-label': `World ${w.number} levels` });
       for (const l of w.levels) {
         const st = standingOf(l, progress.levels[l.id]);
         const status =
           st.kind === 'solved'
-            ? h('span', { class: `mark mark-${st.mark}` }, h('span', { class: 'mark-icon', 'aria-hidden': 'true' }, st.mark === 'optimal' ? '★' : st.mark === 'better' ? '▲' : '●'), ` ${MARK_TEXT[st.mark]} · best ${st.total}`)
+            ? h('span', { class: `mark mark-${st.mark}` }, h('span', { class: 'mark-icon', 'aria-hidden': 'true' }, st.mark === 'optimal' ? '★' : st.mark === 'better' ? '▲' : '●'), ` ${MARK_TEXT[st.mark]} · best ${st.total.toLocaleString('en-US')}`)
             : st.kind === 'changed'
               ? h('span', { class: 'changed' }, 'This level has changed')
               : h('span', { class: 'unplayed' }, 'Not set yet');
@@ -55,6 +69,6 @@ export function renderHome(ctx: Ctx): HTMLElement {
       h('p', {}, cta),
     ),
     worlds,
-    h('p', { class: 'small' }, h('a', { href: '#/about' }, 'How the scoring works, credits, and what is stored')),
+    h('p', { class: 'small' }, h('a', { href: '#/me' }, 'Your progress and your data'), ' · ', h('a', { href: '#/about' }, 'How the scoring works, credits, and what is stored')),
   );
 }

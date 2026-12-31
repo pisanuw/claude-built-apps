@@ -41,7 +41,7 @@ describe('AC-31: the theme switch', () => {
   });
 
   it('is in the header, defined before the app draws, 44 px, hidden in print, with both dark blocks', () => {
-    expect(read('index.html')).toMatch(/<header class="top-bar">.*<hw-theme-toggle><\/hw-theme-toggle><\/header>/);
+    expect(read('index.html')).toMatch(/<header class="top-bar">.*<hw-theme-toggle><\/hw-theme-toggle><div id="signin" role="region" aria-label="Account"><\/div><\/header>/);
     const main = read('src/main.ts');
     expect(main.indexOf("import './lib/hw-theme.js'")).toBeLessThan(main.indexOf("import './styles.css'"));
     const css = read('src/styles.css');

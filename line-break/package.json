@@ -15,11 +15,12 @@
     "test": "vitest run",
     "coverage": "vitest run --coverage",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "lint": "eslint src test e2e netlify",
+    "lint": "eslint src test e2e netlify scripts/csp.ts",
     "e2e": "playwright test"
   },
   "dependencies": {
-    "@supabase/supabase-js": "^2.119.0"
+    "@supabase/supabase-js": "^2.119.0",
+    "acorn": "^8.19.2"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",
