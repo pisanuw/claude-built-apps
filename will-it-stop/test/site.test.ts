@@ -40,7 +40,7 @@ describe('the platform layout rules on the built page', () => {
     expect(html).toMatch(/<title>Will It Stop\?<\/title>/);
     expect(html).toMatch(/<link rel="icon" href="data:image\/svg\+xml,/);
     expect(html).toContain('<header class="top-bar"><h1>Will it stop?</h1>');
-    expect(html).toContain('<p class="intro">Read the little program. Bet whether it ever stops.</p>');
+    expect(html).toContain('<p class="intro">Read the little program. Bet whether it ever stops. <a href="#/about" class="intro-about">What is this?</a></p>');
     expect(html).toMatch(/<link rel="stylesheet"[^>]*assets\/index-[^>]+\.css">/);
   });
 

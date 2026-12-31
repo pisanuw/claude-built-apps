@@ -61,7 +61,9 @@ describe('AC-6 the first visit', () => {
   it('shows the heading, the line, today\'s first program and the two buttons, and no dialog or sign-in', () => {
     start();
     expect(text('h1')).toBe('Will it stop?');
-    expect(text('.intro')).toBe('Read the little program. Bet whether it ever stops.');
+    expect(text('.intro')).toBe('Read the little program. Bet whether it ever stops. What is this?');
+    // CR-11: the line links to the About page; nothing else is added to the screen.
+    expect($('.intro a')!.getAttribute('href')).toBe('#/about');
     expect($$('.intro')).toHaveLength(1);
     expect(text('#program-heading')).toBe('Program 1 of 5');
     expect($$('.program li').map((li) => li.textContent)).toEqual(['Start: red 13.', 'Stop when red is even.', 'Otherwise: take 4 from red.']);
@@ -75,7 +77,7 @@ describe('AC-6 the first visit', () => {
 
   it('the served HTML already has the heading and the line before the script runs', () => {
     expect(body).toContain('<h1>Will it stop?</h1>');
-    expect(body).toContain('<p class="intro">Read the little program. Bet whether it ever stops.</p>');
+    expect(body).toContain('<p class="intro">Read the little program. Bet whether it ever stops. <a href="#/about" class="intro-about">What is this?</a></p>');
   });
 });
 

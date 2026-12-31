@@ -235,3 +235,19 @@ describe('the top-tier recheck (fix 3): what a deletion and Stop sharing reach',
   });
 });
 
+
+describe('the L-2 release, minor 1 of the live check: the sign-in’s own browser data (standing requirement 16)', () => {
+  const privacy = PRIVACY.sections.flatMap((x) => x.lines).join(' ');
+  const readme = fs.readFileSync('README.md', 'utf8').replace(/\s+/g, ' ').replace(/’/g, "'");
+  for (const [what, words] of [
+    ['the sign-in kept until Sign out', 'your email address, your account’s id, the keys that keep you signed in'],
+    ['the random browser id, kept after Sign out', 'Asking for a code by email keeps a random id for this browser'],
+    ['until the site’s data is cleared', 'until you clear the site’s data. The time of your last code request is kept until your next sign-in.'],
+    ['the 30-day log of code requests', 'HintWise’s sign-in service logs each request for a code for 30 days.'],
+  ] as const) {
+    it(`the privacy page and the README name ${what}`, () => {
+      expect(privacy).toContain(words);
+      expect(readme).toContain(words.replace(/’/g, "'"));
+    });
+  }
+});

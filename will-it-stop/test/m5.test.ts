@@ -21,7 +21,10 @@ import { moreKeyOf, readMore, writeMore } from '../src/lib/more-store';
 import { queueKeyOf, readQueue, rowOfDaily, type ResultRow } from '../src/lib/saves';
 import { RECORD_MS, type Person, type Track } from '../src/ui/app';
 import type { Judge } from '../src/ui/judge';
-import { PRIVACY } from '../src/ui/record';
+import { CROWD_KEPT, PRIVACY, SIGN_IN_KEPT } from '../src/ui/record';
+import { BROWSER_ID_KEY, CODE_ASKED_KEY, SIGN_IN_CODE_MINUTES } from '../src/lib/auth';
+import { COUNTED_KEY, SAID_KEEP, SAID_KEY } from '../src/lib/crowd';
+import { signInKeyOf } from '../src/lib/supabase-env';
 import type { Schedule } from '../src/ui/run';
 import { startSession } from '../src/ui/session';
 import { memDb } from './cloud-fake';
@@ -1170,12 +1173,110 @@ describe('AC-44 the privacy note', () => {
       // The crowd counts hold no person; visits without cookies.
       /They hold nothing about who bet/,
       /counted without cookies/,
-      // The sign-in kept in the browser (supabase-js's session) until sign-out.
-      /this browser also keeps your sign-in until you sign out: your email, the key that shows it is you, and what your sign-in says about you \(if you sign in with Google: your name, the address of your picture and your Google account id\)/,
+      // CR-9 (standing requirement 16): the sign-in kept in the browser (supabase-js's session) until "Sign out".
+      /it keeps your sign-in, until you press "Sign out" or the sign-in ends\. That is your email address, your account’s id, the keys that keep you signed in/,
+      /if you have used Google sign-in, Google’s own id for you; after a Google sign-in it may also hold the key Google gave for that sign-in/,
+      // The random browser id, which stays after "Sign out" and "Delete my account".
+      /Asking for a code by email keeps a random id for this browser, which the sign-in service uses against abuse/,
+      /The id is sent with each request for a code and each code you type\. It stays after "Sign out", "Delete my account" and "Delete my history", until you clear the site’s data/,
+      // The time of the last code request (not a log), until the next sign-in.
+      /The time of your last code request \(a time only, not your address or the code\) is kept until your next sign-in/,
+      // The Google one-time value (CR-13): a copy stays after the return, until a sign-out.
+      /Signing in with Google keeps a one-time value that checks Google’s answer\. It holds nothing about you and cannot be used again once Google has sent you back, and it stays until you sign out or clear the site’s data/,
+      // The platform's log of code requests, as keyed hashes: 30 days, then deleted at a later request (CR-14).
+      /logs each request for a code for 30 days, then deletes it when a later request is logged\. The log holds your email address, your network address and the browser id only as keyed hashes/,
+      /The code itself is kept only as a keyed hash, until it is used or a new code replaces it; an unused code is deleted an hour or more after its 10 minutes are up/,
+      // CR-10 and CR-14: what the browser's two crowd lists hold, and that they stay after the deletions.
+      /a list of program numbers: the programs bet on here and, once you sign in, every program in your saved record, so that no bet is counted twice/,
+      /For the last 20 of them it also keeps the counts it was sent and when the bet was sent/,
+      /The list holds no side and no result, and it stays after "Delete my history", "Sign out" and "Delete my account", until you clear the site’s data/,
       // The processors.
       /Supabase \(the database and sign-in, in the US East region\), Netlify \(hosting\), Resend \(the email with your sign-in code\), Google \(if you sign in with Google\) and Cloudflare \(DNS and the sign-in check\)/,
     ];
     for (const re of need) expect(all).toMatch(re);
+    // The old sentences are gone: the stored sign-in only; the Google value gone at the return; the lists "about no one".
+    expect(all).not.toContain('the key that shows it is you');
+    expect(all).not.toContain('until Google sends you back');
+    // ("They hold nothing about who bet" stays true of the database's two counts per program, the sentence before.)
+    expect(CROWD_KEPT).not.toContain('nothing about who bet');
+  });
+
+  it('CR-9 and CR-10: the note\'s numbers and keys are the code\'s', () => {
+    expect(SIGN_IN_CODE_MINUTES).toBe(10);
+    expect(SIGN_IN_KEPT).toContain(`after its ${SIGN_IN_CODE_MINUTES} minutes are up`);
+    expect(SAID_KEEP).toBe(20);
+    expect(CROWD_KEPT).toContain(`For the last ${SAID_KEEP} of them`);
+    // The keys the note describes without naming them: the stored sign-in, the browser id and the code time.
+    expect(signInKeyOf('https://auth.hintwise.org')).toBe('sb-auth-auth-token');
+    expect([BROWSER_ID_KEY, CODE_ASKED_KEY, COUNTED_KEY, SAID_KEY]).toEqual(['hintwise.browserId', 'hintwise.signInCodeAt', 'wis.counted', 'wis.crowd.said']);
+    // The note sits in the parts a reader looks in: sign-in under "If you sign in", the crowd lists under "For everyone".
+    expect(PRIVACY.find(([t]) => t === 'If you sign in')![1]).toContain(SIGN_IN_KEPT);
+    expect(PRIVACY.find(([t]) => t === 'For everyone')![1]).toContain(CROWD_KEPT);
+  });
+
+  /** A's program saved from another device (never bet here), and A's own bet here, then the lists as stored. */
+  async function listsOfA(fetch?: typeof globalThis.fetch) {
+    const store = memory();
+    const db = memDb();
+    const elsewhere = 4321;
+    db.put(A.id, { day: dayDate(1), puzzle_id: elsewhere, mode: 'more', side: 'forever', stake: 0, bonus: null, correct: true, bonus_correct: null, chips_delta: 0 });
+    const t = boot({ store, db, person: A, fetch });
+    await settle();
+    t.fireWait();
+    await settle();
+    betToday();
+    await settle();
+    const here = readDay(store, 1, A.id)!.bets[0].id;
+    return { t, store, db, elsewhere, here, counted: () => JSON.parse(store.get(COUNTED_KEY)!) as number[], said: () => store.get(SAID_KEY) };
+  }
+
+  it('CR-14: wis.counted holds the program bet here and, once signed in, the account\'s program saved elsewhere; wis.crowd.said holds the counts and when the bet was sent', async () => {
+    const l = await listsOfA();
+    expect(l.counted()).toEqual(expect.arrayContaining([l.here, l.elsewhere]));
+    // No record_bet for the program saved elsewhere: its bet was counted where it was made.
+    expect(l.t.counted).toEqual([l.here]);
+    const said = JSON.parse(l.said()!) as { list: [number, { at: number; stops?: number }][] };
+    const entry = said.list.find(([id]) => id === l.here)![1];
+    expect(entry.at).toBe(NOW);
+    expect(entry.stops).toBe(1);
+    // No side and no result in either list.
+    expect(l.store.get(COUNTED_KEY)).not.toMatch(/stops|forever|correct|side/);
+    expect(l.said()).not.toMatch(/side|correct|forever"?:\s*"|"right"/);
+    l.t.session.stop();
+  });
+
+  it('CR-10 and CR-14: "Delete my history" and "Sign out" leave both lists as they were (nearest case: the bets go)', async () => {
+    const l = await listsOfA();
+    const counted = l.store.get(COUNTED_KEY);
+    const said = l.said();
+    go('#/stats');
+    await settle();
+    press(MSG.deleteHistory);
+    ($('.delete-confirm') as HTMLButtonElement).click();
+    await settle();
+    expect(l.store.get(dayKeyOf(A.id))).toBeNull();
+    expect(l.store.get(COUNTED_KEY)).toBe(counted);
+    expect(l.said()).toBe(said);
+    l.t.signIn(null);
+    await settle();
+    expect(l.store.get(COUNTED_KEY)).toBe(counted);
+    expect(l.said()).toBe(said);
+    l.t.session.stop();
+  });
+
+  it('CR-14: "Delete my account" leaves both lists, the account\'s program from another device included', async () => {
+    const answer = async () => new Response(JSON.stringify({ status: 'deleted' }), { headers: { 'content-type': 'application/json' } });
+    const l = await listsOfA(answer as unknown as typeof fetch);
+    const counted = l.store.get(COUNTED_KEY);
+    const said = l.said();
+    await l.t.deleteFetch()('https://auth.example/functions/v1/delete-account', { method: 'POST' });
+    l.t.signIn(null);
+    await settle();
+    expect(l.store.get(dayKeyOf(A.id))).toBeNull();
+    expect(l.store.get(COUNTED_KEY)).toBe(counted);
+    expect(l.counted()).toContain(l.elsewhere);
+    expect(l.said()).toBe(said);
+    l.t.session.stop();
   });
 });
 

@@ -14,7 +14,7 @@ const PORT = Number(process.env.WIS_PORT ?? 4391);
 const APP_HOST = `localhost:${PORT}`;
 /** F9 (red starts at 1 and doubles): its run shows 13-digit numbers by turn 40. */
 const F9 = '#/c/1.1.re0.oxr';
-const ROUTES = ['#/', '#/more', '#/p/72', '#/p/999999', '#/why', '#/nobody', '#/make', F9, '#/c/broken', '#/stats', '#/privacy', '#/admin'];
+const ROUTES = ['#/', '#/more', '#/p/72', '#/p/999999', '#/why', '#/nobody', '#/make', F9, '#/c/broken', '#/stats', '#/privacy', '#/about', '#/admin'];
 /** What a stack trace or a raw error looks like on a page. */
 const RAW_ERROR = /\bat \S+:\d+:\d+|TypeError|ReferenceError|SyntaxError|Uncaught|undefined is not|\[object |\bError:/;
 
@@ -304,7 +304,7 @@ test('AC-50: with the page\'s scripts held after the first paint, the heading sh
   });
   await page.goto('/', { waitUntil: 'commit' });
   await expect(page.locator('header h1')).toHaveText('Will it stop?');
-  await expect(page.locator('main .intro')).toHaveText('Read the little program. Bet whether it ever stops.');
+  await expect(page.locator('main .intro')).toHaveText('Read the little program. Bet whether it ever stops. What is this?');
   release();
   await expect(page.locator('#program-heading')).toBeVisible();
   // Two animation frames after the screen is drawn: any shift its layout causes has been painted and observed (R6.1-6).

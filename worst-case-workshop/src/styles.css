@@ -800,6 +800,9 @@ main button[aria-disabled='true'] {
   margin: 0;
   padding-left: 1.25rem;
 }
+.stored-sign-in {
+  margin: 1rem 0 0;
+}
 
 /* ---- Narrow screens: five cards a row, shorter bars ----------------------------------------------------------- */
 

@@ -145,7 +145,8 @@ test('AC-61: a signed-out Save goes through Google’s round trip, survives a re
   await setDraft(page, { title: 'Google deck', cards: words(7, 'Moon') });
   await hash(page, '#/edit/new');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(page.getByText('Sign in to save your deck.', { exact: false })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Sign in to save your deck.' })).toBeVisible();
+  await expect(page.locator('.signin-needed')).toContainText('Sign in to save your deck.');
   await page.getByRole('button', { name: 'Sign in with Google' }).click();
   await page.waitForURL(/\?code=fake/);
   await expect(page).toHaveURL(/#\/edit\/new$/);

@@ -25,6 +25,7 @@ import { checkPanel, lastCheckTurn } from './check';
 import { el, clear } from './dom';
 import { nobodyScreen } from './nobody';
 import { defaultSchedule, lastTurnShown, playRun, type RunPlayer, type Schedule } from './run';
+import { aboutScreen } from './about';
 import { whyScreen } from './why';
 import { defaultJudge, type Judge, type Judged, type Judging } from './judge';
 import { makeForm } from './make';
@@ -132,7 +133,27 @@ export type Route =
   | { name: 'c'; code: string }
   | { name: 'stats' }
   | { name: 'privacy' }
+  | { name: 'about' }
   | { name: 'admin' };
+
+/**
+ * Each screen's browser title, "<screen> · Will It Stop?" (CR-12, AC-54). A title never holds a program, a challenge's
+ * code or its answer: the shared and challenge screens have fixed names.
+ */
+export const SCREEN_TITLES: Record<Route['name'], string> = {
+  today: 'Today',
+  more: 'More programs',
+  p: 'A shared program',
+  make: 'Make your own',
+  c: 'A friend\u2019s challenge',
+  nobody: 'The one nobody knows',
+  why: 'Why?',
+  stats: 'My record',
+  privacy: 'Privacy',
+  about: 'About',
+  admin: 'Admin',
+};
+export const titleOf = (r: Route): string => `${SCREEN_TITLES[r.name]} \u00b7 Will It Stop?`;
 
 export function routeOf(hash: string): Route {
   const h = hash.replace(/^#/, '');
@@ -142,6 +163,7 @@ export function routeOf(hash: string): Route {
   if (h === '/make') return { name: 'make' };
   if (h === '/stats') return { name: 'stats' };
   if (h === '/privacy') return { name: 'privacy' };
+  if (h === '/about') return { name: 'about' };
   if (h === '/admin') return { name: 'admin' };
   const m = /^\/p\/(.*)$/.exec(h);
   if (m) return { name: 'p', id: m[1] };
@@ -151,6 +173,9 @@ export function routeOf(hash: string): Route {
 }
 
 const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+/** Today's line, as index.html paints it first: the two sentences and the link to `#/about` (CR-11, AC-53). */
+const introLine = () => el('p', { class: 'intro' }, `${MSG.intro} `, el('a', { href: '#/about', class: 'intro-about' }, MSG.whatIsThis));
 
 export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
   const main = root.querySelector<HTMLElement>('#main') ?? root.appendChild(el('main', { id: 'main' }));
@@ -388,7 +413,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
 
   const showError = () => {
     clear(main);
-    main.append(el('p', { class: 'intro' }, MSG.intro), el('p', { class: 'error', role: 'alert' }, MSG.readError));
+    main.append(introLine(), el('p', { class: 'error', role: 'alert' }, MSG.readError));
   };
 
   let bank: Puzzle[];
@@ -1454,6 +1479,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     if (r.name === 'stats' || r.name === 'admin') records.enter(r.name);
     if (r.name !== 'c') closeChallenge();
     route = r;
+    document.title = titleOf(r);
     root.querySelectorAll<HTMLAnchorElement>('.menu a').forEach((a) => {
       const here = (a.getAttribute('href') === '#/' && r.name === 'today') || a.getAttribute('href') === `#/${r.name}`;
       if (here) a.setAttribute('aria-current', 'page');
@@ -1492,9 +1518,10 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
       else if (route.name === 'c') main.append(challengeScreen());
       else if (route.name === 'stats') main.append(records.stats());
       else if (route.name === 'privacy') main.append(privacyScreen());
+      else if (route.name === 'about') main.append(aboutScreen());
       else if (route.name === 'admin') main.append(records.admin());
       else {
-        main.append(el('p', { class: 'intro' }, MSG.intro));
+        main.append(introLine());
         if (route.name === 'more') main.append(moreScreen());
         else if (route.name === 'p') main.append(linkScreen(route.id));
         else drawToday();

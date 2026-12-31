@@ -105,10 +105,9 @@ when you first and last used this app; that record and your solved cases go when
 sign-in goes with them, unless another app on the same sign-in service still uses it or its removal fails: the page
 then says so, and how to have it removed.
 
-**Deleting your account.** HintWise's account service deletes a HintWise account and what every HintWise app keeps for
-it. Until that service is set up for this app, **My data** and your account's panel say that deleting your account does
-not work here yet: delete it from another HintWise app, which also removes what this app keeps, or email
-support@hintwise.org. Once it is set up, "Delete my account" on **My data** does it here.
+**Deleting your account.** "Delete my account", on **My data** and in your account's panel, deletes your HintWise
+account and what HintWise apps keep for it, this one included. It does not reach UpvoteMe, PasteMD, YPai, Chess TD or
+MeetMe: delete what you made there first.
 
 ### Visits
 
