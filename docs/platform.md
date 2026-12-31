@@ -771,22 +771,29 @@ model wherever deterministic code does the job.
   - Before the model call, `platform.llm_reserve` takes a lock per app and per
     person, reads the sums with the calls in flight counted, decides (the same
     checks in the same order as `decide()`), and inserts a reservation. It
-    counts as one call and as the most the call can cost, in every window.
-  - **The amount:** the prompt at the cache-write price, one token per byte of
-    text, 5,000 tokens per image, plus the whole `max_tokens`, at the prices in
-    `pricing.ts`. A model with a refusal fallback holds the dearer of its own
-    and the default model's price; a model outside the table, the default
-    model's. A PDF, a file named by URL or id, and a server-side tool count
-    100,000 tokens each: an assumption, since the request does not show their
-    size.
-  - A call is still refused only once a cap is reached, so someone who makes
-    one call at a time is never refused for the size of a reservation, and the
-    last call admitted can still end above the cap, as before.
+    counts as one call and as what the call may cost, in every window.
+  - **The amount:** the prompt at the cache-write price, one token per 3 bytes
+    of text, 5,000 tokens per image, plus the whole `max_tokens`, at the
+    requested model's price in `pricing.ts` (the default model's for a model
+    outside the table). A PDF, a file named by URL or id, and a server-side
+    tool count 100,000 tokens each, an assumption, since the request does not
+    show their size. The amount is a high estimate for ordinary text, not a
+    bound: dense text, or an answer from a dearer fallback model, can cost
+    more. The caps on the number of calls are exact.
+  - A call is still refused only once a cap is reached, and the last call
+    admitted can still end above it, as before. On a person's own caps, once
+    their earlier calls have settled, the size of a reservation refuses nobody.
+    Calls in flight can refuse others: on the app's caps anyone's count, in
+    app-key mode every visitor's (they share one stand-in user), and for one
+    person an earlier call that still runs, even if they closed the page.
   - `platform.llm_settle` replaces the reservation by the `llm_usage` row in one
-    transaction, also when the call fails or the worker is stopped. A
-    non-streaming call stopped by the worker's shutdown is now recorded too,
-    with `max_tokens` as output. If the worker dies without that, the
-    reservation stops counting ten minutes after the call began.
+    transaction, also when the call fails or the worker is stopped. A call
+    stopped by the worker's shutdown before its answer is recorded with the
+    estimated input and, if it was not streaming, `max_tokens` as output. If
+    the worker dies without that, the reservation stops counting ten minutes
+    after the call began, and the next call settled, for any app, removes it.
+    If the account was deleted during the call, the row is kept without the
+    person.
   - A 429 caused only by calls in flight has the usual body, but `resets_at`
     is when the last of them must have ended, at most ten minutes away. Check
     mode counts reservations the same way.

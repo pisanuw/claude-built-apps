@@ -37,7 +37,7 @@
  *           every call for it without the app key, including check, is
  *           refused with 403 app; a wrong key is still 401 auth.
  * Reserved: before the model call, platform.llm_reserve (shared/0019) decides
- *           under a lock per app and per person and holds the most the call can
+ *           under a lock per app and per person and holds what the call may
  *           cost (src/gateway/reserve.ts), so calls made together cannot all
  *           pass a cap. The call's llm_usage row replaces the reservation;
  *           check counts the reservations too.

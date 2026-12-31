@@ -2,25 +2,26 @@ import { describe, expect, it } from 'vitest';
 import { allowance, decide, refusal, type Limits, type Spend } from '../src/gateway/caps.ts';
 import { costUsd } from '../src/gateway/pricing.ts';
 import { errorRow, shutdownRow } from '../src/gateway/request.ts';
-import { IMAGE_TOKENS, MAX_PROMPT_TOKENS, maxPromptTokens, openCall, OVERHEAD_TOKENS, UNSIZED_TOKENS, worstCaseUsd, type ReserveDb, type ReserveRow } from '../src/gateway/reserve.ts';
+import { BYTES_PER_TOKEN, IMAGE_TOKENS, MAX_PROMPT_TOKENS, estimatePromptTokens, openCall, OVERHEAD_TOKENS, UNSIZED_TOKENS, holdUsd, type ReserveDb, type ReserveRow } from '../src/gateway/reserve.ts';
 import type { GatewayRequest } from '../src/gateway/validate.ts';
 
 const HAIKU = 'claude-haiku-5-5';
 const req = (over: Partial<GatewayRequest> = {}): GatewayRequest => ({ app: 'a', model: HAIKU, max_tokens: 1000, messages: [{ role: 'user', content: 'hi' }], ...over });
 const user = (...content: unknown[]) => ({ messages: [{ role: 'user', content }] });
-const tokens = (over: Partial<GatewayRequest>) => maxPromptTokens(req(over));
-const size = (v: unknown) => new TextEncoder().encode(JSON.stringify(v)).length;
+const tokens = (over: Partial<GatewayRequest>) => estimatePromptTokens(req(over));
+const size = (v: unknown) => Math.ceil(new TextEncoder().encode(JSON.stringify(v)).length / 3);
 
-describe('maxPromptTokens', () => {
+describe('estimatePromptTokens', () => {
   const empty = tokens(user());
-  it('counts text by its UTF-8 bytes, in messages, system and tools', () => {
+  it('counts text by its UTF-8 bytes, three a token, in messages, system and tools', () => {
+    expect(BYTES_PER_TOKEN).toBe(3);
     expect(tokens({ messages: [{ role: 'user', content: '' }] })).toBe(OVERHEAD_TOKENS + size('') + size({ role: 'user', content: null }) + size(''));
     const more = (over: Partial<GatewayRequest>, base: Partial<GatewayRequest>) => tokens(over) - tokens(base);
-    expect(more({ messages: [{ role: 'user', content: 'é'.repeat(50) }] }, { messages: [{ role: 'user', content: '' }] })).toBe(100);
-    expect(more(user({ type: 'text', text: 'x'.repeat(50) }), user({ type: 'text', text: '' }))).toBe(50);
-    expect(more({ system: 'x'.repeat(50) }, { system: '' })).toBe(50);
-    expect(more({ system: [{ type: 'text', text: 'x'.repeat(50) }] }, { system: [{ type: 'text', text: '' }] })).toBe(50);
-    expect(more({ tools: [{ name: 'x'.repeat(50) }] }, { tools: [{ name: '' }] })).toBe(50);
+    expect(more({ messages: [{ role: 'user', content: 'é'.repeat(75) }] }, { messages: [{ role: 'user', content: '' }] })).toBe(50);
+    expect(more(user({ type: 'text', text: 'x'.repeat(150) }), user({ type: 'text', text: '' }))).toBe(50);
+    expect(more({ system: 'x'.repeat(150) }, { system: '' })).toBe(50);
+    expect(more({ system: [{ type: 'text', text: 'x'.repeat(150) }] }, { system: [{ type: 'text', text: '' }] })).toBe(50);
+    expect(more({ tools: [{ name: 'x'.repeat(150) }] }, { tools: [{ name: '' }] })).toBe(50);
     expect(more({ messages: [...req().messages, ...req().messages] }, {})).toBe(size({ role: 'user', content: null }) + size('hi'));
   });
   it('counts an image as the most one can take, whatever its bytes, also inside a tool result', () => {
@@ -30,11 +31,11 @@ describe('maxPromptTokens', () => {
     const result = (data: string) => user({ type: 'tool_result', tool_use_id: 't', content: [image(data), image(data)] });
     expect(tokens(result('x'.repeat(90_000)))).toBe(tokens(result('x')));
     expect(tokens(result('x')) - empty).toBeGreaterThan(2 * IMAGE_TOKENS);
-    expect(tokens(user({ type: 'tool_result', tool_use_id: 't', content: 'x'.repeat(500) })) - empty).toBeGreaterThan(500);
+    expect(tokens(user({ type: 'tool_result', tool_use_id: 't', content: 'x'.repeat(1500) })) - empty).toBeGreaterThan(500);
   });
   it('does not take an image shape for an image where the API reads text', () => {
     const input = { type: 'image', source: { data: 'x'.repeat(90_000) } };
-    expect(tokens(user({ type: 'tool_use', id: 't', name: 'n', input }))).toBeGreaterThan(90_000);
+    expect(tokens(user({ type: 'tool_use', id: 't', name: 'n', input }))).toBeGreaterThan(30_000);
   });
   it('assumes a size for what the body does not show: a PDF, a URL, a file id, a server-side tool', () => {
     const doc = (source: unknown) => tokens(user({ type: 'document', source })) - empty;
@@ -42,7 +43,7 @@ describe('maxPromptTokens', () => {
     expect(doc({ type: 'file', file_id: 'f' })).toBe(UNSIZED_TOKENS);
     expect(doc({ type: 'base64', data: 'x' })).toBe(UNSIZED_TOKENS);
     expect(doc(undefined)).toBe(UNSIZED_TOKENS);
-    expect(doc({ type: 'base64', data: 'x'.repeat(200_000) })).toBeGreaterThan(200_000);
+    expect(doc({ type: 'base64', data: 'x'.repeat(600_000) })).toBeGreaterThan(200_000);
     expect(doc({ type: 'text', data: 'x' })).toBeLessThan(200);
     const tool = (t: Record<string, unknown>) => tokens({ tools: [t] }) - tokens({}) - size(t);
     expect(tool({ type: 'web_search_20260318', name: 'web_search' })).toBe(UNSIZED_TOKENS);
@@ -50,32 +51,31 @@ describe('maxPromptTokens', () => {
     expect(tool({ name: 'mine' })).toBe(0);
   });
   it('stops at the context window, and does not throw on odd blocks', () => {
-    expect(tokens(user('x'.repeat(2_000_000)))).toBe(MAX_PROMPT_TOKENS);
+    expect(tokens(user('x'.repeat(3_000_000)))).toBe(MAX_PROMPT_TOKENS);
     expect(tokens({ messages: [null, 3], tools: [null] })).toBeGreaterThan(OVERHEAD_TOKENS);
     expect(tokens(user({ type: 'tool_result' }, null))).toBeGreaterThan(empty);
   });
 });
 
-describe('worstCaseUsd', () => {
-  const at = (model: string, r: GatewayRequest) => costUsd(model, { cache_creation_input_tokens: maxPromptTokens(r), output_tokens: r.max_tokens });
+describe('holdUsd', () => {
+  const at = (model: string, r: GatewayRequest) => costUsd(model, { cache_creation_input_tokens: estimatePromptTokens(r), output_tokens: r.max_tokens });
   it('is the whole prompt at the cache-write price and max_tokens of output', () => {
-    expect(worstCaseUsd(req())).toBe(at(HAIKU, req()));
-    expect(worstCaseUsd(req({ max_tokens: 2000 })) - worstCaseUsd(req())).toBeCloseTo(0.0005, 9);
+    expect(holdUsd(req())).toBe(at(HAIKU, req()));
+    expect(holdUsd(req({ max_tokens: 2000 })) - holdUsd(req())).toBeCloseTo(0.0005, 9);
     // past 100K tokens the long-prompt prices apply
-    const long = req(user('x'.repeat(100_000)));
-    expect(worstCaseUsd(long)).toBeGreaterThan(0.06);
+    const long = req(user('x'.repeat(300_000)));
+    expect(holdUsd(long)).toBeGreaterThan(0.06);
   });
-  it('is at least what the ledger records for any usage within the bounds', () => {
+  it('is at least what the ledger records for the estimated prompt, at the requested model\'s own price', () => {
     for (const model of [HAIKU, 'claude-sonnet-5-5', 'claude-opus-5-5']) {
       const r = req({ model });
-      for (const field of ['input_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens']) {
-        for (const answered of model === HAIKU ? [model] : [model, 'a-fallback-model']) expect(worstCaseUsd(r)).toBeGreaterThanOrEqual(costUsd(answered, { [field]: maxPromptTokens(r), output_tokens: 1000 }));
-      }
+      for (const field of ['input_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens']) expect(holdUsd(r)).toBeGreaterThanOrEqual(costUsd(model, { [field]: estimatePromptTokens(r), output_tokens: 1000 }));
+      expect(holdUsd(r)).toBe(at(model, r));
     }
   });
   it('holds a model the table does not know at the default model\'s prices', () => {
     const r = req({ model: 'new-model' });
-    expect(worstCaseUsd(r)).toBe(at('claude-opus-5-5', r));
+    expect(holdUsd(r)).toBe(at('claude-opus-5-5', r));
   });
 });
 
@@ -123,9 +123,10 @@ describe('refusals while calls are in flight', () => {
 
 describe('shutdownRow', () => {
   const err = { name: 'Shutdown', status: null, message: 'stopped' };
-  it('counts max_tokens for a call that may have been answered, nothing for a stream without an event', () => {
-    expect(shutdownRow(req(), 'u', err)).toEqual({ ...errorRow(req(), 'u', err), output_tokens: 1000, cost_usd: 0.0005, error: 'Shutdown: stopped; output_tokens is max_tokens (no answer yet)' });
-    expect(shutdownRow(req({ stream: true }), 'u', err)).toEqual(errorRow(req({ stream: true }), 'u', err));
+  it('estimates the input; counts max_tokens for a call that may have been answered, no output for a stream without an event', () => {
+    const input_tokens = estimatePromptTokens(req());
+    expect(shutdownRow(req(), 'u', err)).toEqual({ ...errorRow(req(), 'u', err), input_tokens, output_tokens: 1000, cost_usd: costUsd(HAIKU, { input_tokens, output_tokens: 1000 }), error: 'Shutdown: stopped; no answer yet: input_tokens is an estimate, output_tokens is max_tokens' });
+    expect(shutdownRow(req({ stream: true }), 'u', err)).toEqual({ ...errorRow(req(), 'u', err), input_tokens, output_tokens: 0, cost_usd: costUsd(HAIKU, { input_tokens }), error: 'Shutdown: stopped; no answer yet: input_tokens is an estimate' });
   });
 });
 
@@ -155,7 +156,7 @@ describe('openCall', () => {
     };
     return { log, open: () => openCall(db, req(), 'u', limits, () => now) };
   }
-  const usd = worstCaseUsd(req());
+  const usd = holdUsd(req());
   const FREE = `reserve a u ${usd} false`;
   const PAID = `reserve a u ${usd} true`;
   const row = errorRow(req(), 'u', new Error('x'));

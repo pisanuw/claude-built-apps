@@ -3,6 +3,7 @@
  * Deno entry only wires it to the SDK and supabase-js.
  */
 import { costUsd, FALLBACK_MODELS, type Usage } from './pricing.ts';
+import { estimatePromptTokens } from './reserve.ts';
 import type { GatewayRequest } from './validate.ts';
 
 /**
@@ -123,18 +124,21 @@ export function errorRow(req: GatewayRequest, userId: string | null, err: unknow
 
 /**
  * The ledger row for a call the worker is about to drop (beforeunload) before
- * its answer came. A non-streaming call may have been answered in full, so its
- * output counts as max_tokens, the most it can be, as for a stream
- * (stream.ts); its input is not known here. A stream that has sent no event yet
- * records no output, as for any error before message_start.
+ * its answer came. The prompt was sent, so its input is recorded from the
+ * gateway's own estimate, at the uncached price. A non-streaming call may have
+ * been answered in full, so its output counts as max_tokens, the most it can
+ * be, as for a stream (stream.ts); a stream that has sent no event yet records
+ * no output.
  */
 export function shutdownRow(req: GatewayRequest, userId: string | null, err: unknown): UsageRow {
   const row = errorRow(req, userId, err);
-  if (req.stream) return row;
+  const input_tokens = estimatePromptTokens(req);
+  const output_tokens = req.stream ? 0 : req.max_tokens;
   return {
     ...row,
-    output_tokens: req.max_tokens,
-    cost_usd: costUsd(req.model, { output_tokens: req.max_tokens }),
-    error: `${row.error}; output_tokens is max_tokens (no answer yet)`.slice(0, 500),
+    input_tokens,
+    output_tokens,
+    cost_usd: costUsd(req.model, { input_tokens, output_tokens }),
+    error: `${row.error}; no answer yet: input_tokens is an estimate${req.stream ? '' : ', output_tokens is max_tokens'}`.slice(0, 500),
   };
 }

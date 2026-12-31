@@ -7,6 +7,8 @@
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type pg from 'pg';
+import { costUsd } from '../src/gateway/pricing.ts';
+import { estimatePromptTokens } from '../src/gateway/reserve.ts';
 import { createDb, PG_URL, type TestDb } from './gateway-db.ts';
 
 interface ModelCall {
@@ -115,7 +117,7 @@ describe.skipIf(!PG_URL)('llm-gateway on a real Postgres', () => {
     );
   const reply = { model: MODEL, usage: { input_tokens: 10, output_tokens: 10 }, content: [] };
   const rows = async (sql: string, args: unknown[]): Promise<Record<string, unknown>[]> => (await db.root.query(sql, args)).rows;
-  const usage = (app: string) => rows('select ok, error, output_tokens, cost_usd::float as cost, paid_with_credit as paid from platform.llm_usage where app = $1 order by id', [app]);
+  const usage = (app: string) => rows('select ok, error, input_tokens, output_tokens, cost_usd::float as cost, paid_with_credit as paid from platform.llm_usage where app = $1 order by id', [app]);
   const held = (app: string) => rows('select amount_usd::float as amount, paid_with_credit as paid from platform.llm_reservations where app = $1', [app]);
   const reached = (n: number) => vi.waitFor(() => expect(calls.length).toBe(n), { timeout: 10_000, interval: 5 });
 
@@ -170,6 +172,19 @@ describe.skipIf(!PG_URL)('llm-gateway on a real Postgres', () => {
     }
   }, 60_000);
 
+  // The caps and request sizes of the two apps whose visitors share one stand-in user (ops/ypai-caps.sql,
+  // udebt/supabase/ops/udebt-llm-caps.sql), 30 at once, nothing spent.
+  it.each([
+    ['a chat with a 190 KB prompt, $2 a day', { cap_day_usd: 5, cap_user_day_usd: 2 }, 189_600, 600, 13],
+    ['a chat with a 60 KB prompt, $2 a day', { cap_day_usd: 5, cap_user_day_usd: 2 }, 60_000, 600, 30],
+    ['a quiz request of 70 KB, $1 a day', { cap_day_usd: 5, cap_user_day_usd: 1 }, 70_000, 4096, 10],
+  ])('leaves room for visitors who share one cap: %s', async (_name, caps, size, max_tokens, expected) => {
+    const app = await db.app(caps);
+    const user = await db.user();
+    const body = { app, model: 'claude-sonnet-5-5', max_tokens, messages: [{ role: 'user', content: 'x'.repeat(size) }] };
+    expect((await burst(times(30, () => post(user, body)))).through).toBe(expected);
+  });
+
   it('does not count one person\'s calls in flight against another', async () => {
     const app = await db.app({ cap_app_user_day_calls: 1, cap_user_day_usd: 0.000001 });
     const [a, b] = [await db.user(), await db.user()];
@@ -207,11 +222,23 @@ describe.skipIf(!PG_URL)('llm-gateway on a real Postgres', () => {
     calls[0].fail(Object.assign(new Error('overloaded'), { status: 529 }));
     expect((await first).status).toBe(502);
     expect(await held(app)).toEqual([]);
-    expect(await usage(app)).toEqual([{ ok: false, error: 'Error 529: overloaded', output_tokens: 0, cost: 0, paid: false }]);
+    expect(await usage(app)).toEqual([{ ok: false, error: 'Error 529: overloaded', input_tokens: 0, output_tokens: 0, cost: 0, paid: false }]);
     const second = post(user, { app });
     await reached(2);
     calls[1].answer(reply);
     expect((await second).status).toBe(200);
+  });
+
+  it('keeps the cost of a call whose account is deleted while it runs', async () => {
+    const app = await db.app();
+    const user = await db.user();
+    const sent = post(user, { app });
+    await reached(1);
+    await db.root.query('delete from auth.users where id = $1', [user]);
+    calls[0].answer(reply);
+    expect((await sent).status).toBe(200);
+    expect(await usage(app)).toMatchObject([{ ok: true, output_tokens: 10 }]);
+    expect(await held(app)).toEqual([]);
   });
 
   const enc = new TextEncoder();
@@ -281,10 +308,11 @@ describe.skipIf(!PG_URL)('llm-gateway on a real Postgres', () => {
     expect(await text).toContain('"type":"error"');
     await vi.waitFor(async () => expect(await held(app)).toEqual([]), { timeout: 10_000, interval: 5 });
     const shut = 'Shutdown: The gateway stopped before the call ended (wall_clock).';
+    const input_tokens = estimatePromptTokens({ messages: [{ role: 'user', content: 'hi' }] });
     const expected = [
       { ok: true, error: null, output_tokens: 10 },
-      { ok: false, error: `${shut}; output_tokens is max_tokens (no answer yet)`, output_tokens: 1000, cost: 0.0005 },
-      { ok: false, error: shut, output_tokens: 0, cost: 0 },
+      { ok: false, error: `${shut}; no answer yet: input_tokens is an estimate, output_tokens is max_tokens`, output_tokens: 1000, input_tokens, cost: costUsd(MODEL, { input_tokens, output_tokens: 1000 }) },
+      { ok: false, error: `${shut}; no answer yet: input_tokens is an estimate`, output_tokens: 0, input_tokens, cost: costUsd(MODEL, { input_tokens }) },
       { ok: false, error: `${shut}; output_tokens is max_tokens (no final message_delta)`, output_tokens: 1000 },
     ];
     const byError = (a: { error?: unknown }, b: { error?: unknown }) => String(a.error).localeCompare(String(b.error));

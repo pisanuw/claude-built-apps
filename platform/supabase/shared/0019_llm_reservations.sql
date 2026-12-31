@@ -11,12 +11,16 @@
 --   platform.llm_spend_and_held   0008's sums with the reservations added, and
 --                                 how much of each is held (also check mode)
 --   platform.llm_reserve          lock, read, decide, insert
---   platform.llm_settle           delete the reservation and insert the
---                                 llm_usage row, in one transaction
+--   platform.llm_settle           insert the llm_usage row and delete the
+--                                 reservation, in one transaction
 --
 -- The rule is the gateway's own (decide() in platform/src/gateway/caps.ts): a
--- call is refused once the spend or the count has REACHED a cap. So a person
--- who makes one call at a time is never refused for the size of a reservation.
+-- call is refused once the spend or the count has REACHED a cap. So on a
+-- person's own caps, once their earlier calls have settled, the size of a
+-- reservation refuses nobody. Holds can refuse a call that the ledger alone
+-- would allow when other calls are in flight: on the app's caps, anyone's; for
+-- a stand-in user (0013), any visitor's; for one person, an earlier call still
+-- running (a page closed or given up on) or one that was never settled.
 -- platform/test/gateway-reserve-db.test.ts compares the two on random cases.
 --
 -- Security: row level security on with no policies; the functions run as the
@@ -37,16 +41,17 @@ create table if not exists platform.llm_reservations (
   created_at timestamptz not null default now(),
   expires_at timestamptz not null
 );
-comment on table platform.llm_reservations is 'LLM gateway calls in flight: each holds the most its call can cost, and one call, against the caps until llm_settle removes it or expires_at passes. Service role only.';
-comment on column platform.llm_reservations.amount_usd is 'The most the call is expected to cost (worstCaseUsd in platform/src/gateway/reserve.ts).';
+comment on table platform.llm_reservations is 'LLM gateway calls in flight: each holds what its call may cost, and one call, against the caps until llm_settle removes it or expires_at passes. Service role only.';
+comment on column platform.llm_reservations.amount_usd is 'What the call may cost, estimated high (holdUsd in platform/src/gateway/reserve.ts).';
 comment on column platform.llm_reservations.paid_with_credit is 'As llm_usage.paid_with_credit: counted for the app''s caps, not for the person''s.';
-comment on column platform.llm_reservations.expires_at is 'Ten minutes after the call began. A worker lives at most 400 s, so only a call whose worker died gets this far.';
+comment on column platform.llm_reservations.expires_at is 'Ten minutes after the call began. A worker lives at most 400 s, so only a call that was never settled gets this far; it stops counting then, and the next llm_settle, for any app, removes the row.';
 create index if not exists llm_reservations_app_idx on platform.llm_reservations (app);
 create index if not exists llm_reservations_user_idx on platform.llm_reservations (user_id);
 
 alter table platform.llm_reservations enable row level security;
 revoke all on table platform.llm_reservations from public, anon, authenticated;
-grant select, insert, delete on table platform.llm_reservations to service_role;
+-- update: for llm_settle's "for update skip locked"; no function changes a row.
+grant select, insert, update, delete on table platform.llm_reservations to service_role;
 
 -- One statement, so a call settled meanwhile is seen either as its reservation
 -- or as its llm_usage row, never as neither. An active reservation counts in
@@ -156,9 +161,6 @@ begin
   perform pg_advisory_xact_lock(hashtext('platform.llm_reserve:app'), hashtext(p_app));
   perform pg_advisory_xact_lock(hashtext('platform.llm_reserve:user'), hashtext(p_user::text));
 
-  -- Only this app's, whose lock is held: no two calls delete the same rows.
-  delete from platform.llm_reservations r where r.app = p_app and r.expires_at <= clock_timestamp();
-
   -- Each statement here has its own snapshot (read committed), so these see
   -- every reservation made by the calls this one waited for.
   select * into a from platform.llm_apps l where l.slug = p_app;
@@ -194,22 +196,41 @@ comment on function platform.llm_reserve(text, uuid, numeric, boolean) is 'Gatew
 -- Settle a reservation: p_row is the call's llm_usage row, or null to release
 -- it without one. The row is written even when the reservation is gone
 -- (expired), so the ledger never loses a call.
+--
+-- The order matters. The insert locks the person's auth.users row (its foreign
+-- key), then the delete locks the reservation: the order in which deleting the
+-- account takes them, so the two cannot deadlock.
 create or replace function platform.llm_settle(p_reservation bigint, p_row jsonb)
 returns void
 language plpgsql
 volatile
 set search_path = ''
 as $$
+declare
+  u platform.llm_usage;
 begin
-  delete from platform.llm_reservations r where r.id = p_reservation;
   if jsonb_typeof(p_row) = 'object' then
-    insert into platform.llm_usage (app, user_id, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd, ok, error, paid_with_credit)
-    select x.app, x.user_id, x.model, x.input_tokens, x.output_tokens, x.cache_read_tokens, x.cache_write_tokens, x.cost_usd, x.ok, x.error, x.paid_with_credit
-      from jsonb_to_record(p_row) as x(app text, user_id uuid, model text, input_tokens int, output_tokens int, cache_read_tokens int, cache_write_tokens int, cost_usd numeric, ok boolean, error text, paid_with_credit boolean);
+    u := jsonb_populate_record(null::platform.llm_usage, p_row);
+    begin
+      insert into platform.llm_usage (app, user_id, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd, ok, error, paid_with_credit)
+      values (u.app, u.user_id, u.model, u.input_tokens, u.output_tokens, u.cache_read_tokens, u.cache_write_tokens, u.cost_usd, u.ok, u.error, u.paid_with_credit);
+    exception when foreign_key_violation then
+      -- The account was deleted during the call: keep the cost without the
+      -- person, as llm_usage does for the account's older rows.
+      insert into platform.llm_usage (app, user_id, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd, ok, error, paid_with_credit)
+      values (u.app, null, u.model, u.input_tokens, u.output_tokens, u.cache_read_tokens, u.cache_write_tokens, u.cost_usd, u.ok, u.error, u.paid_with_credit);
+    end;
   end if;
+
+  delete from platform.llm_reservations r where r.id = p_reservation;
+
+  -- Remove expired reservations of every app. Last, and past locked rows, so
+  -- this never waits while it holds one.
+  delete from platform.llm_reservations r
+   where r.id in (select x.id from platform.llm_reservations x where x.expires_at <= clock_timestamp() limit 100 for update skip locked);
 end;
 $$;
-comment on function platform.llm_settle(bigint, jsonb) is 'Gateway: after a model call, remove its reservation and write its llm_usage row in one transaction; with a null row, only release the reservation.';
+comment on function platform.llm_settle(bigint, jsonb) is 'Gateway: after a model call, write its llm_usage row (without the person if the account is gone) and remove its reservation in one transaction; with a null row, only release the reservation. Also removes expired reservations.';
 
 revoke all on function platform.llm_spend_and_held(text, uuid) from public, anon, authenticated;
 revoke all on function platform.llm_reserve(text, uuid, numeric, boolean) from public, anon, authenticated;

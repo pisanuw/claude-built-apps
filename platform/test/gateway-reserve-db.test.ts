@@ -125,7 +125,92 @@ describe.skipIf(!PG_URL)('0019_llm_reservations.sql', () => {
     await db.root.query('update platform.llm_reservations set expires_at = clock_timestamp() where id = $1', [id]);
     expect(numbers(await spend(app, user))).toMatchObject({ app_day: 0, app_user_day_calls: 0, held_app: 0 });
     expect((await reserve(app, user)).reservation_id).not.toBeNull();
-    expect((await db.root.query('select 1 from platform.llm_reservations where id = $1', [id])).rowCount).toBe(0);
+  });
+
+  it('clears expired reservations when any app\'s call settles, without waiting for a locked one', async () => {
+    const [quiet, busy, user] = [await db.app(), await db.app(), await db.user()];
+    const [free, locked, live] = [await reserve(quiet, user), await reserve(quiet, user), await reserve(quiet, user)];
+    const expire = 'update platform.llm_reservations set expires_at = clock_timestamp() where id = any($1)';
+    await db.root.query(expire, [[free.reservation_id, locked.reservation_id]]);
+    const left = async () => (await db.root.query('select id from platform.llm_reservations where app = $1 order by id', [quiet])).rows.map((r) => r.id);
+    const other = await db.root.connect();
+    try {
+      await other.query('begin');
+      await other.query('select 1 from platform.llm_reservations where id = $1 for update', [locked.reservation_id]);
+      await settle((await reserve(busy, user)).reservation_id, null);
+      await other.query('rollback');
+    } finally {
+      other.release();
+    }
+    expect(await left()).toEqual([locked.reservation_id, live.reservation_id]);
+    await settle((await reserve(busy, user)).reservation_id, null);
+    expect(await left()).toEqual([live.reservation_id]);
+  });
+
+  const usageRow = (app: string, user: string) => ({ app, user_id: user, model: 'm', cost_usd: 0.25, ok: true, paid_with_credit: false });
+  // The deletion holds the person's auth.users row and has not reached the reservations yet: the settle must be
+  // waiting for that row, and hold nothing the deletion wants.
+  it('settles a call while its account is being deleted: no deadlock, and the row stays without the person', async () => {
+    const [app, user] = [await db.app(), await db.user()];
+    const r = await reserve(app, user);
+    const [deleting, settling] = [await db.root.connect(), await db.service.connect()];
+    try {
+      await deleting.query('begin');
+      await deleting.query('select 1 from auth.users where id = $1 for update', [user]);
+      const pid = (await settling.query('select pg_backend_pid() as pid')).rows[0].pid as number;
+      const pending = settling.query('select platform.llm_settle($1, $2)', [r.reservation_id, JSON.stringify(usageRow(app, user))]);
+      pending.catch(() => undefined);
+      await vi.waitFor(async () => {
+        expect((await db.root.query("select 1 from pg_stat_activity where pid = $1 and wait_event_type = 'Lock'", [pid])).rowCount).toBe(1);
+      }, { timeout: 10_000, interval: 5 });
+      await deleting.query('delete from auth.users where id = $1', [user]);
+      await deleting.query('commit');
+      await pending;
+    } finally {
+      deleting.release(true);
+      settling.release(true);
+    }
+    expect((await db.root.query('select user_id, cost_usd::float as cost from platform.llm_usage where app = $1', [app])).rows).toEqual([{ user_id: null, cost: 0.25 }]);
+    expect((await db.root.query('select 1 from platform.llm_reservations where app = $1', [app])).rowCount).toBe(0);
+  });
+  it('deletes accounts with six calls settling at once, 40 times, without a deadlock or a lost row', async () => {
+    const app = await db.app();
+    for (let i = 0; i < 40; i += 1) {
+      const user = await db.user();
+      const held = await Promise.all(Array.from({ length: 6 }, () => reserve(app, user)));
+      await Promise.all([db.root.query('delete from auth.users where id = $1', [user]), ...held.map((r) => settle(r.reservation_id, usageRow(app, user)))]);
+    }
+    expect((await db.root.query('select count(*)::int as n, count(user_id)::int as people from platform.llm_usage where app = $1', [app])).rows).toEqual([{ n: 240, people: 0 }]);
+    expect((await db.root.query('select 1 from platform.llm_reservations where app = $1', [app])).rowCount).toBe(0);
+  }, 60_000);
+  it('still fails for an app that is gone', async () => {
+    await expect(settle(null, { ...usageRow('no-such-app', await db.user()) })).rejects.toThrow(/foreign key/);
+  });
+
+  it('has the windows of llm_spend_and_calls at every boundary, a week across two months included (clock replaced)', async () => {
+    for (const [fn, copy, clock] of [['llm_spend_and_held', 'clock_new', 'clock_timestamp()'], ['llm_spend_and_calls', 'clock_old', 'now()']] as const) {
+      const def = (await db.root.query('select pg_get_functiondef($1::regprocedure) as def', [`platform.${fn}(text,uuid)`])).rows[0].def as string;
+      expect(def).toContain(clock);
+      await db.root.query(def.replaceAll(fn, copy).replaceAll(clock, "current_setting('test.now')::timestamptz"));
+    }
+    const [app, user] = [await db.app(), await db.user()];
+    // The week of Monday 28 September 2026 began in the month before.
+    const at = ['2026-09-27T23:59:59.999Z', '2026-09-28T00:00:00Z', '2026-09-30T23:59:59.999Z', '2026-10-01T00:00:00Z', '2026-10-04T23:59:59.999Z', '2026-10-05T00:00:00Z', '2026-12-31T23:59:59.999Z', '2027-01-01T00:00:00Z', '2027-01-04T00:00:00Z'];
+    for (const [i, t] of at.entries()) await use(app, user, 2 ** i / 1000, { created_at: t });
+    const c = await db.root.connect();
+    try {
+      const sums = async (fn: string) => (await c.query(`select app_day, app_week, app_month, user_day, app_user_day, app_user_week, app_user_day_calls, app_user_week_calls from platform.${fn}($1, $2)`, [app, user])).rows[0];
+      const weeks: number[] = [];
+      for (const t of at) {
+        await c.query("select set_config('test.now', $1, false)", [t]);
+        const now = await sums('clock_new');
+        expect([t, now]).toEqual([t, await sums('clock_old')]);
+        weeks.push(Math.round(Number(now.app_week) * 1000));
+      }
+      expect(weeks[3]).toBe(2 + 4 + 8 + 16 + 32 + 64 + 128 + 256); // on 1 October: from 28 September on, later rows included
+    } finally {
+      c.release(true);
+    }
   });
 
   it('says when the last reservation expires, and goes by the clock, not by when the transaction began', async () => {

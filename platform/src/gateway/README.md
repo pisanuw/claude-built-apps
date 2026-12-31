@@ -9,7 +9,7 @@ with `.ts` extensions and only wires them to supabase-js and the Anthropic SDK.
 |---|---|
 | `pricing.ts` | `PRICES`, `KNOWN_MODELS`, `FALLBACK_MODELS`, `costUsd(model, usage)` (Haiku's 100K-token tier, unknown models billed at Opus prices) |
 | `caps.ts` | `decide(spend, limits, now)`: allowed, or `{scope, resets_at}` for `app-month`, `app-week`, `app-day`, `app-user-week`, `app-user-day` (optional per-app caps for one user, 0006) and `user-day` (one user across all apps); UTC windows |
-| `reserve.ts` | `worstCaseUsd(request)`: what a call reserves before it runs; `openCall`: reserve (shared/0019), take a credit when the person's own cap is reached, and settle once |
+| `reserve.ts` | `holdUsd(request)`: what a call reserves before it runs; `openCall`: reserve (shared/0019), take a credit when the person's own cap is reached, and settle once |
 | `validate.ts` | `parseBody` (1 MB limit), `appSlug`, `validateRequest` (model in `allowed_models`, `max_tokens` clamped, at most 200 messages, `stream` a boolean) |
 | `thinking.ts` | `checkThinking`: the allow-list for `thinking.type` and `output_config.effort` per model (`claude-opus-5-5`: adaptive only; `claude-sonnet-5-5`: also `between_tools`; `claude-haiku-5-5`: also `disabled`; thinking off needs effort `high` or below) |
 | `cors.ts` | `https://*.hintwise.org` and `http://localhost:5173`; `preflight`, `jsonHeaders`, `sseHeaders` |
