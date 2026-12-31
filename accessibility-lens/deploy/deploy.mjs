@@ -79,6 +79,12 @@ function ghNotice(message) {
   console.log(`::notice title=deploy-url::${escaped}`);
 }
 
+/** Emit a GitHub Actions warning annotation under its own title. */
+function ghWarning(title, message) {
+  const escaped = String(message).replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
+  console.log(`::warning title=${title}::${escaped}`);
+}
+
 /**
  * Add the app's https origin to platform.analytics_apps through
  * platform/supabase-admin.mjs (needs SUPABASE_ACCESS_TOKEN and SUPABASE_URL).
@@ -556,7 +562,7 @@ async function deployNetlify(cfg) {
   {
     const headers = addSiteHeaders(cfg, publishDir);
     log(describeHeaders(headers));
-    for (const w of headers.warnings) ghNotice(`warning: ${cfg.projectName}: ${w}`);
+    for (const w of headers.warnings) ghWarning('security-headers', `${cfg.projectName}: ${w}`);
   }
 
   // Resolve the site id, in order of reliability:

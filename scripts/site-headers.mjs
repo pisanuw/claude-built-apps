@@ -11,7 +11,7 @@
  *     Referrer-Policy: strict-origin-when-cross-origin
  *     X-Frame-Options: SAMEORIGIN
  *
- * An app's own `_headers` always wins. Its lines are kept byte for byte and the
+ * An app's own `_headers` always wins. Its lines are never changed and the
  * baseline is appended after them, without any header the app sets itself, on
  * any path: Netlify joins a header repeated in one block with a comma, and what
  * it does when two matching blocks disagree is not documented, so the runner
@@ -19,8 +19,11 @@
  * out too, with a warning.
  *
  * The frame restriction is X-Frame-Options, so an app with its own
- * Content-Security-Policy never gets a second one. It is left out when the app
- * decides framing itself (X-Frame-Options, or a policy with frame-ancestors).
+ * Content-Security-Policy never gets a second one. It is left out only when the
+ * app sets X-Frame-Options itself (on any path) or has a policy with
+ * frame-ancestors under /* and no other policy without it. frame-ancestors on some paths only does not
+ * count: a browser ignores X-Frame-Options where an enforced policy has
+ * frame-ancestors, so those paths follow the app and the others get SAMEORIGIN.
  *
  * target.yml, top level:
  *   headers: false                     no baseline at all
@@ -30,7 +33,8 @@
  *     frameAncestors:                  these sites may (and the app itself)
  *       - https://canvas.example.edu
  * A list becomes `Content-Security-Policy: frame-ancestors 'self' <origins>`,
- * since X-Frame-Options cannot name an origin.
+ * since X-Frame-Options cannot name an origin. An app with a policy of its own
+ * keeps SAMEORIGIN and a warning until it names the origins in that policy.
  *
  * Not in the baseline: a full Content-Security-Policy (each app needs its own
  * list of sources) and Permissions-Policy (several apps use the microphone,
@@ -60,8 +64,14 @@ const EVERY_PATH = '/*';
 export const BLOCK_START = '# HintWise baseline headers, added at deploy time (scripts/site-headers.mjs).';
 export const BLOCK_END = '# End of the HintWise baseline headers.';
 
-/** https, a host name (or *.host) and an optional port: nothing that could end the directive or the line. */
-const ORIGIN = /^https:\/\/(?:\*\.)?[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+(?::\d{1,5})?$/i;
+/** https, a host name (or *.host) and an optional port (group 1): nothing that could end the directive or the line. */
+const ORIGIN = /^https:\/\/(?:\*\.)?[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+(?::(\d{1,5}))?$/i;
+
+/** True for an origin that `headers.frameAncestors` may list. */
+function isOrigin(value) {
+  const m = typeof value === 'string' && ORIGIN.exec(value);
+  return Boolean(m) && (m[1] === undefined || (Number(m[1]) >= 1 && Number(m[1]) <= 65535));
+}
 
 /**
  * What target.yml's `headers` asks for:
@@ -81,10 +91,10 @@ export function headerSettings(cfg) {
   const f = h.frameAncestors;
   if (f === undefined) return out;
   if (f === 'any') out.frames = 'any';
-  else if (Array.isArray(f) && f.length && f.every((o) => typeof o === 'string' && ORIGIN.test(o))) out.frames = [...new Set(f)];
+  else if (Array.isArray(f) && f.length && f.every(isOrigin)) out.frames = [...new Set(f)];
   else {
     out.warnings.push(
-      `headers.frameAncestors: ${JSON.stringify(f)} in target.yml is not "any" or a list of https origins such as https://canvas.example.edu; other sites still may not frame the app.`,
+      `headers.frameAncestors: ${JSON.stringify(f)} in target.yml is not "any" or a list of https origins such as https://canvas.example.edu (a port, if any, from 1 to 65535); other sites still may not frame the app.`,
     );
   }
   return out;
@@ -120,6 +130,8 @@ export function hasFrameAncestors(policy) {
   return /(?:^|[;,])\s*frame-ancestors(?:[\s;,]|$)/i.test(policy);
 }
 
+const frameAncestorsPolicy = (origins) => `frame-ancestors 'self' ${origins.join(' ')}`;
+
 /**
  * The baseline headers to add beside an app's own `_headers` text:
  *   { add: [[name, value]], kept: [names the app decides], warnings }
@@ -142,28 +154,55 @@ export function baselineFor(appText, frames = 'self') {
     else out.add.push([name, value]);
   }
 
-  const framing = pathsWhere((h) => h.name === 'x-frame-options' || (h.name === CSP && hasFrameAncestors(h.value)));
-  if (framing.length) {
-    keep('the frame restriction', framing);
+  const ownFrameOptions = pathsWhere((h) => h.name === 'x-frame-options');
+  const ownAncestors = pathsWhere((h) => h.name === CSP && hasFrameAncestors(h.value));
+  const looserPolicies = pathsWhere((h) => h.name === CSP && !hasFrameAncestors(h.value));
+  // A policy without frame-ancestors on one path may replace the /* one there, so SAMEORIGIN then stays as well.
+  if (ownFrameOptions.length || (ownAncestors.includes(EVERY_PATH) && !looserPolicies.length)) {
+    keep('the frame restriction', [...ownFrameOptions, ...ownAncestors]);
     if (frames !== 'self') out.warnings.push('its own _headers restricts framing, so headers.frameAncestors in target.yml has no effect; change the _headers file.');
-  } else if (frames === 'self') {
+  } else if (frames === 'any') {
+    if (ownAncestors.length) out.warnings.push(`its own _headers has frame-ancestors on ${ownAncestors.join(', ')}, which still decides who may frame those pages, not headers.frameAncestors in target.yml.`);
+  } else if (frames !== 'self' && !ownAncestors.length && !looserPolicies.length) {
+    out.add.push(['Content-Security-Policy', frameAncestorsPolicy(frames)]);
+  } else {
     out.add.push([...SAME_ORIGIN_FRAMES]);
-  } else if (frames !== 'any') {
-    const directive = `frame-ancestors 'self' ${frames.join(' ')}`;
-    if (pathsWhere((h) => h.name === CSP).length) {
-      out.warnings.push(`its own _headers has a Content-Security-Policy, so headers.frameAncestors in target.yml has no effect and any site may frame the app; add "${directive}" to that policy.`);
-    } else {
-      out.add.push(['Content-Security-Policy', directive]);
+    if (frames !== 'self') {
+      out.warnings.push(
+        `its own _headers has a Content-Security-Policy, so headers.frameAncestors in target.yml has no effect: X-Frame-Options: SAMEORIGIN stays and the listed sites may not frame the app until that policy has "${frameAncestorsPolicy(frames)}".`,
+      );
     }
   }
   return out;
 }
 
-/** A `_headers` text without what an earlier run of this script appended. */
-export function withoutBaseline(text) {
-  const start = text.indexOf(`${BLOCK_START}\n`);
-  const end = text.indexOf(`${BLOCK_END}\n`, start);
-  return start < 0 || end < 0 ? text : text.slice(0, start) + text.slice(end + BLOCK_END.length + 1);
+/** `  Name: value`, as the script writes it. */
+const headerLine = ([name, value]) => `  ${name}: ${value}`;
+
+/** True when the lines between two markers are all lines this script writes. */
+function isOwnBlock(lines) {
+  const headers = lines[0] === EVERY_PATH ? lines.slice(1) : lines;
+  const fixed = [NOSNIFF, REFERRER, SAME_ORIGIN_FRAMES].map(headerLine);
+  const policy = headerLine(['Content-Security-Policy', frameAncestorsPolicy([''])]);
+  return headers.length > 0 && headers.every((l) => fixed.includes(l) || (l.startsWith(policy) && l.slice(policy.length).split(' ').every(isOrigin)));
+}
+
+/**
+ * Splits a `_headers` text into the app's own part and what an earlier run
+ * appended: { own, edited }. Only a block that ends the file and holds nothing
+ * but the script's own lines is taken off. `edited` is true when markers are
+ * left after that: someone copied a published file and changed it, so all of it
+ * is the app's.
+ */
+export function splitBaseline(text) {
+  let own = text;
+  const start = text.lastIndexOf(`${BLOCK_START}\n`);
+  if (start === 0 || text[start - 1] === '\n') {
+    const lines = text.slice(start).replace(/\n$/, '').split('\n');
+    if (lines.at(-1) === BLOCK_END && isOwnBlock(lines.slice(1, -1))) own = text.slice(0, start);
+  }
+  const edited = own.includes(BLOCK_START) || own.includes(BLOCK_END);
+  return { own: edited ? text : own, edited };
 }
 
 /** The app's text with the given headers appended for every path. */
@@ -171,7 +210,7 @@ export function appendBaseline(appText, add) {
   if (!add.length) return appText;
   // When the app's last block is already /*, the lines continue it.
   const open = parseHeadersFile(appText).at(-1)?.path === EVERY_PATH;
-  const lines = [BLOCK_START, ...(open ? [] : [EVERY_PATH]), ...add.map(([name, value]) => `  ${name}: ${value}`), BLOCK_END, ''];
+  const lines = [BLOCK_START, ...(open ? [] : [EVERY_PATH]), ...add.map(headerLine), BLOCK_END, ''];
   return appText + (appText && !appText.endsWith('\n') ? '\n' : '') + lines.join('\n');
 }
 
@@ -185,8 +224,13 @@ export function writeSiteHeaders(publishDir, frames = 'self') {
   const bytes = existsSync(file) ? readFileSync(file) : Buffer.alloc(0);
   const current = bytes.toString('utf8');
   if (!Buffer.from(current).equals(bytes)) throw new Error('site-headers: its own _headers is not UTF-8 text');
-  const own = withoutBaseline(current);
+  const { own, edited } = splitBaseline(current);
   const { add, kept, warnings } = baselineFor(own, frames);
+  if (edited) {
+    const missing = add.length ? ` It lacks: ${add.map(([name]) => name).join(', ')}.` : '';
+    const warning = `its own _headers has the deploy's marker comments around or before lines the deploy did not write, so the file is left as it is and nothing is added.${missing} Take the marker comments out of the app's file.`;
+    return { file: 'kept', added: [], kept, warnings: [warning] };
+  }
   const next = appendBaseline(own, add);
   if (next !== current) writeFileSync(file, next);
   return { file: !add.length ? 'kept' : own ? 'completed' : 'written', added: add, kept, warnings };

@@ -1,5 +1,5 @@
 // Run with: node --test scripts/site-headers.test.mjs
-// The last two tests read target.yml with the deploy runner's YAML parser and run the runner, so they need `npm ci` in accessibility-lens/deploy.
+// The last tests read target.yml with the deploy runner's YAML parser and run the runner, so they need `npm ci` in accessibility-lens/deploy.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
@@ -20,7 +20,7 @@ import {
   hasFrameAncestors,
   headerSettings,
   parseHeadersFile,
-  withoutBaseline,
+  splitBaseline,
   writeSiteHeaders,
 } from './site-headers.mjs';
 
@@ -136,7 +136,45 @@ test('a changed setting replaces the earlier baseline instead of adding to it', 
   addSiteHeaders({ headers: { frameAncestors: 'any' } }, dir);
   assert.ok(!/x-frame-options/i.test(read(dir)));
   assert.equal(read(dir).split(BLOCK_START).length, 2);
-  assert.equal(withoutBaseline(read(dir)), '/assets/*\n  Cache-Control: public\n');
+  assert.deepEqual(splitBaseline(read(dir)), { own: '/assets/*\n  Cache-Control: public\n', edited: false });
+});
+
+test("only the script's own block is replaced: a list, then the default, then nothing", () => {
+  const dir = publishDir();
+  addSiteHeaders({ headers: { frameAncestors: ['https://canvas.example.edu:8443', 'https://*.instructure.com'] } }, dir);
+  assert.match(read(dir), /frame-ancestors 'self' https:\/\/canvas\.example\.edu:8443/);
+  assert.deepEqual(addSiteHeaders({}, dir).warnings, []);
+  assert.equal(read(dir), BASELINE);
+});
+
+test("an app's own lines between or after copied markers are kept, with a warning and no second block", () => {
+  const csp = "  Content-Security-Policy: default-src 'self'; frame-ancestors 'none'\n";
+  const edited = [
+    // A published file, its frame line replaced by the app's policy.
+    BASELINE.replace('  X-Frame-Options: SAMEORIGIN\n', csp),
+    // The start marker, the app's blocks, then a whole generated block.
+    `${BLOCK_START}\n/*\n${csp}/print/*\n  X-A: 1\n${BASELINE}`,
+    // An untouched block, with the app's policy continuing its /* after the end marker.
+    `${BASELINE}${csp}`,
+    // Windows line endings, and a marker on its own.
+    BASELINE.replaceAll('\n', '\r\n'),
+    `/*\n${csp}${BLOCK_END}\n`,
+    `  ${BASELINE}`,
+    // A policy that only starts like the script's.
+    BASELINE.replace('  X-Frame-Options: SAMEORIGIN', "  Content-Security-Policy: frame-ancestors 'self' https://a.example.edu; default-src 'self'"),
+  ];
+  for (const own of edited) {
+    for (const cfg of [{}, { headers: { frameAncestors: ['https://canvas.example.edu'] } }]) {
+      const dir = publishDir(own);
+      const r = addSiteHeaders(cfg, dir);
+      assert.equal(read(dir), own);
+      assert.equal(r.warnings.length, 1);
+      assert.match(r.warnings[0], /marker comments around or before lines the deploy did not write, so the file is left as it is/);
+      assert.equal(r.result.file, 'kept');
+      assert.match(describeHeaders(r), /_headers kept; nothing to add/);
+    }
+  }
+  assert.match(addSiteHeaders({}, publishDir(`/*\n${csp}${BLOCK_END}\n`)).warnings[0], /It lacks: X-Content-Type-Options, Referrer-Policy\./);
 });
 
 test('headers: false writes nothing and touches no file', () => {
@@ -167,16 +205,48 @@ test('frameAncestors: any leaves out the frame restriction only', () => {
   assert.deepEqual(served(read(dir)), { 'x-content-type-options': 'nosniff', 'referrer-policy': 'strict-origin-when-cross-origin' });
 });
 
-test("frameAncestors never changes or doubles an app's own policy, and says what to do", () => {
+test("frameAncestors on an app with its own policy keeps SAMEORIGIN, never a second policy, and says what to do", () => {
   const cfg = { headers: { frameAncestors: ['https://canvas.example.edu'] } };
-  const csp = publishDir("/*\n  Content-Security-Policy: default-src 'self'\n");
-  const r = addSiteHeaders(cfg, csp);
-  assert.equal(served(read(csp))['content-security-policy'], "default-src 'self'");
-  assert.ok(!('x-frame-options' in served(read(csp))), 'SAMEORIGIN would block the origin the app asked for');
-  assert.match(r.warnings[0], /add "frame-ancestors 'self' https:\/\/canvas\.example\.edu" to that policy/);
+  for (const own of ["/*\n  Content-Security-Policy: default-src 'self'\n", '/embed/*\n  Content-Security-Policy: frame-ancestors *\n']) {
+    const dir = publishDir(own);
+    const r = addSiteHeaders(cfg, dir);
+    assert.ok(read(dir).startsWith(own));
+    assert.equal(read(dir).match(/content-security-policy/gi).length, 1);
+    assert.equal(served(read(dir))['x-frame-options'], 'SAMEORIGIN');
+    assert.equal(r.warnings.length, 1);
+    assert.match(r.warnings[0], /SAMEORIGIN stays and the listed sites may not frame the app until that policy has "frame-ancestors 'self' https:\/\/canvas\.example\.edu"/);
+  }
   const denied = publishDir('/*\n  X-Frame-Options: DENY\n');
   assert.match(addSiteHeaders(cfg, denied).warnings[0], /restricts framing, so headers\.frameAncestors in target\.yml has no effect/);
   assert.equal(served(read(denied))['x-frame-options'], 'DENY');
+});
+
+test('frame-ancestors on one path leaves SAMEORIGIN on the rest of the app', () => {
+  const own = '/embed/*\n  Content-Security-Policy: frame-ancestors *\n';
+  const dir = publishDir(own);
+  assert.deepEqual(addSiteHeaders({}, dir).warnings, []);
+  assert.equal(read(dir), own + BASELINE);
+  // `any` still opens the other paths, and says that this one follows the app.
+  const any = publishDir(own);
+  assert.match(addSiteHeaders({ headers: { frameAncestors: 'any' } }, any).warnings[0], /frame-ancestors on \/embed\/\*, which still decides/);
+  assert.ok(!('x-frame-options' in served(read(any))));
+});
+
+test('a policy without frame-ancestors on one path keeps SAMEORIGIN beside the one under /*', () => {
+  const own = "/*\n  Content-Security-Policy: frame-ancestors 'none'\n/print/*\n  Content-Security-Policy: default-src 'self'\n";
+  const dir = publishDir(own);
+  addSiteHeaders({}, dir);
+  assert.equal(read(dir), own + BASELINE);
+});
+
+test('a report-only policy enforces nothing, so it changes nothing', () => {
+  const own = "/*\n  Content-Security-Policy-Report-Only: frame-ancestors 'none'\n";
+  const dir = publishDir(own);
+  addSiteHeaders({}, dir);
+  assert.equal(served(read(dir))['x-frame-options'], 'SAMEORIGIN');
+  const list = publishDir(own);
+  assert.deepEqual(addSiteHeaders({ headers: { frameAncestors: ['https://canvas.example.edu'] } }, list).warnings, []);
+  assert.equal(served(read(list))['content-security-policy'], "frame-ancestors 'self' https://canvas.example.edu");
 });
 
 test('a setting that is not understood keeps the restriction and is a warning', () => {
@@ -189,6 +259,8 @@ test('a setting that is not understood keeps the restriction and is a warning', 
     { headers: { frameAncestors: ['http://canvas.example.edu'] } },
     { headers: { frameAncestors: ['https://a.example.edu/path'] } },
     { headers: { frameAncestors: ['https://*'] } },
+    { headers: { frameAncestors: ['https://a.example.edu:0'] } },
+    { headers: { frameAncestors: ['https://a.example.edu:65536'] } },
     { headers: { frameAncestors: ['https://a.example.edu; script-src *'] } },
     { headers: { frameAncestors: ['https://a.example.edu\n  X-Evil: 1'] } },
     { headers: { nosniff: false } },
@@ -199,6 +271,8 @@ test('a setting that is not understood keeps the restriction and is a warning', 
     assert.equal(r.warnings.length, 1, JSON.stringify(cfg));
     assert.equal(read(dir), BASELINE, JSON.stringify(cfg));
   }
+  assert.match(headerSettings({ headers: { frameAncestors: ['https://a.example.edu:99999'] } }).warnings[0], /a port, if any, from 1 to 65535/);
+  assert.deepEqual(headerSettings({ headers: { frameAncestors: ['https://a.example.edu:65535'] } }).frames, ['https://a.example.edu:65535']);
   for (const cfg of [undefined, {}, { headers: true }, { headers: null }]) {
     assert.deepEqual(headerSettings(cfg), { off: false, frames: 'self', warnings: [] });
   }
@@ -230,6 +304,8 @@ test('_headers is read as Netlify reads it', () => {
   // A nosniff Netlify would drop (no path) does not count as set.
   assert.equal(baselineFor('X-Content-Type-Options: nosniff\n').add[0][0], 'X-Content-Type-Options');
   assert.ok(hasFrameAncestors("default-src 'self';frame-ancestors 'none'"));
+  assert.ok(hasFrameAncestors("default-src 'self'; Frame-Ancestors 'none'"), 'directive names have no case');
+  assert.ok(hasFrameAncestors("default-src 'self', frame-ancestors 'none'"), 'a comma starts another policy');
   assert.ok(!hasFrameAncestors("default-src 'self'; report-uri /frame-ancestors"));
   assert.equal(appendBaseline('/*\n  X-A: 1\n', []), '/*\n  X-A: 1\n');
 });
@@ -245,7 +321,7 @@ test('the CLI writes the baseline and refuses a missing argument', () => {
 
 test('the deploy runner calls the never-throwing step after the build and before the upload', () => {
   const runner = readFileSync(path.join(ROOT, 'accessibility-lens/deploy/deploy.mjs'), 'utf8');
-  assert.match(runner, /for \(const w of headers\.warnings\) ghNotice\(/);
+  assert.match(runner, /for \(const w of headers\.warnings\) ghWarning\('security-headers', /);
   assert.ok(!runner.includes('writeSiteHeaders('), 'the runner does not call the throwing function directly');
   const order = ['async function deployNetlify(cfg)', 'runBuild(cfg, appDir);', 'addSitemapFiles(cfg, publishDir', 'addSiteHeaders(cfg, publishDir)', "'deploy',\n      '--prod'"].map((s) => runner.indexOf(s));
   assert.ok(order.every((i) => i > 0), 'every step is present');
@@ -260,10 +336,11 @@ test('every target.yml that sets headers is understood', () => {
   for (const f of listing) assert.deepEqual(headerSettings(parse(readFileSync(path.join(ROOT, f), 'utf8'))).warnings, [], f);
 });
 
-test('the whole runner, with the Netlify CLI replaced by a recorder: the uploaded folder holds the _headers', async () => {
+/** Runs deploy.mjs on a small app with the Netlify CLI replaced by a recorder: { stdout, uploaded }. */
+async function runRunner({ files = {}, yml = '' } = {}) {
   const work = mkdtempSync(path.join(os.tmpdir(), 'site-headers-runner-'));
   const app = path.join(work, 'demo');
-  for (const [name, body] of Object.entries(BUILD)) {
+  for (const [name, body] of Object.entries({ ...BUILD, ...files })) {
     mkdirSync(path.dirname(path.join(app, 'src', name)), { recursive: true });
     writeFileSync(path.join(app, 'src', name), body);
   }
@@ -273,10 +350,11 @@ test('the whole runner, with the Netlify CLI replaced by a recorder: the uploade
   try {
     writeFileSync(
       path.join(app, 'target.yml'),
-      'provider: netlify\nprojectName: demo\ndirectory: demo\nbuild: cp -r src dist\npublish: dist\nnetlify:\n  functionsDir: \'\'\n  siteId: demo-site\n',
+      `provider: netlify\nprojectName: demo\ndirectory: demo\nbuild: cp -r src dist\npublish: dist\n${yml}netlify:\n  functionsDir: ''\n  siteId: demo-site\n`,
     );
     // `npx --yes netlify-cli@latest deploy --prod ... --dir <dir>`: copy <dir> as it is at the upload, call nothing.
     const bin = path.join(work, 'bin');
+    const uploaded = path.join(work, 'uploaded');
     mkdirSync(bin);
     writeFileSync(
       path.join(bin, 'npx'),
@@ -284,7 +362,7 @@ test('the whole runner, with the Netlify CLI replaced by a recorder: the uploade
 const { cpSync } = require('node:fs');
 const args = process.argv.slice(2);
 if (args.includes('deploy')) {
-  cpSync(args[args.indexOf('--dir') + 1], ${JSON.stringify(path.join(work, 'uploaded'))}, { recursive: true });
+  cpSync(args[args.indexOf('--dir') + 1], ${JSON.stringify(uploaded)}, { recursive: true });
   console.log(JSON.stringify({ url: 'http://127.0.0.1:${server.address().port}' }));
 }
 `,
@@ -295,11 +373,29 @@ if (args.includes('deploy')) {
       [path.join(ROOT, 'accessibility-lens/deploy/deploy.mjs'), '--config', path.join(app, 'target.yml')],
       { cwd: work, env: { PATH: `${bin}${path.delimiter}${process.env.PATH}`, TMPDIR: work, NETLIFY_AUTH_TOKEN: 'not-a-token' } },
     );
-    assert.equal(read(path.join(work, 'uploaded')), BASELINE);
-    assert.ok(existsSync(path.join(work, 'uploaded', '_redirects')));
-    assert.match(stdout, /Security headers: _headers written; X-Content-Type-Options: nosniff; Referrer-Policy: .*; X-Frame-Options: SAMEORIGIN\./);
     assert.match(stdout, /demo page OK: http:\/\/127\.0\.0\.1/);
+    return { stdout, uploaded };
   } finally {
     server.close();
   }
+}
+
+test('the whole runner: the uploaded folder holds the _headers', async () => {
+  const { stdout, uploaded } = await runRunner();
+  assert.equal(read(uploaded), BASELINE);
+  assert.ok(existsSync(path.join(uploaded, '_redirects')));
+  assert.match(stdout, /Security headers: _headers written; X-Content-Type-Options: nosniff; Referrer-Policy: .*; X-Frame-Options: SAMEORIGIN\./);
+  assert.ok(!stdout.includes('::warning title=security-headers::'));
+});
+
+test('the whole runner: headers in target.yml reaches the step', async () => {
+  const off = await runRunner({ yml: 'headers: false\n' });
+  assert.ok(!existsSync(path.join(off.uploaded, '_headers')));
+  const list = await runRunner({ yml: 'headers:\n  frameAncestors:\n    - https://canvas.example.edu\n' });
+  assert.equal(served(read(list.uploaded))['content-security-policy'], "frame-ancestors 'self' https://canvas.example.edu");
+});
+
+test('the whole runner: a failed step is a warning under its own title, and the deploy goes on', async () => {
+  const { stdout } = await runRunner({ files: { '_headers/x': 'a folder, not a file' } });
+  assert.match(stdout, /^::warning title=security-headers::demo: security headers not written \(/m);
 });
