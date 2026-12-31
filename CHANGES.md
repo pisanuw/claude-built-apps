@@ -915,4 +915,4 @@ Format: `YYYY-MM-DD [type] description` (max 200 chars). Types: decision, plan, 
 
 2026-12-31 [code] nobody-said-that: "Delete my account" switched on (#177), after the platform's delete-account function was redeployed for the app
 
-2026-12-31 [code] platform: the deploy runner adds baseline security headers (scripts/site-headers.mjs: nosniff, Referrer-Policy, X-Frame-Options SAMEORIGIN) in Netlify's _headers, beside an app's own file, which wins; `headers` in target.yml switches them off or names who may frame the app. No app deployed; each gets them on its next deploy
+2026-12-31 [code] platform: the deploy runner adds nosniff, Referrer-Policy and X-Frame-Options to every Netlify app's _headers; an app's own file wins; target.yml key: headers. Nothing deployed

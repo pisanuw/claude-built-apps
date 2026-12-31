@@ -194,13 +194,21 @@ Every HintWise app has a light and dark mode switch (owner, 27 Nov 2026; Manager
       - https://canvas.example.edu
   ```
 
-  `frameAncestors: any` lets every site frame it. An app where people sign in or delete data should name its origins. `headers: false` switches off all three headers; use it only if the app can't work with them.
-- **An app's own `_headers` always wins.** Put it in the app's static files (`public/_headers` for Vite). The deploy keeps it byte for byte and appends only the headers it doesn't set on any path. If it sets one on some paths only, set it under `/*` too: the deploy warns and adds nothing.
+  If the app has a Content-Security-Policy of its own, the list has no effect: the deploy warns, other sites still can't frame the app, and the origins go in that policy. `frameAncestors: any` lets every site frame it. An app where people sign in or delete data should name its origins. `headers: false` switches off all three headers; use it only if the app can't work with them.
+- **An app's own `_headers` always wins.** Put it in the app's static files (`public/_headers` for Vite). The deploy never changes its lines; it appends the headers the file doesn't set on any path. If it sets one on some paths only, set it under `/*` too: the deploy warns and leaves that header out for the other paths.
+- **When the deploy adds no frame restriction:**
+  - the app sets `X-Frame-Options` itself. If that is on some paths only, any site can frame the other pages;
+  - the app has `frame-ancestors` under `/*` and no other policy without it. The app's rule then holds everywhere;
+  - target.yml says `headers: false` or `frameAncestors: any`;
+  - the step fails, or the app's file has the deploy's marker comments with other lines in or after them (next point). Both are warnings on the run.
+
+  `frame-ancestors` on some paths only, such as `/embed/*`, decides for those pages. The others keep `SAMEORIGIN`.
+- **Don't copy a published `_headers` into the app with its "HintWise baseline" comments.** If the app's file has them with other lines in or after them, the deploy leaves it as it is, adds nothing, and warns with the headers it lacks. Take the comments out.
 - **A Content-Security-Policy is the app's own work**, since each app has its own list of sources. Generate `_headers` from the files the policy allows, and test it, as share-a-deck does (`scripts/csp.ts`, `test/csp.test.ts`) or bot-ladder (its build writes `dist/_headers`). The list needs:
   - `style-src`: `FOOTER_STYLE_CSP` (the footer) and the sign-in panel's style, by hash;
   - `script-src`: the theme's inline head script, by hash, and the Turnstile hosts if people sign in;
   - `connect-src`: `https://auth.hintwise.org` (analytics, sign-in, the gateway);
-  - `frame-ancestors`: `'none'`, or the sites that may frame the app. `headers.frameAncestors` in target.yml can't change an app's own policy.
+  - `frame-ancestors`: `'none'`, or the sites that may frame the app. `headers.frameAncestors` in target.yml never changes an app's own policy.
 - **Permissions-Policy** is not in the default, because some apps use the microphone, the camera or the clipboard. An app may add its own.
 - **Functions:** `_headers` covers the files Netlify serves, not what a function answers. A function that returns a page sets its own headers.
 - **Option B:** set the same headers in the app's own `netlify.toml` (`[[headers]]`) or framework config.
