@@ -45,7 +45,7 @@ mountApp(root, {
   // database has none, and its pages ask to sign in.
   decksFor: account?.decksFor,
   tokenFor: account?.tokenFor,
-  accountControl: live ? (onDone) => deleteAccountControl({ client: getSupabase(), onDone }) : null,
+  accountControl: live ? (onDone, personId) => deleteAccountControl({ client: getSupabase(), expectedUserId: personId, onDone }) : null,
   // The editor's draft lives in the tab (AC-57) in every build since milestone 4, so the `#/draft` routes play it.
   draftStorage: () => window.sessionStorage,
   // Milestone 5b: the shared deck's calls on a client that carries no person, and the admin's with the session.
