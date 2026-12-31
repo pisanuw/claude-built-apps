@@ -227,6 +227,8 @@ export function editorScreen(deps: EditorDeps): Screen {
     if (!more.getAttribute('aria-disabled')) deps.go(moreHash);
   });
   const outcome = el('div', { class: 'save-outcome' });
+  /** A Save or Share pressed signed out: its sentence under the heading as well (D-176). */
+  const signInTop = el('div', { class: 'signin-needed' });
   const shareArea = el('div', { class: 'share-area' });
   let busy = false;
   /** Runs Save or Share and words its outcome (AC-58, AC-59, AC-61). */
@@ -265,8 +267,15 @@ export function editorScreen(deps: EditorDeps): Screen {
   /** `first`: the outcome a new deck's editor is opened with, whose save the editor's note has already told. */
   function show(o: Outcome, snapshot: Draft, first = false, which: 'save' | 'share' = 'save'): void {
     if (o.kind === 'stale') return;
+    signInTop.replaceChildren();
     if (o.kind === 'cancelled') return void outcome.replaceChildren();
-    if (o.kind === 'signIn') return void outcome.replaceChildren(el('p', { class: 'notice', role: 'status' }, which === 'share' ? MESSAGES.signInToShare : MESSAGES.signInToSave), el('p', { class: 'muted small' }, MESSAGES.adultsOnly));
+    if (o.kind === 'signIn') {
+      const words = which === 'share' ? MESSAGES.signInToShare : MESSAGES.signInToSave;
+      // The live check's observation (D-176): the focus goes to the sign-in buttons at the top of the page, so the
+      // sentence is shown under the heading too, where the person now is; the one by the buttons is the live region.
+      signInTop.replaceChildren(el('p', { class: 'notice' }, words));
+      return void outcome.replaceChildren(el('p', { class: 'notice', role: 'status' }, words), el('p', { class: 'muted small' }, MESSAGES.adultsOnly));
+    }
     // R5a.2-2: a saved deck's Share updates the deck before it shares it, so once the deck came back the changes are
     // saved, whatever the share answered: Play plays them, and a refusal says they are saved.
     const keptChanges = !!saved && (o.kind === 'shared' || ((o.kind === 'refused' || o.kind === 'failed') && !!o.deck));
@@ -358,6 +367,7 @@ export function editorScreen(deps: EditorDeps): Screen {
     'section',
     { class: 'editor' },
     el('h1', { tabindex: '-1' }, MESSAGES.editTitle),
+    signInTop,
     deps.note ? el('p', { class: 'notice', role: 'status' }, deps.note) : null,
     deps.notice ? el('p', { class: 'notice copy-notice', role: 'status' }, `${deps.notice.text} `, el('a', { href: deps.notice.href }, deps.notice.label)) : null,
     deps.drafts.memoryOnly && !deps.saved ? el('p', { class: 'notice' }, MESSAGES.onlyInPage) : null,

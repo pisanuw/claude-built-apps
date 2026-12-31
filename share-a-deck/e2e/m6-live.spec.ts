@@ -15,6 +15,7 @@ import { readFileSync } from 'node:fs';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { axe, excusedLinks, focusRing, headingProblems, serious, sideways, smallControls, smallText, unlabelledFields, unnamedControls } from './a11y';
 import { person, serve, signInByStorage, world, type Person, type World } from './stand-in';
+import { L2_SIZES, lastButtonByMouse } from './dialog-sizes';
 
 let w: World;
 test.beforeEach(async ({ context }) => {
@@ -387,4 +388,53 @@ test('RTT-1: after a sign-in in another tab, this tab reads only the new personâ
   await expect(page.getByText('Ann deck 1')).toHaveCount(0);
   expect(tokens.length).toBeGreaterThan(0);
   expect(tokens.filter((t) => t !== 'bob')).toEqual([]);
+});
+
+/**
+ * L-2 (D-174): the signed-in dialogs at the live check's window sizes, each closed with a mouse press on its last
+ * button: the adult question, "Share this deck?", "Delete deck", "Stop sharing", "Delete all my decks" and an admin's
+ * action. Nothing is done by any of them.
+ */
+test('L-2: every signed-in dialog ends with a button the mouse reaches, at 1366 x 625, 1280 x 720, 667 x 375 and 375 x 553', async ({ page }) => {
+  const a = await w.add(person('Lena'), false);
+  await w.deck(a, 'Plain deck', words(6));
+  const admin = await w.add(person('Abe'), true);
+  await w.rest.su('insert into platform.admins (user_id) values ($1)', [admin.id]);
+  const { code } = await sharedDeck(admin, 'Reported deck');
+  await w.rest.su(`select app_share_a_deck.report_deck($1, $2, 'unsafe', null)`, [code, 'c'.repeat(32)]);
+  await page.goto('/#/');
+  await signInByStorage(page, a);
+  for (const size of L2_SIZES) {
+    await page.setViewportSize(size);
+    await hash(page, '#/mine');
+    await expect(page.locator('.saved-deck')).toHaveCount(1);
+    // Not yet confirmed as an adult: Share asks that first.
+    await lastButtonByMouse(page, page.getByRole('button', { name: 'Share: Plain deck' }), 'Accounts are for adults. Are you 18 or older?');
+    await lastButtonByMouse(page, page.getByRole('button', { name: 'Delete deck: Plain deck' }), 'Delete deck');
+  }
+  await w.rest.su('update app_share_a_deck.people set adult_confirmed_at = now() where user_id = $1', [a.id]);
+  const { id: sharedId } = await sharedDeck(a, 'Class deck');
+  await page.reload();
+  for (const size of L2_SIZES) {
+    await page.setViewportSize(size);
+    await hash(page, '#/mine');
+    await expect(page.locator('.saved-deck')).toHaveCount(2);
+    await lastButtonByMouse(page, page.getByRole('button', { name: 'Share: Plain deck' }), 'Share this deck?');
+    await lastButtonByMouse(page, page.getByRole('button', { name: 'Stop sharing: Class deck' }), 'Stop sharing');
+    await hash(page, `#/edit/${sharedId}`);
+    await lastButtonByMouse(page, page.getByRole('button', { name: 'Stop sharing', exact: true }), 'Stop sharing');
+    await hash(page, '#/data');
+    await lastButtonByMouse(page, page.getByRole('button', { name: 'Delete all my decks' }), 'Delete all my decks');
+  }
+  await page.locator('.hw-signin-signout').click();
+  await signInByStorage(page, admin);
+  for (const size of L2_SIZES) {
+    await page.setViewportSize(size);
+    await hash(page, '#/admin');
+    await expect(h1(page)).toHaveText('Admin');
+    await lastButtonByMouse(page, page.getByRole('button', { name: 'Hide: Reported deck' }), 'Hide');
+  }
+  const rows = await w.rest.su<{ n: number }>(`select count(*)::int as n from app_share_a_deck.decks where share_code is not null and status = 'ok'`);
+  expect(rows[0].n).toBe(2);
+  expect((await w.rest.su('select 1 from app_share_a_deck.decks where user_id = $1', [a.id])).length).toBe(2);
 });

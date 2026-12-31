@@ -125,7 +125,13 @@ describe('AC-17 the footer and the layout are left to the deploy', () => {
     // No analytics tag, footer or third-party script of the app's own: the only script is the bundle (and the theme snippet).
     const scripts = [...html.matchAll(/<script\b([^>]*)>/g)].map((m) => m[1]);
     expect(scripts.filter((a) => /src=/.test(a)).every((a) => /src="\.\/assets\/index-[^"]+\.js"/.test(a))).toBe(true);
-    expect(html).not.toMatch(/https?:\/\/(?!www\.w3\.org)/);
+    // The only absolute addresses are the app's own two in the link preview's tags (AC-44, D-78), which load nothing.
+    const own = [
+      '<meta property="og:image" content="https://worst-case-workshop.hintwise.org/og.png" />',
+      '<meta property="og:url" content="https://worst-case-workshop.hintwise.org/" />',
+    ];
+    for (const tag of own) expect(html.split(tag)).toHaveLength(2);
+    expect(own.reduce((h, tag) => h.replace(tag, ''), html)).not.toMatch(/https?:\/\/(?!www\.w3\.org)/);
   });
 
   it('a build without the Supabase values sends no Supabase or sign-in code to the page', () => {

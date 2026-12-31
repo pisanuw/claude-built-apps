@@ -10,7 +10,7 @@
 import { parseRoute, type Route } from '../core/router';
 import { levelById, WORLDS } from '../levels';
 import { markTracked, standingOf, type Progress } from '../core/progress';
-import { track } from '../lib/analytics';
+import { pageEvents, type PageEvents } from '../lib/analytics';
 import { localStore, personKey, STORAGE_KEY, type Store } from '../lib/store';
 import { httpAnswersApi, type AnswersApi } from '../lib/answers-api';
 import { localDevice, type Device } from '../lib/device';
@@ -40,7 +40,7 @@ export interface Ctx {
   readonly update: (change: (p: Progress) => Progress | null) => Progress;
   /** Whether stored progress could not be read at load (Home says so once). */
   readonly unreadable: boolean;
-  /** Sends an event once per device (AC-36). */
+  /** Sends an event once per device (AC-36), once the deploy's tracker is there to take it (D-194). */
   readonly trackOnce: (event: string, name: 'level_start' | 'level_solved' | 'world_done', props: Record<string, string | number | boolean>) => void;
   /** After a level is solved: world_done when it was the world's last unsolved level. */
   readonly afterSolve: (levelId: string) => void;
@@ -88,6 +88,8 @@ export interface CtxDeps {
   sound?: Sound;
   random?: () => number;
   storedSignIn?: () => string | null;
+  /** The page's one queue of events waiting for the deploy's tracker (D-194). */
+  events?: PageEvents;
 }
 
 /** `store` is the signed-out copy; each signed-in person's copy is `storeFor(userId)`. */
@@ -106,6 +108,13 @@ export function makeCtx(store: Store, deps: CtxDeps = {}): Ctx {
   const rules = new RuleKeeper(storage, cloud, deps.rules ?? null);
   const signedInHere = deps.storedSignIn ?? storedSignIn(storage);
   const classes = new ClassKeeper(storage, cloud, () => void device.renew());
+  const events = deps.events ?? pageEvents();
+  // Each change of the person shown (a sign-in, a sign-out, another person), counted so that an event which waited for
+  // the tracker is sent only while the person it was asked for is still the one shown (D-194, D-195).
+  let changes = 0;
+  cloud.on((e) => {
+    if (e === 'person') changes += 1;
+  });
   const ctx: Ctx = {
     storedSignIn: signedInHere,
     rules,
@@ -122,14 +131,22 @@ export function makeCtx(store: Store, deps: CtxDeps = {}): Ctx {
     update: (change) => cloud.store().update(change),
     unreadable: loaded.unreadable,
     trackOnce: (event, name, props) => {
-      // The tracked list is checked as stored now, so another tab's send of the same event counts.
-      let fresh = false;
-      cloud.store().update((p) => {
-        const next = markTracked(p, event);
-        fresh = next !== null;
-        return next;
+      // Marked as tracked only when a tracker is there to take it (D-194), in the copy of the person shown when it was
+      // asked for. If the person shown changed while it waited (a sign-in, a sign-out, another person, also the same
+      // person signing in again), it is sent for nobody and marked in no copy (D-195). The tracked list is checked as
+      // stored at sending time, so another tab's send of the same event counts.
+      const copy = cloud.store();
+      const asked = changes;
+      events.send(event, name, props, () => {
+        if (changes !== asked) return false;
+        let fresh = false;
+        copy.update((p) => {
+          const next = markTracked(p, event);
+          fresh = next !== null;
+          return next;
+        });
+        return fresh;
       });
-      if (fresh) track(name, props);
     },
     afterSolve: (levelId) => {
       const level = levelById(levelId);

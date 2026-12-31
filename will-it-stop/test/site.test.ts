@@ -40,7 +40,7 @@ describe('the platform layout rules on the built page', () => {
     expect(html).toMatch(/<title>Will It Stop\?<\/title>/);
     expect(html).toMatch(/<link rel="icon" href="data:image\/svg\+xml,/);
     expect(html).toContain('<header class="top-bar"><h1>Will it stop?</h1>');
-    expect(html).toContain('<p class="intro">Read the little program. Bet whether it ever stops.</p>');
+    expect(html).toContain('<p class="intro">Read the little program. Bet whether it ever stops. <a href="#/about" class="intro-about">What is this?</a></p>');
     expect(html).toMatch(/<link rel="stylesheet"[^>]*assets\/index-[^>]+\.css">/);
   });
 
@@ -132,10 +132,9 @@ describe('AC-22 ready to deploy', () => {
     const job = ci.slice(start, end);
     expect(job).toMatch(/working-directory: will-it-stop/);
     for (const step of ['npm ci', 'npm run lint', 'npm run typecheck', 'npm run coverage', 'npm run build', 'npm run e2e']) expect(job, step).toContain(`run: ${step}`);
-    expect(job).toMatch(/services:\n\s+postgres:\n\s+image: [^\n]*postgres:17/);
-    expect(job).toMatch(/- 55437:5432/);
+    expect(job).toMatch(/uses: \.\/\.github\/actions\/postgres\n\s+with:\n\s+port: 55437\n/);
     expect(job).toMatch(/WIS_PG_URL: postgres:\/\/postgres:race@127\.0\.0\.1:55437\/postgres/);
-    expect(ci.match(/- 55437:5432/g)).toHaveLength(1);
+    expect(ci.match(/port: 55437\n/g)).toHaveLength(1);
     expect(read('test/schema-race.test.ts')).toMatch(/it\.runIf\(IN_CI\)\('WIS_PG_URL is set/);
   });
 

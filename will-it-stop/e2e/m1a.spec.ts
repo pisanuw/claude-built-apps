@@ -38,7 +38,10 @@ for (const [width, height] of [
     await page.setViewportSize({ width, height });
     await open(page);
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Will it stop?');
-    await expect(page.locator('.intro')).toHaveText('Read the little program. Bet whether it ever stops.');
+    // CR-11 (AC-53): the line keeps its two sentences and adds the link to the About page; AC-6 still holds.
+    await expect(page.locator('.intro')).toHaveText('Read the little program. Bet whether it ever stops. What is this?');
+    await expect(page.locator('.intro a')).toHaveAttribute('href', '#/about');
+    await expect(page.locator('header .menu a')).toHaveCount(7);
     await expect(page.locator('.program li')).toHaveText(['Start: red 13.', 'Stop when red is even.', 'Otherwise: take 4 from red.']);
     for (const sel of ['h1', '.intro', '.card', '.sides button[data-side="stops"]', '.sides button[data-side="forever"]']) expect(await inViewport(page, sel), sel).toBe(true);
     await expect(page.locator('dialog, [role="dialog"]')).toHaveCount(0);

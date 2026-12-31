@@ -126,6 +126,10 @@ test('AC-15 (CR-6, R1a.2-1): with storage readable but not writable, the page ke
 
 test('AC-15 (CR-6, R1a.2-2): progress removed in another tab is never written back', async ({ context, page }, info) => {
   const touch = isPhone(info.project.name);
+  // a tracker in every tab, as the deploy adds: an event is marked as sent only when a tracker took it (D-194)
+  await context.addInitScript(() => {
+    (window as unknown as { hintwise: unknown }).hintwise = { track: () => undefined };
+  });
   await page.goto('/#/level/w1-01');
   await setOptimum(page, 'w1-01', touch);
   await page.getByRole('button', { name: 'Set it' }).click();
