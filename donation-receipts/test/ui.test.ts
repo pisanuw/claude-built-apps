@@ -89,6 +89,38 @@ describe('ui', () => {
     expect(root.querySelector('.abn-note')?.textContent).toBe('');
   });
 
+  it('receipts a $1.40 gift from a one-column bank file, with counts of one in the singular', async () => {
+    const app = mount(root, NOW, store);
+    type(root.querySelector('input[name="name"]')!, 'Wattle Creek Community Garden Inc.');
+    type(root.querySelector('input[name="abn"]')!, '51824753556');
+    expect(root.textContent).toContain('Gifts made since 1 July 2024 have no $2 minimum.');
+    click(root, '[data-tab="import"]');
+    chooseFile(root.querySelector('#file') as HTMLInputElement, textFile('Date,Amount,Description\n05/07/2026,1.40,ROUND UP S ALVAREZ\nTotal,1.40,', 'bank.csv'));
+    await flush();
+    expect(root.textContent).toContain('1 gift, $1.40. Skipped: 1 heading, total or row without a date.');
+    click(root, '#do-import');
+    expect(root.querySelector('.status')?.textContent).toBe('Imported 1 gift.');
+    byText(byText(root, 'tr', 'ALVAREZ'), 'button', 'New donor “Round Up S Alvarez”').click();
+    expect(activeOrg(app.data).donors.map((d) => d.name)).toEqual(['Round Up S Alvarez']);
+    byText(root, 'button', 'Issue a receipt for 1 ready gift').click();
+    expect(root.querySelector('#issue')?.textContent).toBe('Issue 1 receipt');
+    click(root, '#issue');
+    expect(root.querySelector('.status')?.textContent).toBe('Issued 1 receipt: R00001.');
+    byText(root, 'button', 'Download the new receipt as a PDF').click();
+    expect(downloads).toContain('receipts-R00001-to-R00001.pdf');
+    byText(root.querySelector('[data-receipt="R00001"]') as HTMLElement, 'button', 'View').click();
+    const receipt = root.querySelector('#preview .doc')?.textContent ?? '';
+    expect(receipt).toContain('Receipt for a tax deductible gift');
+    expect(receipt).toContain('This gift is tax deductible.');
+    expect(receipt).not.toContain('$2');
+    click(root, '[data-tab="statements"]');
+    expect(root.textContent).toContain('1 donor gave $1.40 in 2026-27.');
+    byText(root, 'button', 'Download the statement (PDF)').click();
+    expect(downloads).toContain('statements-2026-27.pdf');
+    byText(byText(root, 'tr', 'Round Up S Alvarez'), 'button', 'View').click();
+    expect(root.querySelector('#preview')?.textContent).toContain('Your gifts in this period total $1.40 and are tax deductible.');
+  });
+
   it('runs the example from import to statements', async () => {
     const app = mount(root, NOW, store);
     click(root, '#example');
@@ -101,7 +133,8 @@ describe('ui', () => {
     expect(root.textContent).toContain('29 gifts');
     select(root, 'select[name="account"]', 'Donations');
     select(root, 'select[name="moneyIn"]', 'debit');
-    expect(root.textContent).toContain('1 gifts, $50.00');
+    expect(root.textContent).toContain('1 gift, $50.00');
+    expect(root.querySelector('#do-import')?.textContent).toBe('Import 1 gift');
     select(root, 'select[name="moneyIn"]', 'credit');
     select(root, 'select[name="dayFirst"]', 'month');
     select(root, 'select[name="dayFirst"]', 'day');
@@ -175,7 +208,8 @@ describe('ui', () => {
     expect(root.querySelector('[data-receipt="RCP-00101"]')?.className).toBe('void');
     expect(root.querySelector('[data-tab="receipts"]')?.textContent).toBe('Receipts (1)');
     click(root, '#issue');
-    expect(root.querySelector('.status')?.textContent).toContain('RCP-00127');
+    expect(root.querySelector('.status')?.textContent).toBe('Issued 1 receipt: RCP-00127.');
+    expect(byText(root, 'button', 'Download the new receipt as a PDF')).toBeTruthy();
 
     // Statements.
     click(root, '[data-tab="statements"]');
@@ -329,7 +363,7 @@ describe('ui', () => {
     chooseFile(root.querySelector('#file') as HTMLInputElement, textFile('Date,Amount,Payee\n01/07/2026,25,S Lee', 'drop.csv'));
     await flush();
     click(root, '#do-import');
-    expect(root.querySelector('.status')?.textContent).toBe('Imported 0 gifts; 1 were already here and were skipped.');
+    expect(root.querySelector('.status')?.textContent).toBe('Imported 0 gifts; 1 was already here and was skipped.');
 
     // Receipts and statements before the organisation is set up.
     const giftRow = root.querySelector('tbody tr') as HTMLElement;

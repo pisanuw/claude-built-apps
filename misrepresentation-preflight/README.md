@@ -71,8 +71,9 @@ review.
   re-check log is stored in your browser too.
 - robots.txt is respected for ordinary pages. Your contact and policy pages
   are read even if robots.txt asks search engines to skip them, because you
-  confirmed the store is yours and those are the pages reviewers read. The
-  report lists them.
+  confirmed the store is yours (or that you have the owner's permission) and
+  those are the pages reviewers read. The report lists them. The sample store
+  needs no confirmation, and its report says so.
 
 ## What it cannot tell you
 
@@ -83,6 +84,8 @@ review.
 - It reads each page as your store's server sends it, without running
   scripts. Text that an app adds after the page loads (some announcement bars,
   review widgets, chat popups) is not seen.
+- A page that is very large or deeply nested is read only up to a limit
+  (`src/core/limits.ts`), and the report says so.
 - It reads wording with patterns, not understanding. "Ships in 3-5 days" is
   read correctly; an unusual sentence may be missed or misread. Check each
   finding against the page before you change anything.

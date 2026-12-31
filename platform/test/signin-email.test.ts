@@ -20,10 +20,13 @@ import {
   signInEmail,
   signupEmail,
   SIGN_IN_FROM,
+  STUDIO_LABEL,
+  STUDIO_URL,
   SUPPORT_EMAIL,
 } from '../src/signin/email.ts';
 import type { EmailMessage } from '../src/signin/resend.ts';
 import mainEmails from './fixtures/sign-in-emails-main.json';
+import { MORE_APPS_NEW, MORE_APPS_OLD, withOldMoreAppsLink } from './hook-matrix.ts';
 
 const NOW = new Date('2026-11-10T12:00:00Z');
 const counts = (over: Partial<AlertCounts> = {}): AlertCounts => ({ ip_addresses_1h: 1, browser_addresses_1h: 1, email_requests_1h: 1, ip_challenge_failures_1h: 0, sent_1h: 1, alerts: {}, ...over });
@@ -129,15 +132,17 @@ describe('the sign-in email', () => {
     expect(PREHEADER_STYLE).toContain('display:none');
     expect(signInEmail('ann@example.com', link, 'Paste Md').html).not.toContain(PREHEADER_STYLE);
   });
-  it('leaves the link-only email and the hook\'s magic link byte for byte as on main before the code (22 Nov 2026)', () => {
+  it('leaves the link-only email and the hook\'s magic link byte for byte as on main before the code (22 Nov 2026), but for the More apps link', () => {
     // test/fixtures/sign-in-emails-main.json: these same calls rendered by main's email.ts at 4864b8a.
     // Its codeEmail and reauthenticationEmail entries went with those emails on 22 Nov 2026: no email
     // carries Auth's code any more (test/fixtures/hook-plans-main.json pins every hook email).
+    // The More apps link moved to hintwise.org on 10 Dec 2026; withOldMoreAppsLink puts the old one
+    // back (and throws unless the new one is there exactly once), so every other byte is still main's.
     const look = { optOutUrl: 'https://auth.hintwise.org/functions/v1/email-optout?t=v1.abc.sig', logoUrl: 'https://auth.hintwise.org/storage/v1/object/public/brand/hintwise-wordmark-email@2x.png' };
     const href = 'https://pluck-lab.hintwise.org/app?token_hash=hashed-1&type=email&email_hint=a***%40example.com';
-    expect(signInEmail('Ann+news@Example.com', href, 'Pluck Lab', undefined, look)).toEqual(mainEmails.signInLinkOnly);
-    expect(signInEmail('ann@example.com', href, null)).toEqual(mainEmails.signInLinkOnlyPlain);
-    expect(signInEmail('ann@example.com', 'https://ref.supabase.co/auth/v1/verify?token=t&type=magiclink', null, 'wcv.example.org', look)).toEqual(mainEmails.hookMagicLink);
+    expect(withOldMoreAppsLink(signInEmail('Ann+news@Example.com', href, 'Pluck Lab', undefined, look))).toEqual(mainEmails.signInLinkOnly);
+    expect(withOldMoreAppsLink(signInEmail('ann@example.com', href, null))).toEqual(mainEmails.signInLinkOnlyPlain);
+    expect(withOldMoreAppsLink(signInEmail('ann@example.com', 'https://ref.supabase.co/auth/v1/verify?token=t&type=magiclink', null, 'wcv.example.org', look))).toEqual(mainEmails.hookMagicLink);
     expect(Object.keys(mainEmails)).toEqual(['signInLinkOnly', 'signInLinkOnlyPlain', 'hookMagicLink']);
   });
   it('sends the link alone without a code', () => {
@@ -252,7 +257,7 @@ describe('the footer', () => {
     expect(lines).toHaveLength(4);
     expect(lines[0]).toContain(why);
     expect(lines[1]).toBe('Questions or trouble signing in? support@hintwise.org (or just reply).');
-    expect(lines[2]).toBe('HintWise builds tools for small businesses, startups and educators. More apps: https://studio.hintwise.org/');
+    expect(lines[2]).toBe('HintWise builds tools for small businesses, startups and educators. More apps: https://hintwise.org/');
     expect(lines[3]).toBe(`Stop all email from HintWise (sign-in links too): ${STOP}`);
     const foot = m.html.slice(m.html.indexOf('<hr'));
     const at = (needle: string) => foot.indexOf(needle);
@@ -261,10 +266,36 @@ describe('the footer', () => {
     expect(at('Questions or trouble signing in?')).toBeLessThan(at('HintWise builds tools'));
     expect(at('HintWise builds tools')).toBeLessThan(at('Stop all email from HintWise</a> (sign-in links too)'));
     expect(foot).toContain('<a class="hw-link" href="mailto:support@hintwise.org"');
-    expect(foot).toContain('<a class="hw-link" href="https://studio.hintwise.org/" style="color:#312E81;text-decoration:underline">studio.hintwise.org</a>');
+    expect(foot).toContain('<a class="hw-link" href="https://hintwise.org/" style="color:#312E81;text-decoration:underline">hintwise.org</a>');
+    expect(m.text + m.html).not.toContain('studio.hintwise.org');
     expect(foot).toContain(`<a class="hw-link" href="${escapeHtml(STOP)}"`);
     expect(m.reply_to).toBe(SUPPORT_EMAIL);
     expect(m.from).toBe(SIGN_IN_FROM);
+  });
+  it('links More apps to hintwise.org, named by its host, as the sites\' footer does since 7 Dec 2026', () => {
+    expect(STUDIO_URL).toBe('https://hintwise.org/');
+    expect(STUDIO_LABEL).toBe(new URL(STUDIO_URL).hostname);
+    // Both footer forms, with and without an opt-out link or an app's own stop line.
+    for (const opts of [{}, { appStop: { label: 'Stop Pluck Lab email', url: 'https://pluck-lab.hintwise.org/stop' } }]) {
+      for (const optOut of [null, 'https://auth.hintwise.org/functions/v1/email-optout?t=v1.abc.sig']) {
+        const text = footerText('Why.', optOut, opts).join('\n');
+        const html = footerHtml('Why.', optOut, opts);
+        expect(text.split(MORE_APPS_NEW.text)).toHaveLength(2);
+        expect(html.split(MORE_APPS_NEW.html)).toHaveLength(2);
+        expect(text + html).not.toContain(MORE_APPS_OLD.text);
+        expect(text + html).not.toContain('studio.hintwise.org');
+      }
+    }
+  });
+  it('puts the old More apps link back only where the new one is, exactly once', () => {
+    const m = signInEmail('ann@example.com', 'https://pluck-lab.hintwise.org/', 'Pluck Lab');
+    const old = withOldMoreAppsLink(m);
+    expect(old.text).toContain(MORE_APPS_OLD.text);
+    expect(old.html).toContain(MORE_APPS_OLD.html);
+    expect(old.text.replace(MORE_APPS_OLD.text, MORE_APPS_NEW.text)).toBe(m.text);
+    expect(() => withOldMoreAppsLink(old)).toThrow(/once/);
+    expect(() => withOldMoreAppsLink({ text: m.text + m.text, html: m.html })).toThrow(/2 time/);
+    expect(() => withOldMoreAppsLink({ text: 'no footer', html: m.html })).toThrow(/0 time/);
   });
   it('names support instead of a link when there is no opt-out link', () => {
     expect(footerText('Why.', null)[3]).toBe('To stop all email from HintWise (sign-in links too), write to support@hintwise.org.');

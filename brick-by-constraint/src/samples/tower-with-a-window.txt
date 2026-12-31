@@ -1,0 +1,41 @@
+# Tower with a window: a hollow tower with an opening in its south wall.
+layer 0
+3333
+3..3
+3..3
+3333
+layer 1
+3333
+3..3
+3..3
+3333
+layer 2
+3333
+3..3
+3..3
+3333
+layer 3
+3333
+3..3
+3..3
+3..3
+layer 4
+3333
+3..3
+3..3
+3..3
+layer 5
+3333
+3..3
+3..3
+3333
+layer 6
+3333
+3..3
+3..3
+3333
+layer 7
+3333
+3..3
+3..3
+3333

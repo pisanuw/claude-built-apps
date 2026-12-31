@@ -1,4 +1,5 @@
-import { parse, type HTMLElement } from 'node-html-parser';
+import { parse, TextNode, type HTMLElement, type Node } from 'node-html-parser';
+import { cutPage, readWithout } from './limits';
 
 /**
  * A page as the checker reads it: the HTML the store's server sends, with no
@@ -13,6 +14,9 @@ export interface Doc {
   /** Footer text only (empty when the page has no footer element). */
   footerLines: string[];
   title: string;
+  /** The HTML that was read: the page, or its first part when it was past a limit (limits.ts). */
+  html: string;
+  cut: boolean;
 }
 
 const ENTITIES: Record<string, string> = {
@@ -37,17 +41,21 @@ function textLines(el: HTMLElement): string[] {
     .filter(Boolean);
 }
 
-export function readPage(html: string): Doc {
+export function readPage(page: string): Doc {
+  const { html, cut } = cutPage(page);
   const root = parse(html, { comment: false });
-  const textRoot = parse(html, { comment: false });
-  for (const el of textRoot.querySelectorAll('head, script, style, noscript, template, svg, select')) el.remove();
-  const footer = textRoot.querySelector('footer');
+  const { lines, footerLines } = readWithout(root, 'head, script, style, noscript, template, svg, select', () => {
+    const footer = root.querySelector('footer');
+    return { lines: textLines(root), footerLines: footer ? textLines(footer) : [] };
+  });
   const titleEl = root.querySelector('title');
   return {
     root,
-    lines: textLines(textRoot),
-    footerLines: footer ? textLines(footer) : [],
+    lines,
+    footerLines,
     title: titleEl ? decodeEntities(titleEl.text).replace(/\s+/g, ' ').trim() : '',
+    html,
+    cut,
   };
 }
 
@@ -103,4 +111,61 @@ export function meta(root: HTMLElement, key: string): string | undefined {
   const el = root.querySelector(`meta[property="${key}"]`) ?? root.querySelector(`meta[name="${key}"]`);
   const v = el?.getAttribute('content');
   return v ? decodeEntities(v).trim() : undefined;
+}
+
+/**
+ * True when the words stand in this order with no ">" between them, each at
+ * least one character after the last: /first[^>]+second[^>]+third/i. Each part
+ * of the page is looked at once, which that pattern does not do. Words are
+ * given in lower case.
+ */
+export function inOneTag(html: string, first: string, ...rest: string[]): boolean {
+  return html
+    .toLowerCase()
+    .split('>')
+    .some((part) => {
+      let at = part.indexOf(first);
+      let end = at + first.length;
+      for (const word of rest) {
+        if (at === -1) return false;
+        at = part.indexOf(word, end + 1);
+        end = at + word.length;
+      }
+      return at !== -1;
+    });
+}
+
+/**
+ * For each of the given elements, the first match inside it (what its own
+ * querySelector would find), from one search of the page.
+ */
+export function firstInside(root: HTMLElement, elements: HTMLElement[], selector: string): Map<Node, HTMLElement> {
+  const wanted = new Set<Node>(elements);
+  const found = new Map<Node, HTMLElement>();
+  if (!wanted.size) return found;
+  for (const match of root.querySelectorAll(selector)) {
+    // An element that has its match got it for everything around it too.
+    for (let el: Node | null = match.parentNode; el && !found.has(el); el = el.parentNode) if (wanted.has(el)) found.set(el, match);
+  }
+  return found;
+}
+
+/** More text than any label, price or name on a page has. */
+const MAX_LABEL = 5_000;
+
+/**
+ * An element's text (its .text), or the start of it when it is longer than a
+ * label can be.
+ */
+export function labelText(el: HTMLElement): string {
+  let text = '';
+  const todo: Node[] = [el];
+  for (let node = todo.pop(); node && text.length < MAX_LABEL; node = todo.pop()) {
+    if (node.nodeType === 3) {
+      const raw = node.rawText;
+      text += (raw.length > MAX_LABEL ? new TextNode(raw.slice(0, MAX_LABEL), node.parentNode) : node).text;
+    } else if (/^br$/i.test(node.rawTagName)) text += '\n';
+    else for (let i = node.childNodes.length - 1; i >= 0; i--) todo.push(node.childNodes[i]);
+  }
+  return text;
 }

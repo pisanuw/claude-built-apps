@@ -1,0 +1,11 @@
+/* The About page (about.html), on the app's colours (src/ui/styles.css). */
+.about-page { max-width: 760px; }
+.about-home { margin: 0; font-weight: 600; }
+.about-page a { color: var(--accent); }
+main.about h1 { font-size: 1.9rem; margin: 8px 0 12px; letter-spacing: -0.01em; }
+main.about h2 { font-size: 1.3rem; margin: 28px 0 8px; }
+main.about h3 { font-size: 1.05rem; margin: 18px 0 6px; }
+main.about .lead { font-size: 1.08rem; }
+main.about li { margin: 4px 0; }
+.about-foot { padding: 16px 0 8px; }
+.about-foot a { display: inline-block; padding: 8px 0; }

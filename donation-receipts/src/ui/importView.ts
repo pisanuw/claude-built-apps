@@ -4,7 +4,7 @@ import { formatMoney } from '../core/money';
 import { parseCsv, type Rows } from '../core/table';
 import { readXlsx } from '../core/xlsx';
 import type { Ctx } from './ctx';
-import { field, h } from './dom';
+import { count, field, h } from './dom';
 
 /** Read a chosen file into rows: .xlsx through the built-in reader, anything else as CSV text. */
 export async function readFile(file: File): Promise<Rows> {
@@ -96,7 +96,7 @@ function mappingForm(ctx: Ctx): HTMLElement {
   const skipped = [
     ex.moneyOut ? `${ex.moneyOut} money out or blank` : '',
     ex.otherAccount ? `${ex.otherAccount} from other accounts` : '',
-    ex.noDate ? `${ex.noDate} headings, totals or rows without a date` : '',
+    ex.noDate ? `${ex.noDate} ${ex.noDate === 1 ? 'heading, total or row' : 'headings, totals or rows'} without a date` : '',
   ].filter(Boolean);
 
   return h(
@@ -158,7 +158,7 @@ function mappingForm(ctx: Ctx): HTMLElement {
     h(
       'p',
       { class: 'found' },
-      h('strong', {}, `${ex.lines.length} gifts, ${formatMoney(total)}.`),
+      h('strong', {}, `${count(ex.lines.length, 'gift')}, ${formatMoney(total)}.`),
       skipped.length ? ` Skipped: ${skipped.join('; ')}.` : '',
     ),
     ex.lines.length
@@ -205,11 +205,11 @@ function mappingForm(ctx: Ctx): HTMLElement {
             ctx.go('gifts');
             ctx.flash(
               `Imported ${added.length} gift${added.length === 1 ? '' : 's'}` +
-                (duplicates ? `; ${duplicates} were already here and were skipped.` : '.'),
+                (duplicates ? `; ${duplicates} ${duplicates === 1 ? 'was already here and was' : 'were already here and were'} skipped.` : '.'),
             );
           },
         },
-        `Import ${ex.lines.length} gifts`,
+        `Import ${count(ex.lines.length, 'gift')}`,
       ),
       h(
         'button',

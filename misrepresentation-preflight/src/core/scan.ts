@@ -36,6 +36,8 @@ export interface ScanOptions {
   /** Pause between page loads in each lane, to be gentle on the store. */
   delayMs?: number;
   onProgress?: (p: Progress) => void;
+  /** The made-up sample store: the result says so, so the report claims no confirmation. */
+  sample?: boolean;
 }
 
 export class ScanError extends Error {
@@ -90,6 +92,7 @@ export async function scanStore(opts: ScanOptions): Promise<ScanResult> {
     errors,
     skippedByRobots,
     readDespiteRobots,
+    ...(opts.sample ? { sample: true as const } : {}),
     feed: opts.feed ? { items: opts.feed.items.length, format: opts.feed.format, warnings: opts.feed.warnings } : undefined,
     findings: runChecks({ pages, errors, feed: opts.feed, settings: opts.settings }),
   });

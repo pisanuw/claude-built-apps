@@ -1,0 +1,692 @@
+/*
+ * Share-a-Deck's styles. Colours are tokens: light on :root, dark twice with the same values, for the switch and for
+ * the device setting (platform/src/theme/README.md); both dark blocks are for screens only, so print uses the light set.
+ * test/theme.test.ts checks the contrast of each pair in both themes.
+ */
+:root {
+  color-scheme: light;
+  --bg: #f7f5ef;
+  --surface: #ffffff;
+  --text: #1c1b29;
+  --muted: #4b4a5c;
+  --border: #d9d5c8;
+  --field-border: #6d6b7d;
+  --accent: #3b2f99;
+  --on-accent: #ffffff;
+  --correct: #17663a;
+  --on-correct: #ffffff;
+  --pass: #9a3412;
+  --on-pass: #ffffff;
+  --card: #fff4d6;
+  --on-card: #1c1b29;
+  --card-ocean: #d9eefc;
+  --on-card-ocean: #0b2a42;
+  --card-meadow: #e3f5d9;
+  --on-card-meadow: #163312;
+  --card-midnight: #1f2a4d;
+  --on-card-midnight: #f4f1ff;
+  --focus: #3b2f99;
+  /* The print sheet is black on white in every theme (AC-43); these two are not redefined for dark. */
+  --print-ink: #000000;
+  --print-paper: #ffffff;
+  /* AC-80: the sign-in buttons' colours, Google's light values here and its dark values in the dark blocks. */
+  --signin-bg: #FFFFFF;
+  --signin-hover: #F8F9FA;
+  --signin-stroke: #747775;
+  --signin-text: #1F1F1F;
+  --signin-glyph: #64748B;
+  --signin-focus: #0B57D0;
+  --signin-hint: #444746;
+  --signin-error: #B3261E;
+  --signin-link: #0B57D0;
+}
+@media screen {
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #14131c;
+    --surface: #1e1d2a;
+    --text: #eeecf6;
+    --muted: #b8b6c8;
+    --border: #3a3850;
+    --field-border: #8d8aa6;
+    --accent: #b4adff;
+    --on-accent: #14131c;
+    --correct: #6fdc9b;
+    --on-correct: #0b1f13;
+    --pass: #ffab85;
+    --on-pass: #2a1005;
+    --card: #2b2840;
+    --on-card: #fff7e0;
+    --card-ocean: #0f2e47;
+    --on-card-ocean: #e3f3ff;
+    --card-meadow: #183320;
+    --on-card-meadow: #e8fbe0;
+    --card-midnight: #0b0e22;
+    --on-card-midnight: #f4f1ff;
+    --focus: #b4adff;
+    --signin-bg: #131314;
+    --signin-hover: #1F1F21;
+    --signin-stroke: #8E918F;
+    --signin-text: #E3E3E3;
+    --signin-glyph: #C4C7C5;
+    --signin-focus: #A8C7FA;
+    --signin-hint: #C4C7C5;
+    --signin-error: #F2B8B5;
+    --signin-link: #A8C7FA;
+  }
+}
+@media screen and (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #14131c;
+    --surface: #1e1d2a;
+    --text: #eeecf6;
+    --muted: #b8b6c8;
+    --border: #3a3850;
+    --field-border: #8d8aa6;
+    --accent: #b4adff;
+    --on-accent: #14131c;
+    --correct: #6fdc9b;
+    --on-correct: #0b1f13;
+    --pass: #ffab85;
+    --on-pass: #2a1005;
+    --card: #2b2840;
+    --on-card: #fff7e0;
+    --card-ocean: #0f2e47;
+    --on-card-ocean: #e3f3ff;
+    --card-meadow: #183320;
+    --on-card-meadow: #e8fbe0;
+    --card-midnight: #0b0e22;
+    --on-card-midnight: #f4f1ff;
+    --focus: #b4adff;
+    --signin-bg: #131314;
+    --signin-hover: #1F1F21;
+    --signin-stroke: #8E918F;
+    --signin-text: #E3E3E3;
+    --signin-glyph: #C4C7C5;
+    --signin-focus: #A8C7FA;
+    --signin-hint: #C4C7C5;
+    --signin-error: #F2B8B5;
+    --signin-link: #A8C7FA;
+  }
+}
+@media print {
+  hw-theme-toggle { display: none !important; }
+  .signin-slot { display: none !important; }
+  /* AC-43: on the print route only the sheet goes on paper: no top bar, controls or the deploy's footer. */
+  html.sad-print-route, html.sad-print-route body { background: var(--print-paper); }
+  html.sad-print-route .top-bar,
+  html.sad-print-route body > :not(#app),
+  html.sad-print-route .print-controls { display: none !important; }
+  html.sad-print-route #app { min-height: 0; display: block; }
+  html.sad-print-route main { max-width: none; padding: 0; margin: 0; }
+  .sheet-scroll { overflow: visible !important; border: none !important; background: none !important; }
+  /* The word list flows over sheets: its margin is the named page's, so every sheet keeps 10 mm (R3.1-4). */
+  /* ... and its width is the named page's content area, so it prints at its own size, not shrunk to fit (R3.2-1). */
+  .sheet-list { padding: 0 !important; min-height: 0 !important; width: calc(var(--paper-w) - 20mm) !important; }
+  .sheet { gap: 0 !important; }
+  .sheet-page, .sheet-list { box-shadow: none !important; }
+}
+
+html { background: var(--bg); }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 16px/1.5 system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif;
+}
+#app { min-height: 100vh; display: flex; flex-direction: column; box-sizing: border-box; }
+*, *::before, *::after { box-sizing: border-box; }
+/* The hidden attribute always hides: a class or element rule that sets display (main button's inline-flex) must not
+   undo it (R3.1-1; knowledge, 16 December). */
+[hidden] { display: none !important; }
+
+.top-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 3.5rem;
+  padding: 0.5rem 1rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+}
+.top-bar .brand {
+  margin-right: auto;
+  color: var(--text);
+  font-weight: 700;
+  font-size: 1.2rem;
+  text-decoration: none;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+}
+.top-actions { display: flex; align-items: center; gap: 0.5rem; margin-left: auto; flex: none; }
+.top-bar .hw-signin { flex: none; }
+hw-theme-toggle:not([hidden]) { display: inline-flex; flex: none; width: 44px; height: 44px; }
+
+main {
+  flex: 1;
+  width: 100%;
+  max-width: 48rem;
+  margin: 0 auto;
+  padding: 1rem;
+}
+main:focus { outline: none; }
+h1 { font-size: 1.6rem; line-height: 1.25; margin: 0.5rem 0; overflow-wrap: anywhere; }
+h2 { font-size: 1.25rem; margin: 1.25rem 0 0.5rem; }
+h1:focus { outline: none; }
+p { margin: 0.5rem 0; }
+.muted { color: var(--muted); }
+a { color: var(--accent); }
+
+main button, main .button {
+  font: inherit;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0.5rem 1rem;
+  border-radius: 0.75rem;
+  border: 2px solid var(--accent);
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+}
+main button.primary, main .button.primary { background: var(--accent); color: var(--on-accent); font-weight: 600; }
+main button:focus-visible, main .button:focus-visible, .top-bar a:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.actions { display: flex; flex-wrap: wrap; gap: 0.75rem; margin: 1rem 0; }
+
+/* Home: the starter decks */
+.deck-list { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr)); gap: 0.75rem; }
+main .deck-list button {
+  width: 100%;
+  min-height: 5rem;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  text-align: left;
+  border: 1px solid var(--field-border);
+  background: var(--surface);
+}
+.deck-list .deck-title { font-weight: 600; }
+.deck-list .deck-count { color: var(--muted); font-size: 1rem; }
+
+/* The round */
+.round { display: flex; flex-direction: column; gap: 1rem; }
+.round-status { display: flex; justify-content: space-between; gap: 1rem; font-size: 1.25rem; font-weight: 600; }
+.word-card {
+  position: relative;
+  overflow: hidden;
+  background: var(--card);
+  color: var(--on-card);
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  min-height: 14rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  text-align: center;
+}
+.word-region { max-width: 100%; display: flex; align-items: center; justify-content: center; }
+.word {
+  --word-size: 3rem;
+  font-size: var(--word-size);
+  line-height: 1.15;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+/* AC-27: at least 32, 48 and 72 px for a card of 12 characters or fewer; a longer card is smaller and wraps. */
+.word.size-normal { --word-size: 2rem; }
+.word.size-large { --word-size: 3rem; }
+.word.size-huge { --word-size: 4.5rem; }
+.word.long { font-size: calc(var(--word-size) * 0.7); }
+/* AC-22: the turn is counter-clockwise ("Turned left" is 90). */
+.word[data-turn="90"] { transform: rotate(-90deg); max-width: 13rem; }
+.word[data-turn="180"] { transform: rotate(180deg); }
+.word[data-turn="270"] { transform: rotate(90deg); max-width: 13rem; }
+
+/* AC-31: four card themes; each pair is a token, checked for contrast in both page themes. */
+.word-card[data-card="ocean"] { --card: var(--card-ocean); --on-card: var(--on-card-ocean); }
+.word-card[data-card="meadow"] { --card: var(--card-meadow); --on-card: var(--on-card-meadow); }
+.word-card[data-card="midnight"] { --card: var(--card-midnight); --on-card: var(--on-card-midnight); }
+
+/* AC-24, AC-31: the feedback shows its colour, its icon and its word: on the whole card for a tilt, as a band for a button. */
+.feedback {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  padding: 0.25rem 0.75rem;
+  font-size: 1.25rem;
+  font-weight: 700;
+  animation: sad-flash 0.3s ease-out;
+}
+.feedback[hidden] { display: none; }
+.feedback-correct { background: var(--correct); color: var(--on-correct); }
+.feedback-pass { background: var(--pass); color: var(--on-pass); }
+.word-card.fb-full .feedback { bottom: 0; font-size: 3rem; flex-direction: column; }
+.word-card.fb-full .word-region { visibility: hidden; }
+@keyframes sad-flash { from { opacity: 0.3; transform: scale(0.94); } to { opacity: 1; transform: none; } }
+@keyframes sad-pulse { from { transform: scale(1.2); } to { transform: none; } }
+.countdown { animation: sad-pulse 1s ease-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .round *, .round *::before, .round *::after { animation: none !important; transition: none !important; }
+}
+.round.reduce-motion *, .round.reduce-motion *::before, .round.reduce-motion *::after { animation: none !important; transition: none !important; }
+.countdown { font-size: 6rem; font-weight: 800; }
+.answer-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; }
+main .answer-buttons button { min-height: 5rem; font-size: 1.4rem; font-weight: 700; border: none; }
+main .answer-buttons .correct { background: var(--correct); color: var(--on-correct); }
+main .answer-buttons .pass { background: var(--pass); color: var(--on-pass); }
+.results-lists { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: 1rem; }
+.results-lists ul { padding-left: 1.25rem; margin: 0.25rem 0; }
+.count-line { font-size: 1.25rem; font-weight: 600; margin: 0.25rem 0; }
+main .answer-buttons button .icon, .feedback .icon { flex: none; }
+main .answer-buttons button[aria-disabled="true"] { opacity: 0.55; cursor: not-allowed; }
+.passes { font-size: 1rem; align-self: center; }
+.team-turn { font-weight: 600; margin: 0; }
+.tilt-slot:empty { display: none; }
+.score-line { font-size: 1.25rem; font-weight: 600; margin: 0.25rem 0; }
+
+/* Screen-reader text: the live region of the round (AC-30). */
+.visually-hidden {
+  position: absolute !important;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* The setup's options */
+.setup fieldset { border: 1px solid var(--border); border-radius: 0.75rem; margin: 1rem 0; padding: 0.5rem 1rem 0.75rem; min-width: 0; }
+.setup legend { font-weight: 700; padding: 0 0.25rem; }
+.field { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.25rem 0.75rem; margin: 0.5rem 0; }
+.field label { flex: 1 1 8rem; }
+main select, main input[type="text"] {
+  font: inherit;
+  min-height: 44px;
+  padding: 0.25rem 0.5rem;
+  border: 1px solid var(--field-border);
+  border-radius: 0.5rem;
+  background: var(--surface);
+  color: var(--text);
+  max-width: 100%;
+}
+main input[type="text"] { flex: 1 1 10rem; min-width: 0; }
+main select:focus-visible, main input:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.field.check { justify-content: flex-start; }
+.field.check label { flex: 1 1 auto; min-height: 44px; display: inline-flex; align-items: center; }
+main input[type="checkbox"] { width: 1.5rem; height: 1.5rem; margin: 0; accent-color: var(--accent); }
+.tilt-mode { font-weight: 600; }
+
+/* Teams */
+.up-next, .winner { font-size: 1.5rem; }
+/* A team's name of 20 letters with no space wraps instead of scrolling the page (R2.1-8). */
+.up-next, .winner, .team-turn { overflow-wrap: anywhere; }
+.up-next:focus, .winner:focus, .result-reason:focus { outline: none; }
+.scoreboard { border-collapse: collapse; width: 100%; margin: 0.5rem 0 1rem; }
+.scoreboard caption { text-align: left; font-weight: 700; padding-bottom: 0.25rem; }
+.scoreboard th, .scoreboard td { border-bottom: 1px solid var(--border); padding: 0.4rem 0.5rem; text-align: left; overflow-wrap: anywhere; }
+.scoreboard td { text-align: right; }
+
+.notice { font-weight: 600; }
+
+/* ---- Milestone 3 ---- */
+.mode-buttons button { flex: 1 1 14rem; }
+.form-error { color: var(--pass); font-weight: 600; }
+main input[type="number"] {
+  font: inherit;
+  min-height: 44px;
+  width: 6rem;
+  padding: 0.25rem 0.5rem;
+  border: 1px solid var(--field-border);
+  border-radius: 0.5rem;
+  background: var(--surface);
+  color: var(--text);
+}
+main input[aria-invalid="true"] { border-color: var(--pass); border-width: 2px; }
+
+/* The imposter game: one big line and one big button for each screen of the pass round. */
+.pass-to { font-size: 2rem; text-align: center; margin: 2rem 0 1rem; overflow-wrap: anywhere; }
+.player-name { text-align: center; overflow-wrap: anywhere; }
+.imposter .actions { justify-content: center; }
+main button.big { min-height: 4rem; font-size: 1.3rem; padding: 0.75rem 1.5rem; }
+.secret { text-align: center; margin: 1.5rem 0; }
+.secret-label { color: var(--muted); margin: 0; }
+.secret-word { font-size: 2.5rem; font-weight: 800; line-height: 1.2; margin: 0.25rem 0; overflow-wrap: anywhere; }
+.secret-clue { font-size: 1.25rem; overflow-wrap: anywhere; }
+.talk-time { font-size: 2rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.starts { font-size: 1.25rem; font-weight: 600; }
+.reveal-ask { flex-basis: 100%; font-weight: 600; margin: 0; }
+.reveal-imposters { font-size: 1.4rem; font-weight: 600; overflow-wrap: anywhere; }
+.paused-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
+.paused-row .paused { margin: 0; font-weight: 700; }
+
+/* The classroom screen. While a round is on, the page is the stage alone (AC-39). */
+html.sad-stage .top-bar,
+html.sad-stage body > :not(#app) { display: none !important; }
+html.sad-stage #app { min-height: 0; }
+html.sad-stage main { max-width: none; padding: 0; }
+.stage {
+  height: 100vh;
+  height: 100dvh;
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  gap: 0.5rem;
+  padding: 0.75rem 0.5rem;
+  overflow: hidden;
+}
+.stage-top { display: flex; flex-direction: column; gap: 0.25rem; }
+.timer-bar { height: 1rem; border-radius: 0.5rem; background: var(--border); overflow: hidden; }
+.timer-fill { height: 100%; background: var(--accent); width: 100%; }
+.stage-info { display: flex; align-items: baseline; gap: 1.5rem; flex-wrap: wrap; }
+.timer-num { font-size: min(9vh, 6vw); line-height: 1; font-weight: 800; font-variant-numeric: tabular-nums; }
+.stage-team { font-size: max(1rem, min(4.5vh, 3vw)); font-weight: 700; overflow-wrap: anywhere; }
+.stage-paused { font-size: max(1rem, min(4.5vh, 3vw)); font-weight: 700; color: var(--pass); }
+.stage-paused[hidden] { display: none; }
+/* Observation 1 of m6's acceptance: on a phone the screen's own sizes fall below 16 px, so each has a 1rem floor. */
+.stage-score { display: flex; gap: 1.5rem; flex-wrap: wrap; font-size: max(1rem, min(3.5vh, 2.4vw)); font-weight: 600; }
+.stage-teams { display: flex; flex-wrap: wrap; gap: 0.25rem 1.5rem; list-style: none; margin: 0; padding: 0; }
+.stage-teams li { overflow-wrap: anywhere; }
+.stage-teams li.active { text-decoration: underline; text-decoration-thickness: 0.15em; text-underline-offset: 0.2em; }
+.stage-word-box {
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  background: var(--card);
+  color: var(--on-card);
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  /* Little side padding: twelve wide capitals keep 96 px at 1280 px (AC-39). */
+  padding: 0.5rem 0.25rem;
+  text-align: center;
+}
+/* At least 96 px for a word of 12 characters or fewer at 1280 x 720; a longer one starts smaller and wraps. */
+.stage-word { font-size: min(20vh, 11vw); line-height: 1.1; font-weight: 800; max-width: 100%; overflow-wrap: normal; }
+.stage-word.long { font-size: min(10vh, 5.5vw); }
+.stage-word.break { overflow-wrap: anywhere; }
+.stage-word[hidden], .stage-hint[hidden], .stage-hidden[hidden] { display: none; }
+.stage-hint.no-clue { font-style: italic; }
+.stage-hint { font-size: max(1rem, min(5vh, 3vw)); line-height: 1.2; max-width: 100%; overflow-wrap: anywhere; }
+.stage-hidden { font-size: max(1rem, min(6vh, 4vw)); font-weight: 700; }
+.stage-controls { display: flex; flex-wrap: wrap; gap: 0.5rem; justify-content: center; }
+main .stage-controls button, main .stage-controls .button { flex-direction: column; gap: 0; padding: 0.25rem 0.75rem; line-height: 1.2; }
+main .stage-controls .stage-correct { background: var(--correct); color: var(--on-correct); border-color: var(--correct); }
+main .stage-controls .stage-pass { background: var(--pass); color: var(--on-pass); border-color: var(--pass); }
+.stage-controls kbd { font: inherit; font-size: 0.8rem; font-weight: 600; opacity: 0.9; white-space: pre; }
+@media (max-width: 640px) {
+  .stage-controls kbd { font-size: 1rem; }
+}
+.key-list {
+  position: fixed;
+  right: 1rem;
+  bottom: 6rem;
+  max-width: min(30rem, calc(100vw - 2rem));
+  max-height: calc(100vh - 8rem);
+  overflow: auto;
+  background: var(--surface);
+  color: var(--text);
+  border: 2px solid var(--accent);
+  border-radius: 0.75rem;
+  padding: 0.5rem 1rem 1rem;
+}
+.key-list[hidden] { display: none; }
+.key-list dl { display: grid; grid-template-columns: auto 1fr; gap: 0.25rem 1rem; margin: 0 0 0.75rem; }
+.key-list dt { font-weight: 700; white-space: pre; }
+.key-list dd { margin: 0; }
+
+/* The print sheet: drawn at its printed size, so a word that fits on screen fits on paper (AC-42, AC-44). */
+html.sad-print-route main { max-width: 64rem; }
+.print-fields { display: flex; flex-wrap: wrap; gap: 0 1.5rem; }
+.print-fields .field { flex: 0 1 auto; justify-content: flex-start; }
+.sheet-scroll { width: fit-content; max-width: 100%; overflow: auto; border: 1px solid var(--border); border-radius: 0.5rem; background: var(--border); }
+.sheet-scroll:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.sheet { --paper-w: 215.9mm; --paper-h: 279.4mm; display: flex; flex-direction: column; gap: 4mm; width: max-content; color: var(--print-ink); }
+.sheet[data-paper="a4"] { --paper-w: 210mm; --paper-h: 297mm; }
+.sheet-page, .sheet-list {
+  /* A millimetre under the paper's height, so rounding never pushes a page onto a second sheet. */
+  width: var(--paper-w);
+  background: var(--print-paper);
+  color: var(--print-ink);
+  padding: 10mm;
+  break-after: page;
+}
+.sheet-page {
+  height: calc(var(--paper-h) - 1mm);
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: repeat(4, minmax(0, 1fr));
+  overflow: hidden;
+}
+.sheet-list { min-height: calc(var(--paper-h) - 1mm); }
+.sheet-page:last-child, .sheet-list:last-child { break-after: auto; }
+.sheet[data-paper="a4"] .sheet-page { page: sad-a4; }
+.sheet[data-paper="letter"] .sheet-page { page: sad-letter; }
+.sheet[data-paper="a4"] .sheet-list { page: sad-a4-list; }
+.sheet[data-paper="letter"] .sheet-list { page: sad-letter-list; }
+@page sad-a4 { size: A4; margin: 0; }
+@page sad-letter { size: letter; margin: 0; }
+@page sad-a4-list { size: A4; margin: 10mm; }
+@page sad-letter-list { size: letter; margin: 10mm; }
+.print-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: 4mm;
+  text-align: center;
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif;
+}
+.sheet[data-cuts="on"] .print-card { border-right: 0.3mm dotted var(--print-ink); border-bottom: 0.3mm dotted var(--print-ink); }
+.sheet[data-cuts="on"] .print-card:nth-child(3n + 1) { border-left: 0.3mm dotted var(--print-ink); }
+.sheet[data-cuts="on"] .print-card:nth-child(-n + 3) { border-top: 0.3mm dotted var(--print-ink); }
+.print-word {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 28pt;
+  line-height: 1.15;
+  font-weight: 700;
+  overflow-wrap: normal;
+}
+.print-word.break { overflow-wrap: anywhere; word-break: break-all; }
+.print-card .print-clue { flex: none; font-size: 10pt; line-height: 1.2; overflow-wrap: anywhere; }
+.print-list-title { margin: 0 0 6mm; font-size: 16pt; }
+.print-list { columns: 2; column-gap: 12mm; margin: 0; padding-left: 8mm; font-size: 13pt; line-height: 1.5; }
+.print-list li { break-inside: avoid; overflow-wrap: anywhere; }
+.print-list .print-clue { font-size: 10pt; }
+
+
+/* ---- Milestone 4 ---- */
+.home-actions { margin: 0.75rem 0 0.25rem; }
+.small { font-size: 1rem; }
+main textarea, main input[type="password"] {
+  font: inherit;
+  width: 100%;
+  min-height: 44px;
+  padding: 0.5rem;
+  border: 1px solid var(--field-border);
+  border-radius: 0.5rem;
+  background: var(--surface);
+  color: var(--text);
+}
+main input[type="password"] { flex: 1 1 10rem; width: auto; min-width: 0; }
+main textarea:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.maker section, .maker > section { margin: 1.5rem 0; }
+.maker-fields .field select { flex: 0 1 14rem; }
+.maker-progress { display: flex; align-items: center; gap: 0.75rem; }
+.maker-status:empty { display: none; }
+.allowance { font-weight: 600; }
+.key-actions { align-items: center; }
+.key-belongs { flex: 1 1 14rem; margin: 0; }
+.key-msg:empty { display: none; }
+.field-error { color: var(--pass); font-weight: 600; margin: 0.25rem 0; }
+.mark { color: var(--pass); font-weight: 600; margin: 0.25rem 0; flex-basis: 100%; }
+.card-list { list-style: none; padding: 0; margin: 0.5rem 0; counter-reset: card; }
+.card-row { border-bottom: 1px solid var(--border); padding: 0.4rem 0; }
+.card-row.marked { border-left: 4px solid var(--pass); padding-left: 0.5rem; }
+.field.marked input { border-color: var(--pass); border-width: 2px; }
+.card-inputs { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+main .card-inputs input.card-text { flex: 2 1 10rem; }
+main .card-inputs input.card-clue { flex: 3 1 12rem; }
+.add-row { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin: 1rem 0; }
+.add-row label { flex-basis: 100%; }
+.add-row .field-error { flex-basis: 100%; }
+main button[aria-disabled="true"] { opacity: 0.6; cursor: not-allowed; }
+.blocked:empty { display: none; }
+.card-count { font-weight: 600; }
+.undo-note:empty { display: none; }
+.field.stack { flex-direction: column; align-items: stretch; }
+.field.stack label { flex: none; }
+.field.stack input { flex: none; width: 100%; }
+
+/* Milestone 5a: the dialog that asks before an action, My decks, My data, the share panel and a refusal. */
+.dialog {
+  position: fixed;
+  inset: auto 1rem 1rem 1rem;
+  z-index: 20;
+  max-width: 32rem;
+  margin: 0 auto;
+  padding: 1rem;
+  background: var(--surface);
+  color: var(--text);
+  border: 2px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 0 0 100vmax color-mix(in srgb, var(--text) 45%, transparent);
+}
+@media (min-width: 640px) { .dialog { inset: 20vh 1rem auto 1rem; } }
+.dialog h2 { margin-top: 0; font-size: 1.15rem; }
+.dialog input[type='text'] { width: 100%; box-sizing: border-box; font-size: 1rem; min-height: 44px; }
+.check-row { display: flex; align-items: center; gap: 0.5rem; min-height: 44px; }
+.check-row label { flex: 1 1 auto; }
+.check-row input { width: 24px; height: 24px; }
+.saved-decks { list-style: none; padding: 0; display: grid; gap: 1rem; }
+.saved-deck { padding: 0.75rem 1rem; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); overflow-wrap: anywhere; }
+.saved-deck h2 { margin: 0 0 0.25rem; font-size: 1.15rem; }
+.saved-deck .deck-meta, .saved-deck .hidden-reason { margin: 0.25rem 0; }
+.hidden-reason { font-weight: 600; }
+.share-panel { margin: 0.75rem 0; padding: 0.75rem; border: 1px dashed var(--border); border-radius: 12px; }
+.share-link { width: 100%; box-sizing: border-box; font-size: 1rem; min-height: 44px; }
+.refusal ul { padding-left: 1.25rem; }
+.refusal li { margin: 0.25rem 0; overflow-wrap: anywhere; }
+main button.link-button { min-height: 44px; margin-left: 0.5rem; }
+.adults-line { margin-top: 0.5rem; }
+.account-delete { margin-top: 1.5rem; }
+/* Milestone 5b: the shared page's report form, and the admin panel (a wide table scrolls inside its box). */
+.shared-page h1, .shared-gone h1 { overflow-wrap: anywhere; }
+.report-form { margin: 0.75rem 0; padding: 0.75rem; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.report-form fieldset { border: 0; padding: 0; margin: 0 0 0.75rem; min-width: 0; }
+.report-form legend { font-weight: 600; margin-bottom: 0.25rem; }
+.report-form .check-row { min-height: 44px; }
+.report-form .check-row label { flex: 1 1 auto; }
+.report-form textarea { width: 100%; box-sizing: border-box; }
+.admin h2 { margin-top: 1.5rem; }
+.admin-counts { display: grid; grid-template-columns: max-content auto; gap: 0.25rem 1rem; }
+.admin-counts dd { margin: 0; font-weight: 600; }
+.admin-report-list { list-style: none; padding: 0; display: grid; gap: 1rem; }
+.admin-report { padding: 0.75rem 1rem; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); overflow-wrap: anywhere; }
+.admin-report h3 { margin: 0 0 0.25rem; font-size: 1.1rem; }
+.admin-report p { margin: 0.25rem 0; }
+.admin-cards, .admin-report-notes { padding-left: 1.5rem; overflow-wrap: anywhere; }
+.table-wrap { overflow-x: auto; max-width: 100%; }
+.admin-people-table { border-collapse: collapse; min-width: 40rem; }
+.admin-people-table th, .admin-people-table td { text-align: left; padding: 0.4rem 0.6rem; border-bottom: 1px solid var(--border); vertical-align: top; overflow-wrap: anywhere; }
+.badge { font-weight: 600; }
+.admin-terms .field input, .admin-terms .field select { flex: 0 1 16rem; }
+.table-wrap:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+
+/* ---- Milestone 6 ---- */
+/* AC-76: a link that stands alone on its line (not a link inside a sentence) is a 44 px target, as buttons are. */
+.link-row a, .draft-note > a { display: inline-flex; align-items: center; min-height: 44px; }
+/* AC-76: below 640 px the two sign-in buttons are round icons of 44 x 44 px (the template draws them at 40). */
+@media (max-width: 639.98px) {
+  .top-bar .hw-signin-button { height: 44px; border-radius: 22px; }
+  .top-bar .hw-signin-icon { width: 44px; padding: 0 11px; }
+}
+
+/*
+ * AC-90 (CR-3): a phone turned to landscape (a window no taller than 500 px) draws the round's countdown, play screen
+ * and pause alone: no top bar and no footer while they are on show (as the classroom screen does, D-62), the card on
+ * the left at the window's full height, and the heading, the time and score, Correct, Pass and "Turn off tilt" in a
+ * column on the right. A portrait window is unchanged.
+ */
+@media (orientation: landscape) and (max-height: 500px) {
+  html.sad-round .top-bar,
+  html.sad-round body > :not(#app) { display: none !important; }
+  html.sad-round #app { min-height: 0; }
+  html.sad-round main { max-width: none; padding: 0.5rem 1rem; }
+  html.sad-round .round { gap: 0; }
+  html.sad-round .round[data-phase="countdown"] .round-body,
+  html.sad-round .round[data-phase="playing"] .round-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(9.5rem, 34%);
+    grid-template-rows: repeat(4, auto) minmax(0, 1fr);
+    grid-auto-flow: row dense;
+    column-gap: 0.75rem;
+    row-gap: 0.4rem;
+    height: calc(100vh - 1rem);
+    height: calc(100dvh - 1rem);
+    box-sizing: border-box;
+  }
+  html.sad-round .round-body > * { grid-column: 2; margin: 0; min-width: 0; }
+  html.sad-round .round-body > .word-card { grid-column: 1; grid-row: 1 / -1; min-height: 0; padding: 0.5rem; }
+  html.sad-round .round-title { font-size: 1.05rem; line-height: 1.2; }
+  html.sad-round .team-turn { font-size: 1rem; }
+  html.sad-round .round-status { flex-direction: column; gap: 0.1rem; font-size: 1.05rem; }
+  html.sad-round .answer-buttons { grid-template-columns: 1fr; gap: 0.4rem; }
+  html.sad-round main .answer-buttons button { min-height: 44px; height: auto; font-size: 1.15rem; padding: 0.25rem 0.5rem; }
+  html.sad-round main .tilt-slot button { min-height: 44px; width: 100%; padding: 0.25rem 0.5rem; }
+  html.sad-round .countdown { font-size: min(6rem, 45vh); line-height: 1; }
+  html.sad-round .word.size-large { --word-size: min(3rem, 15vh); }
+  html.sad-round .word.size-huge { --word-size: min(4.5rem, 20vh); }
+  html.sad-round .word-card.fb-full .feedback { font-size: min(3rem, 14vh); }
+  html.sad-round .paused { margin: 0.25rem 0; }
+  html.sad-round .round[data-phase="paused"] .actions { margin: 0.5rem 0; }
+}
+
+/*
+ * AC-80: the sign-in buttons and panel take Google's values from the tokens: light (the template's own values) on a
+ * light page, dark (fill #131314, 1px stroke #8E918F, text #E3E3E3; the multicolour G is the same asset) on a dark one.
+ */
+.hw-signin-button { background: var(--signin-bg); border-color: var(--signin-stroke); color: var(--signin-text); }
+.hw-signin-button:hover { background: var(--signin-hover); }
+.hw-signin-button:focus-visible { outline-color: var(--signin-focus); }
+.hw-signin-glyph { color: var(--signin-glyph); }
+.hw-signin-panel { background: var(--surface); color: var(--text); border-color: var(--border); }
+.hw-signin-panel input { background: var(--signin-bg); color: var(--signin-text); border-color: var(--signin-stroke); }
+.hw-signin-hint { color: var(--signin-hint); }
+.hw-signin-error { color: var(--signin-error); }
+.hw-signin-text { color: var(--signin-link); }
+/* AC-76: the sign-in panel's boxes are 44 px targets too (the template draws them at 40). */
+.hw-signin-panel input[type='email'], .hw-signin-panel input.hw-signin-code-input { height: 44px; border-radius: 22px; }
+/* AC-76: the panel's own buttons ("Email me a sign-in code", ...) are the app's, at 16 px and 44 px; only the bar's two
+   sign-in buttons keep Google's 14 px label. */
+.hw-signin-panel .hw-signin-button { font-size: 16px; line-height: 20px; height: 44px; border-radius: 22px; }
+/* AC-77: every control the keyboard reaches shows the same focus ring as the buttons (a link's default ring is 1 px). */
+main a:focus-visible, main input:focus-visible, main select:focus-visible, main textarea:focus-visible, main [tabindex="0"]:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+/* AC-76: a deck's title on My decks is a link to its page, a 44 px target. */
+.saved-deck h2 a { display: inline-flex; align-items: center; min-height: 44px; }
+/* AC-76: "Delete my account" (the sign-in panel's control, shown on My data) has 44 px targets too. */
+.hw-account-delete summary { display: flex; align-items: center; min-height: 44px; cursor: pointer; }
+.hw-account-delete input { font: inherit; min-height: 44px; box-sizing: border-box; padding: 0.25rem 0.5rem; border: 1px solid var(--field-border); border-radius: 0.5rem; background: var(--surface); color: var(--text); max-width: 100%; }

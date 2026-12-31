@@ -46,7 +46,11 @@ export interface Capture {
   pages: string[];
   requests: Request[];
   creator: string;
-  /** True when no request or response in the file carries any cookie header. */
+  /**
+   * True when no request or response in the file carries any cookie: a Chrome
+   * export without the sensitive data, or a visit to a site that set none.
+   * Either way cookie leaks cannot be checked.
+   */
   looksSanitized: boolean;
 }
 

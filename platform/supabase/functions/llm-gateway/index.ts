@@ -33,6 +33,9 @@
  *           stand-in user, so every cap applies to all such visitors as one
  *           person. Answers then carry anonymous: true. Browsers cannot send
  *           the header (it is not in the CORS allow list).
+ * App key only: when the app's row sets llm_apps.app_key_only (shared/0018),
+ *           every call for it without the app key, including check, is
+ *           refused with 403 app; a wrong key is still 401 auth.
  * Credits:  once the free allowance is used up, a call is paid with one of
  *           the person's credits (platform.credits, shared/0008), taken before
  *           the call and given back if it fails; never past the app's caps.
@@ -42,7 +45,7 @@ import { createClient } from 'npm:@supabase/supabase-js@2';
 import { jsonHeaders, preflight, sseHeaders } from '../../../src/gateway/cors.ts';
 import { appSlug, parseBody, validateRequest, type AppRow } from '../../../src/gateway/validate.ts';
 import { allowance, decide, funding, type Limits, type Spend } from '../../../src/gateway/caps.ts';
-import { ANON_HEADER, appKeyMatches } from '../../../src/gateway/anon.ts';
+import { ANON_HEADER, appKeyMatches, appKeyOnlyError, refusesWithoutAppKey } from '../../../src/gateway/anon.ts';
 import { buildAnthropicParams, describeError, errorRow, usageRow, type UsageRow } from '../../../src/gateway/request.ts';
 import { startRelay, streamRecord, type Relay, type StreamOutcome } from '../../../src/gateway/stream.ts';
 
@@ -153,6 +156,10 @@ Deno.serve(async (req: Request): Promise<Response> => {
   const { data: app, error: appError } = await admin.from('llm_apps').select('*').eq('slug', slug.slug).maybeSingle();
   if (appError) return json(origin, 500, { error: 'database', message: appError.message });
   if (!app || !app.enabled) return json(origin, 403, { error: 'app', message: `App "${slug.slug}" is not enabled for the HintWise key.` });
+  // An app-key-only app (shared/0018) answers only its own server: a signed-in
+  // account's direct call, check or not, is refused before anything is read
+  // or recorded for it. In app-key mode the key was already checked above.
+  if (refusesWithoutAppKey(app, anonymous)) return json(origin, 403, appKeyOnlyError(slug.slug));
 
   // Who has used this app (platform.app_users, shared/0009); best effort.
   const { error: seenError } = await admin.rpc('app_seen', { p_app: slug.slug, p_user: user.id });

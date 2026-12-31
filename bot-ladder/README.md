@@ -105,7 +105,8 @@ by email) goes through the HintWise sign-in. While you are signed in, Bot
 Ladder keeps what you save: your display name, your bots and every version,
 your saved replays, your ladder entries and their results, the class ladders
 you teach or joined, and the first and last time you used it (the last time
-updated at most once an hour). No other tracking is added.
+updated at most once an hour). Apart from HintWise's own cookieless visit
+counts, no tracking is added.
 
 It is stored in the HintWise database, which runs on Supabase in the United
 States (US East). A bot's source is private unless you switch **Share source**
@@ -113,7 +114,8 @@ on; in a class ladder, its teacher can read the bots entered there. The
 ladder's runner reads the source of every entered bot, to play its matches.
 Public ladders, with their standings, matches and replays, can be seen by
 anyone. HintWise admins can see every ladder, class ladders too, to remove
-abusive names.
+abusive names. Admins see each player's email address and when they last
+signed in.
 
 ## Delete your data
 

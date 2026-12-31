@@ -9,10 +9,15 @@ const SYMBOLS = '$€£¥₹₺₩₦₱₽';
 const CODES = 'USD|EUR|GBP|AUD|CAD|NZD|INR|TRY|CHF|SEK|NOK|DKK|JPY|ZAR|BRL|MXN|SGD|PLN';
 // Thousands groups first ("1,234.50", "1.234,50", "1 234,50" with a no-break
 // space), then plain numbers ("1234", "79,00").
-const NUMBER = String.raw`\d{1,3}(?:[.,\u00a0\u202f]\d{3})+(?:[.,]\d{1,2})?(?!\d)|\d+(?:[.,]\d{1,2})?(?!\d)`;
+// The {1,8}: no price has more groups of three digits.
+const NUMBER = String.raw`\d{1,3}(?:[.,\u00a0\u202f]\d{3}){1,8}(?:[.,]\d{1,2})?(?!\d)|\d+(?:[.,]\d{1,2})?(?!\d)`;
+// Where a number before its symbol can start: at the first digit of a run, or
+// within its last three (the "234,567" of "1234,567 $"). A start in between
+// never matches, so it is not tried.
+const START = String.raw`(?:(?<!\d)(?=\d)|(?=\d{1,3}(?!\d)))`;
 
 const BEFORE = new RegExp(String.raw`(?:(A\$|C\$|NZ\$|R\$|[${SYMBOLS}])|\b(${CODES})\s?)\s?(${NUMBER})`, 'g');
-const AFTER = new RegExp(String.raw`(${NUMBER})\s?(?:([${SYMBOLS}])|(${CODES})\b|(kr|zł|Kč|lei|Ft)(?![a-z]))`, 'gi');
+const AFTER = new RegExp(String.raw`${START}(${NUMBER})\s?(?:([${SYMBOLS}])|(${CODES})\b|(kr|zł|Kč|lei|Ft)(?![a-z]))`, 'gi');
 
 /** Read "1.234,50", "1,234.50", "79" and "79,00" as numbers. */
 export function parseAmount(s: string): number {
@@ -40,9 +45,12 @@ export function findPrices(text: string): Price[] {
     taken.push([at, at + m[0].length]);
     found.push({ amount: parseAmount(m[3]), currency: canonicalCurrency(m[1] ?? m[2] ?? ''), raw: m[0].trim(), at });
   }
+  // Both lists are in the order of the text, so one walk along `taken` is enough.
+  let next = 0;
   for (const m of text.matchAll(AFTER)) {
     const at = m.index ?? 0;
-    if (taken.some(([a, b]) => at < b && at + m[0].length > a)) continue;
+    while (next < taken.length && taken[next][1] <= at) next++;
+    if (next < taken.length && taken[next][0] < at + m[0].length) continue;
     found.push({ amount: parseAmount(m[1]), currency: canonicalCurrency(m[2] ?? m[3] ?? m[4] ?? ''), raw: m[0].trim(), at });
   }
   return found

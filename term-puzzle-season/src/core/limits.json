@@ -1,0 +1,82 @@
+{
+  "groupNameMax": 60,
+  "zoneMax": 64,
+  "groupsPerUserMax": 10,
+  "groupsJoinedMax": 20,
+  "maxPlayersDefault": 100,
+  "maxPlayersMax": 200,
+  "retentionDaysDefault": 30,
+  "nicknameMin": 2,
+  "nicknameMax": 20,
+  "joinFailuresMax": 10,
+  "joinFailureWindowMinutes": 10,
+  "wrongAnswersMax": 5,
+  "wrongAnswerWindowMinutes": 10,
+  "answerMaxChars": 1000,
+  "warmUpDays": 14,
+  "poolPerCallMax": 200,
+  "poolPerPuzzleMax": 500,
+  "poolBatch": 50,
+  "poolFirstCount": 100,
+  "seasonsPerGroupMax": 5,
+  "puzzlesPerSeasonMax": 30,
+  "aiNoteMax": 300,
+  "titleMax": 80,
+  "statementMax": 4000,
+  "uploadInputBytesMax": 20480,
+  "uploadPairsMax": 500,
+  "uploadAnswerMax": 200,
+  "uploadFileBytesMax": 2097152,
+  "uploadBatchBytes": 262144,
+  "windowHoursMin": 1,
+  "windowHoursMax": 720,
+  "retentionDaysMin": 7,
+  "retentionDaysMax": 365,
+  "maxPlayersMin": 1,
+  "seasonNameMax": 60,
+  "puzzles": {
+    "p01": {
+      "count": 12,
+      "min": 100,
+      "max": 999,
+      "maxLines": 15,
+      "maxBytes": 1024
+    },
+    "p02": {
+      "minCount": 6,
+      "maxCount": 10,
+      "min": 1,
+      "max": 99,
+      "maxLines": 15,
+      "maxBytes": 1024
+    },
+    "p03": {
+      "minSide": 6,
+      "maxSide": 12,
+      "maxLines": 100,
+      "maxBytes": 10240
+    },
+    "p04": {
+      "minLines": 40,
+      "maxLines": 80,
+      "people": 99,
+      "maxBytes": 1024
+    },
+    "p05": {
+      "minCount": 40,
+      "maxCount": 200,
+      "min": 1,
+      "max": 99,
+      "safeMax": 90,
+      "maxLines": 1,
+      "maxBytes": 1024
+    },
+    "p06": {
+      "mMin": 10000,
+      "mMax": 100000,
+      "redraws": 20,
+      "maxLines": 1,
+      "maxBytes": 64
+    }
+  }
+}

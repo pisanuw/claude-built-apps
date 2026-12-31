@@ -1,5 +1,5 @@
 import type { HTMLElement } from 'node-html-parser';
-import { clip, decodeEntities, hasType, meta } from './html';
+import { clip, decodeEntities, hasType, labelText, meta } from './html';
 import type { PageFacts } from './types';
 
 /**
@@ -8,7 +8,6 @@ import type { PageFacts } from './types';
  * site and against the Merchant Center account.
  */
 
-const EMAIL = /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,24}/gi;
 const NOT_EMAIL_TLD = /\.(png|jpe?g|gif|webp|svg|avif|css|js|json|ico)$/i;
 const NOT_EMAIL_DOMAIN = /(^|\.)(example\.(com|org|net)|sentry\.io|sentry-next\.wixpress\.com|wixpress\.com|domain\.com|email\.com|yourstore\.com|yourdomain\.com)$/i;
 
@@ -20,6 +19,29 @@ export function cleanEmail(raw: string): string | null {
   return e;
 }
 
+/**
+ * Everything written like an address: /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,24}/gi.
+ * It starts from each "@" and reads outwards, so its time follows the length of
+ * the line.
+ */
+export function addressesIn(line: string): string[] {
+  const out: string[] = [];
+  const domain = /[a-z0-9.-]+\.[a-z]{2,24}/iy;
+  let from = 0;
+  for (let at = line.indexOf('@'); at !== -1; at = line.indexOf('@', at + 1)) {
+    let start = at;
+    while (start > from && /[a-z0-9._%+-]/i.test(line[start - 1])) start--;
+    domain.lastIndex = at + 1;
+    if (start === at || !domain.test(line)) {
+      from = at + 1;
+      continue;
+    }
+    from = domain.lastIndex;
+    out.push(line.slice(start, from));
+  }
+  return out;
+}
+
 export function findEmails(root: HTMLElement, lines: string[]): string[] {
   const found = new Set<string>();
   for (const a of root.querySelectorAll('a[href^="mailto:"], a[href^="MAILTO:"]')) {
@@ -27,7 +49,7 @@ export function findEmails(root: HTMLElement, lines: string[]): string[] {
     if (e) found.add(e);
   }
   for (const line of lines) {
-    for (const m of line.match(EMAIL) ?? []) {
+    for (const m of addressesIn(line)) {
       const e = cleanEmail(m);
       if (e) found.add(e);
     }
@@ -59,7 +81,7 @@ export function findPhones(root: HTMLElement, lines: string[]): Array<{ digits: 
     number = number.split(/[,;?pPwW]/)[0];
     const key = phoneKey(number);
     // Link text is often "Call or text us" around the number; show the number itself.
-    const label = decodeEntities(a.text).replace(/\s+/g, ' ').trim();
+    const label = decodeEntities(labelText(a)).replace(/\s+/g, ' ').trim();
     const shown = (label.match(PHONE) ?? []).find((m) => phoneKey(m) === key) ?? number.trim();
     if (key && !out.has(key)) out.set(key, shown);
   }
@@ -99,7 +121,7 @@ export function nameFromCopyright(line: string): string | null {
   let name = m[1]
     .split(/\s+[-–|·•]\s+|\.\s|\s{2,}|\bpowered by\b|\ball rights reserved\b|\bdesigned by\b|\btheme by\b/i)[0]
     .replace(/\s*(?:19|20)\d{2}\s*$/, '')
-    .replace(/[.,\s]+$/, '')
+    .replace(/(?<![.,\s])[.,\s]+$/, '')
     .trim();
   if (name.length < 2 || name.length > 80 || /^(all rights|powered)/i.test(name)) return null;
   // "Copyright 2026" alone, or a sentence that only mentions copyright.
@@ -112,9 +134,13 @@ const ORG_TYPES = ['Organization', 'LocalBusiness', 'Store', 'OnlineStore', 'Onl
 
 export function findNames(root: HTMLElement, footerLines: string[], lines: string[], ld: Array<Record<string, unknown>>): PageFacts['names'] {
   const out: PageFacts['names'] = [];
+  const seen = new Set<string>();
   const add = (name: string | undefined, source: string) => {
     const n = name?.replace(/\s+/g, ' ').trim();
-    if (n && nameKey(n) && !out.some((x) => x.name === n && x.source === source)) out.push({ name: n, source });
+    const key = `${source}\n${n}`;
+    if (!n || seen.has(key) || !nameKey(n)) return;
+    seen.add(key);
+    out.push({ name: n, source });
   };
   for (const node of ld) {
     if (hasType(node, ...ORG_TYPES)) {
@@ -156,11 +182,20 @@ function ldAddress(a: unknown): { text: string; postcode?: string } | null {
   return { text: parts.join(', '), postcode: pc || undefined };
 }
 
+/**
+ * How much text of address blocks is read in all: more than three times the
+ * longest page.
+ */
+const MAX_ADDRESS_TEXT = 10_000_000;
+
 export function findAddresses(root: HTMLElement, lines: string[], ld: Array<Record<string, unknown>>): PageFacts['addresses'] {
   const out: PageFacts['addresses'] = [];
+  const seen = new Set<string>();
   const add = (text: string, source: string, postcode?: string) => {
     const t = clip(text, 160);
-    if (!out.some((x) => x.text === t)) out.push({ text: t, postcode: postcode ?? postcodeOf(t), source });
+    if (seen.has(t)) return;
+    seen.add(t);
+    out.push({ text: t, postcode: postcode ?? postcodeOf(t), source });
   };
   for (const node of ld) {
     if (!hasType(node, ...ORG_TYPES)) continue;
@@ -170,8 +205,12 @@ export function findAddresses(root: HTMLElement, lines: string[], ld: Array<Reco
       if (r) add(r.text, 'structured data', r.postcode);
     }
   }
+  let budget = MAX_ADDRESS_TEXT;
   for (const el of root.querySelectorAll('address')) {
-    const t = decodeEntities(el.structuredText).replace(/\s+/g, ' ').trim();
+    if (budget < 0) break;
+    const block = el.structuredText;
+    budget -= block.length;
+    const t = decodeEntities(block).replace(/\s+/g, ' ').trim();
     if (t && STREET.test(t)) add(t, 'address block');
   }
   for (const line of lines) {

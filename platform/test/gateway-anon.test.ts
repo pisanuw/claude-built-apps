@@ -1,6 +1,15 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { ANON_HEADER, appKeyMatches, isSha256Hex, MIN_KEY_CHARS, sameString, sha256Hex } from '../src/gateway/anon.ts';
+import {
+  ANON_HEADER,
+  appKeyMatches,
+  appKeyOnlyError,
+  isSha256Hex,
+  MIN_KEY_CHARS,
+  refusesWithoutAppKey,
+  sameString,
+  sha256Hex,
+} from '../src/gateway/anon.ts';
 import { corsHeaders } from '../src/gateway/cors.ts';
 
 const KEY = 'k'.repeat(MIN_KEY_CHARS) + '/+=';
@@ -63,6 +72,20 @@ describe('anon-setup SQL', () => {
     expect(anonEmail('udebt')).toBe('visitors+udebt@hintwise.org');
   });
 
+  it('leaves app_key_only alone without the flag, so it runs before 0018 too', () => {
+    const q = anonSetupSql('udebt', '0b6f4a7e-1c2d-4e5f-8a9b-0c1d2e3f4a5b', HASH);
+    expect(q).not.toContain('app_key_only');
+    expect(anonSetupSql('udebt', '0b6f4a7e-1c2d-4e5f-8a9b-0c1d2e3f4a5b', HASH, { appKeyOnly: false })).toBe(q);
+  });
+
+  it('with --app-key-only also switches the app to app-key-only and reports it', () => {
+    const q = anonSetupSql('letmeclaudethat', '0b6f4a7e-1c2d-4e5f-8a9b-0c1d2e3f4a5b', HASH, { appKeyOnly: true });
+    expect(q).toContain("update platform.llm_apps set app_key_only = true where slug = 'letmeclaudethat';\n");
+    expect(q).toContain("'app_key_only', l.app_key_only");
+    expect(q.indexOf('insert into platform.llm_app_anon')).toBeLessThan(q.indexOf('update platform.llm_apps'));
+    expect(q.indexOf('update platform.llm_apps')).toBeLessThan(q.indexOf('select jsonb_build_object'));
+  });
+
   it('refuses bad slugs, user ids and hashes', () => {
     const uid = '0b6f4a7e-1c2d-4e5f-8a9b-0c1d2e3f4a5b';
     expect(() => anonSetupSql("x'; drop table y; --", uid, HASH)).toThrow(/slug/);
@@ -78,5 +101,55 @@ describe('the 0013 migration', () => {
     expect(sql).toContain('grant select on platform.llm_app_anon to service_role;');
     expect(sql).toContain('revoke all on platform.llm_app_anon from public, anon, authenticated;');
     expect(sql).toContain('enable row level security');
+  });
+});
+
+describe('app-key-only apps (shared/0018)', () => {
+  it('refuses a call without a checked app key only when the column is literally true', () => {
+    expect(refusesWithoutAppKey({ app_key_only: true }, false)).toBe(true);
+    expect(refusesWithoutAppKey({ app_key_only: true }, true)).toBe(false);
+    expect(refusesWithoutAppKey({ app_key_only: false }, false)).toBe(false);
+    // A gateway deployed before 0018 sees no column: off.
+    expect(refusesWithoutAppKey({}, false)).toBe(false);
+    expect(refusesWithoutAppKey({ app_key_only: null }, false)).toBe(false);
+    expect(refusesWithoutAppKey({ app_key_only: 'true' }, false)).toBe(false);
+    expect(refusesWithoutAppKey(null, false)).toBe(false);
+    expect(refusesWithoutAppKey(undefined, false)).toBe(false);
+  });
+
+  it('answers 403 app with the slug and no secret', () => {
+    const e = appKeyOnlyError('letmeclaudethat');
+    expect(e.error).toBe('app');
+    expect(e.message).toContain('"letmeclaudethat"');
+    expect(e.message).toMatch(/app key/);
+  });
+
+  it('is wired into the gateway after the key and enabled checks, before app_seen, check mode and any spend', async () => {
+    const { readFileSync } = await import('node:fs');
+    const src = readFileSync(new URL('../supabase/functions/llm-gateway/index.ts', import.meta.url), 'utf8');
+    const refusal = src.indexOf('if (refusesWithoutAppKey(app, anonymous)) return json(origin, 403, appKeyOnlyError(slug.slug));');
+    expect(refusal).toBeGreaterThan(0);
+    // `anonymous` is true only past the 401 for a missing or wrong key.
+    expect(src.indexOf("return json(origin, 401, { error: 'auth', anonymous: true")).toBeLessThan(refusal);
+    expect(src.indexOf('if (!app || !app.enabled)')).toBeLessThan(refusal);
+    for (const later of ["admin.rpc('app_seen'", 'parsed.body.check === true', 'validateRequest(parsed.body', 'spendFor(request.app', "admin.rpc('credit_reserve'", 'anthropic.beta.messages.create']) {
+      expect(src.indexOf(later), later).toBeGreaterThan(refusal);
+    }
+  });
+
+  it('adds one default-off column with no new grants and no RLS change', async () => {
+    const { readFileSync } = await import('node:fs');
+    const sql = readFileSync(new URL('../supabase/shared/0018_llm_app_key_only.sql', import.meta.url), 'utf8');
+    const code = sql.split('\n').filter((l) => !l.startsWith('--')).join('\n');
+    expect(code).toContain('alter table platform.llm_apps add column if not exists app_key_only boolean not null default false;');
+    expect(code).not.toMatch(/\b(grant|revoke|policy|row level security)\b/i);
+  });
+
+  it('turns it on for letmeclaudethat only, idempotently', async () => {
+    const { readFileSync } = await import('node:fs');
+    const sql = readFileSync(new URL('../supabase/ops/letmeclaudethat-app-key-only.sql', import.meta.url), 'utf8');
+    const code = sql.split('\n').filter((l) => !l.startsWith('--')).join('\n');
+    expect(code).toContain("update platform.llm_apps set app_key_only = true where slug = 'letmeclaudethat';");
+    expect(code.match(/\b(update|insert|delete)\b/gi)).toHaveLength(1);
   });
 });

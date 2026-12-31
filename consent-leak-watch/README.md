@@ -69,10 +69,13 @@ When this is impossible it says so instead of guessing:
 2. Press F12 (Mac: Cmd+Option+I), open the **Network** tab, tick **Preserve log**.
 3. Once only: DevTools settings (gear) > Preferences > Network > tick
    **Allow to generate HAR with sensitive data**. Without it, Chrome removes the
-   cookies from the file and only tracker requests can be checked (the tool
-   warns you when this happens).
+   cookies from the file and only tracker requests can be checked. A file with
+   no cookies is never shown as clean: the report says cookie leaks were not
+   checked (right for a site that sets none), and the month comparison does
+   not count a leak seen through cookies as fixed.
 4. Load your shop, leave the banner alone, open a product page and one other
-   page. Right-click the request list > **Save all as HAR (with sensitive data)**.
+   page. In the Network panel's top bar, click the **Export HAR** button (the
+   down arrow) and choose **Export HAR (with sensitive data)…**.
 5. Close the window, open a fresh private window, and repeat, but click
    **Reject all** on the first page before browsing.
 

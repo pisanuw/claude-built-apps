@@ -472,3 +472,9 @@ footer {
 @media print {
   hw-theme-toggle { display: none !important; }
 }
+
+/* The introduction under the title (src/intro.ts). */
+header .intro p {
+  color: var(--ink);
+  max-width: 88ch;
+}

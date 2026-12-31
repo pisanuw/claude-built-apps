@@ -4,7 +4,7 @@ import { staticChecks } from './checks';
 import { findOverlays, type Overlay } from './detect';
 import type { Env } from './dom';
 import { guidedFindings, type GuidedResult } from './guided';
-import { escapeFindings, focusInFinding, tabTrapFinding } from './keyboard';
+import { AGE_GATE_ESCAPE, escapeFindings, focusInFinding, tabTrapFinding } from './keyboard';
 import type { CheckId, Finding, OverlayResult, Report } from './types';
 
 export interface ScanItem {
@@ -57,7 +57,11 @@ export function scanPage(env: Env, focused: Element | null, now: Date = new Date
       findings.push(focusInFinding(overlay, focused));
       findings.push({ check: 'tab-trap', status: 'notrun', how: 'simulated', detail: 'Not tested yet.' });
     }
-    if (overlay.kind !== 'chat') {
+    // The panel offers "Test Escape" for every kind except chat buttons and
+    // age gates; an age gate's Escape does not apply, so it is not pending.
+    if (overlay.kind === 'age') {
+      findings.push({ ...AGE_GATE_ESCAPE });
+    } else if (overlay.kind !== 'chat') {
       findings.push({ check: 'escape', status: 'notrun', how: 'simulated', detail: 'Not tested yet: pressing Escape may close the popup, so it runs only when you ask.' });
     }
     return {

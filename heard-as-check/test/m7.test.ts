@@ -358,7 +358,7 @@ describe('AC-71: the first words are in index.html, and mount() keeps them', () 
     expect(root.querySelector('header > h1')).toBe(h1);
     expect(root.querySelectorAll('p.promise, p.label, h1')).toHaveLength(3);
     expect([...root.querySelector('header')!.children].map((c) => c.tagName.toLowerCase())).toEqual(['h1', 'hw-theme-toggle', 'div']);
-    expect([...root.querySelector('main')!.children].map((c) => c.id || c.className || c.tagName.toLowerCase()).slice(0, 4)).toEqual(['promise', 'label', 'noscript', 'check-area']);
+    expect([...root.querySelector('main')!.children].map((c) => c.id || c.className || c.tagName.toLowerCase()).slice(0, 5)).toEqual(['promise', 'label', 'noscript', 'intro', 'check-area']);
     expect(root.querySelector('[data-sample="no-alt"]')).not.toBeNull();
     expect(root.querySelectorAll('header, main')).toHaveLength(2);
   });

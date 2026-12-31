@@ -15,7 +15,9 @@ import { createApp } from '../../server/dist/app.js';
 import { createAiProvider } from '../../server/dist/ai/index.js';
 
 const ai = createAiProvider(process.env);
-const app = createApp({ ai });
+// The per-address scan limit reads the client address from the header
+// Netlify sets (x-nf-client-connection-ip), never from one a visitor can set.
+const app = createApp({ ai, addressFrom: 'netlify' });
 const inner = serverless(app);
 
 export const handler = async (event, context) => {

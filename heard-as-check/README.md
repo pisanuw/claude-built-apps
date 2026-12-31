@@ -103,11 +103,11 @@ jobs:
       # The PDFs to check, built by your own steps above or committed.
       files: examples/report.pdf examples/invoice.pdf
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # The job's token is not left in .git/config for the steps after this one.
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       # Build your PDFs here, for example: npm ci && npm run build-pdfs

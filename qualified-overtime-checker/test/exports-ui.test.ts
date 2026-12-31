@@ -63,7 +63,7 @@ describe('real exports in the page', () => {
     (root.querySelector('.mapping button.primary') as HTMLButtonElement).click();
     await settle();
     await importCsv('odd2.csv', 'Who,When,Time,Pay\nBo,2026-11-03,41,820\n');
-    expect(status()).toBe('Imported 1 lines for 1 employees from odd2.csv with the columns you chose last time for this layout.');
+    expect(status()).toBe('Imported 1 line for 1 employee from odd2.csv with the columns you chose last time for this layout.');
   });
 
   it('refuses pay-period totals', async () => {

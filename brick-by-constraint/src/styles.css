@@ -1,0 +1,358 @@
+/*
+ * Brick by Constraint's stylesheet. Colours are tokens on :root, with the
+ * dark set twice, the same values: for the switch (data-theme) and for the
+ * device setting before or without scripts; both only for screens, so print
+ * takes the light set (docs/new-app-guide.md, "Light and dark mode";
+ * test/theme.test.ts checks the two blocks match and the contrast).
+ * Brick fills are content colours (the palette) and do not change with the
+ * theme; the canvas reads --canvas-bg, --brick-outline and --layer-below.
+ */
+:root {
+  color-scheme: light;
+  --bg: #f6f6f3;
+  --surface: #ffffff;
+  --text: #1b1d21;
+  --muted: #4a5160;
+  --border: #d5d7dc;
+  --field-border: #6b7280;
+  --accent: #1d4ed8;
+  --on-accent: #ffffff;
+  --error: #b3261e;
+  --canvas-bg: #ffffff;
+  --brick-outline: #1b1d21;
+  --layer-below: #7a828f;
+  /* A floating brick's hatch (AC-36): the same in both themes, and src/ui/contrast.ts FLAG_RED. */
+  --flag-red: #e00000;
+  /* The sign-in buttons: Google's light theme (fill #FFFFFF, stroke #747775, text #1F1F1F) and its light G. */
+  --signin-bg: #ffffff;
+  --signin-border: #747775;
+  --signin-text: #1f1f1f;
+  --signin-hover: #f8f9fa;
+  --signin-glyph: #64748b;
+  /* The sign-in panel's hint, error line, text buttons and focus rings: the template's light values (R6.1-1). */
+  --signin-hint: #444746;
+  --signin-error: #b3261e;
+  --signin-link: #0b57d0;
+  --g-light: block;
+  --g-dark: none;
+}
+@media screen {
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #121418;
+    --surface: #1b1e24;
+    --text: #e8e9ec;
+    --muted: #a8aeb9;
+    --border: #3a3f48;
+    --field-border: #858d9b;
+    --accent: #8db4ff;
+    --on-accent: #0d1117;
+    --error: #ff9b91;
+    --canvas-bg: #0f1114;
+    --brick-outline: #f2f3f5;
+    --layer-below: #6f7785;
+    --signin-bg: #131314;
+    --signin-border: #8e918f;
+    --signin-text: #e3e3e3;
+    --signin-hover: #1f1f21;
+    --signin-glyph: #e3e3e3;
+    --signin-hint: #a8aeb9;
+    --signin-error: #ff9b91;
+    --signin-link: #8db4ff;
+    --g-light: none;
+    --g-dark: block;
+  }
+}
+@media screen and (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #121418;
+    --surface: #1b1e24;
+    --text: #e8e9ec;
+    --muted: #a8aeb9;
+    --border: #3a3f48;
+    --field-border: #858d9b;
+    --accent: #8db4ff;
+    --on-accent: #0d1117;
+    --error: #ff9b91;
+    --canvas-bg: #0f1114;
+    --brick-outline: #f2f3f5;
+    --layer-below: #6f7785;
+    --signin-bg: #131314;
+    --signin-border: #8e918f;
+    --signin-text: #e3e3e3;
+    --signin-hover: #1f1f21;
+    --signin-glyph: #e3e3e3;
+    --signin-hint: #a8aeb9;
+    --signin-error: #ff9b91;
+    --signin-link: #8db4ff;
+    --g-light: none;
+    --g-dark: block;
+  }
+}
+@media print {
+  hw-theme-toggle { display: none !important; }
+  #signin { display: none !important; }
+  /* The controls are hidden in print (AC-41). */
+  main button, main input, main select, main textarea, [role="tablist"], .layer-controls, .iso-controls, .step-iso-controls, .step-nav, .downloads, .downloads-box h3 { display: none !important; }
+  /* With the Steps tab open, print is the list of every step (AC-41). */
+  .result[data-tab="steps"] .steps-screen, .result[data-tab="steps"] .checks { display: none !important; }
+  /* Only a shown workspace's Steps tab: a hidden one (the shared page, My models, Admin, About) prints nothing (R5b.1-2). */
+  main:has(.workspace:not([hidden]) .result[data-tab="steps"]) .side, main:has(.workspace:not([hidden]) .result[data-tab="steps"]) .promise { display: none !important; }
+  main:has(.workspace:not([hidden]) .result[data-tab="steps"]) .workspace { display: block; }
+  .workspace[hidden] { display: none !important; }
+  /* "What this checks" prints open, so the disclaimer is on paper too (m3's observation 1). */
+  details.what-this-checks::details-content { content-visibility: visible; display: block; }
+  .print-steps { display: block !important; }
+  .print-step { break-inside: avoid; }
+  .print-step.new-layer { break-before: page; }
+}
+@media screen {
+  .print-steps { display: none; }
+}
+
+/* Keep body a block: the deploy adds the footer after #app. */
+body { margin: 0; font: 16px/1.5 system-ui, sans-serif; color: var(--text); background: var(--bg); }
+#app { max-width: 72rem; min-height: 100vh; margin: 0 auto; padding: 1rem; box-sizing: border-box; }
+
+/* The top bar: the name at the left; the theme switch, then sign-in, at the right. */
+.top-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem; }
+.top-bar h1 { margin: 0; font-size: 1.5rem; min-width: 0; overflow-wrap: anywhere; }
+.top-actions { display: flex; align-items: center; gap: 0.5rem; margin-left: auto; }
+hw-theme-toggle:not([hidden]) { display: inline-flex; flex: none; width: var(--hw-theme-toggle-size, 44px); height: var(--hw-theme-toggle-size, 44px); }
+
+.promise { color: var(--muted); max-width: 48rem; }
+h2 { font-size: 1.15rem; margin: 0 0 0.5rem; }
+h3 { font-size: 1rem; margin: 1rem 0 0.5rem; }
+
+.workspace { display: grid; gap: 1.5rem; grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 900px) {
+  .workspace { grid-template-columns: minmax(0, 22rem) minmax(0, 1fr); align-items: start; }
+}
+section { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 1rem; }
+.side { display: grid; gap: 1.5rem; }
+
+.samples { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.5rem; }
+.samples li { display: grid; gap: 0.1rem; }
+.sample-note { color: var(--muted); font-size: 0.9rem; }
+
+/* Scoped to main: the sign-in controls in the header have the template's own styles. */
+main button {
+  font: inherit; min-height: 44px; padding: 0.4rem 0.9rem; border-radius: 6px; cursor: pointer;
+  color: var(--text); background: var(--surface); border: 1px solid var(--field-border);
+}
+main button.primary { color: var(--on-accent); background: var(--accent); border-color: var(--accent); }
+main button:disabled { cursor: not-allowed; opacity: 0.6; }
+main button.sample { justify-self: start; text-align: left; }
+/* "Start from" (CR-5, AC-84): one disclosure button, the list under it while it is open (D-112). Closed is a class, not
+   the hidden attribute, so the page's jsdom tests press the samples as before (AC-84 (h)). */
+.start h2 { margin: 0; }
+main button.start-toggle { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 0.5rem; text-align: left; font-size: 1rem; font-weight: 700; }
+.start-toggle::after { content: "\25BE" / ""; flex: none; }
+.start-toggle[aria-expanded="true"]::after { content: "\25B4" / ""; }
+.start:not(.open) .start-list { display: none; }
+.start-list { margin-top: 0.75rem; }
+/* The picked sample (AC-81): a heavy outline and a tick, not colour alone. */
+main button.sample[aria-pressed="true"] { border: 3px solid var(--text); font-weight: 700; padding: calc(0.4rem - 2px) calc(0.9rem - 2px); }
+main button.sample[aria-pressed="true"]::after { content: " \2713" / ""; }
+main button[aria-pressed="true"].tool { border: 3px solid var(--text); font-weight: 700; padding: calc(0.4rem - 2px) calc(0.9rem - 2px); }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+/* Scoped to main, like the buttons (R1.1-3): the sign-in panel's labels keep the template's look. */
+main label { display: block; font-weight: 600; margin-top: 0.75rem; }
+.hint { color: var(--muted); font-size: 0.9rem; margin: 0.25rem 0; }
+.layer-text {
+  box-sizing: border-box; width: 100%; font: 14px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: var(--text); background: var(--surface); border: 1px solid var(--field-border); border-radius: 6px; padding: 0.5rem;
+  overflow: auto; white-space: pre; resize: vertical;
+}
+.model-status.error { color: var(--error); }
+.results-status { font-weight: 600; font-size: 1.15rem; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+
+.layer-view { display: grid; gap: 0.5rem; }
+.layer-canvas { max-width: 100%; height: auto; border: 1px solid var(--border); border-radius: 4px; justify-self: start; }
+.layer-line { margin: 0; }
+.layer-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.layer-controls label { margin: 0; }
+.layer-controls input[type="range"] { min-width: 8rem; min-height: 44px; }
+.canvas-error { color: var(--error); }
+
+.table-wrap { overflow-x: auto; }
+table.parts { border-collapse: collapse; width: 100%; }
+table.parts th, table.parts td { text-align: left; padding: 0.3rem 0.5rem; border-bottom: 1px solid var(--border); }
+table.parts .num { text-align: right; font-variant-numeric: tabular-nums; }
+.swatch { display: inline-block; width: 0.9rem; height: 0.9rem; margin-right: 0.4rem; vertical-align: -0.1rem; border: 1px solid var(--field-border); border-radius: 2px; }
+.downloads { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+
+/* Start from: the two files and drawing. */
+.file-actions, .actions, .draw-tools, .draw-layers, .iso-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.file-actions { margin: 0.75rem 0 0; }
+.notes { margin: 0.25rem 0; padding-left: 1.25rem; }
+.picture-controls { border: 1px solid var(--border); border-radius: 6px; margin: 0.5rem 0; padding: 0.5rem 0.75rem; }
+.picture-controls p { margin: 0.25rem 0; }
+.picture-controls .check { display: flex; align-items: center; gap: 0.5rem; min-height: 44px; }
+.picture-controls .check label { margin: 0; }
+.picture-controls input[type="checkbox"] { width: 24px; height: 24px; }
+main input[type="number"], main select {
+  font: inherit; min-height: 44px; box-sizing: border-box; padding: 0.3rem 0.5rem; border-radius: 6px;
+  color: var(--text); background: var(--surface); border: 1px solid var(--field-border);
+}
+main input[type="number"] { width: 5.5rem; }
+.confirm { border: 1px solid var(--field-border); border-radius: 6px; padding: 0.5rem 0.75rem; margin: 0.5rem 0; }
+.confirm p { margin: 0.25rem 0; }
+
+/* The draw editor (AC-27). */
+.draw-editor { display: grid; gap: 0.5rem; }
+.draw-editor p { margin: 0; }
+.draw-colour label, .size-field label, .draw-layers p { margin: 0; }
+.draw-colour { display: flex; align-items: center; gap: 0.5rem; }
+.draw-grid { max-width: 100%; height: auto; touch-action: none; justify-self: start; border-radius: 4px; }
+.draw-size { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; }
+.size-field { display: flex; align-items: center; gap: 0.4rem; }
+.editor-live { min-height: 1.5em; }
+
+/* The isometric view (AC-30), and its copy in the Steps tab (AC-40). */
+.iso-view, .step-iso-view { display: grid; gap: 0.5rem; }
+.iso-canvas, .step-iso-canvas, .step-canvas { max-width: 100%; height: auto; border: 1px solid var(--border); border-radius: 4px; justify-self: start; }
+.iso-desc, .step-iso-desc { margin: 0; }
+.iso-controls label, .step-iso-controls label { margin: 0; }
+.step-iso-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+
+/* The result's tabs (section 4, screen 1). */
+.tabs { display: flex; flex-wrap: wrap; gap: 0.25rem; border-bottom: 1px solid var(--border); margin: 1rem 0 0.75rem; }
+main button.tab { border-radius: 6px 6px 0 0; border-bottom-width: 0; }
+main button.tab[aria-selected="true"] { border: 3px solid var(--text); border-bottom-width: 0; font-weight: 700; padding: calc(0.4rem - 2px) calc(0.9rem - 2px) 0.4rem; }
+.tab-panel { display: grid; gap: 0.5rem; }
+.tab-panel[hidden] { display: none; }
+.panel-empty { color: var(--muted); }
+
+/* The summary card (AC-44) and the flagged bricks (AC-36). */
+.summary-card { border: 1px solid var(--border); border-radius: 6px; padding: 0.5rem 0.75rem; margin: 0.5rem 0; }
+.summary-card .verdict { font-size: 1.15rem; margin: 0.25rem 0; }
+.numbers { display: grid; grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr)); gap: 0.25rem 1.25rem; margin: 0.5rem 0; }
+.numbers .number { display: flex; justify-content: space-between; align-items: baseline; gap: 0.5rem; }
+.numbers dt { color: var(--muted); font-size: 0.9rem; }
+.numbers dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+.what-this-checks summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; }
+.flag-legend, .flag-list { list-style: none; padding: 0; margin: 0.5rem 0; display: grid; gap: 0.4rem; }
+.flag-legend li, .flag-list li { display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem; }
+.legend-icon { display: inline-block; width: 1.5rem; height: 1rem; border: 2px solid var(--text); border-radius: 2px; background: var(--surface); }
+.legend-floating { background: repeating-linear-gradient(135deg, var(--text) 0 3px, var(--flag-red) 3px 5px, var(--surface) 5px 9px); }
+.legend-hung { border-style: dashed; }
+.legend-weak { background: radial-gradient(circle, var(--text) 0 3px, var(--surface) 4px); }
+.fall-warning { color: var(--error); font-weight: 600; }
+
+/* The Steps tab (AC-40). */
+.steps-view, .steps-screen { display: grid; gap: 0.5rem; }
+.steps-screen p, .steps-screen h3, .steps-screen h4 { margin: 0; }
+.step-count { font-size: 1.1rem; }
+.step-list { max-height: 16rem; overflow: auto; margin: 0; padding: 0 0 0 0.25rem; list-style: none; display: grid; gap: 0.25rem; }
+main button.step-item[aria-current="step"] { border: 3px solid var(--text); font-weight: 700; padding: calc(0.4rem - 2px) calc(0.9rem - 2px); }
+.steps-error { color: var(--error); }
+.print-step h3 { margin: 0.5rem 0 0.25rem; }
+.print-step p { margin: 0.25rem 0; }
+.print-drawing { max-width: 100%; height: auto; }
+
+/* "Improve the layout" (AC-49, AC-50). */
+section.improve { border-radius: 6px; padding: 0.5rem 0.75rem; margin: 0.5rem 0; }
+section.improve h3 { margin: 0.25rem 0; }
+.improve-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; margin: 0.25rem 0; }
+.improve-controls label { margin: 0; }
+/* A label stays on the line of its box (m4's observation 2). */
+.improve-controls .field { display: inline-flex; align-items: center; gap: 0.5rem; }
+.improve-progress { height: 0.75rem; border: 1px solid var(--field-border); border-radius: 6px; overflow: hidden; background: var(--surface); }
+.improve-bar { height: 100%; width: 0; background: var(--accent); }
+.improve-text { margin: 0.25rem 0; font-variant-numeric: tabular-nums; }
+.improve-result { font-weight: 600; }
+
+/* "Show stacked seams" (AC-52). */
+.seams-control { display: flex; align-items: center; gap: 0.5rem; margin: 0; min-height: 44px; }
+.seams-control label { margin: 0; }
+.seams-control input[type="checkbox"] { width: 24px; height: 24px; }
+.seam-line { margin: 0; }
+
+/* The turning view (AC-80), above the summary card on every tab since CR-4 (AC-83). Its canvas has its size from the
+   page before its chunk arrives, with the canvas colour behind it, so the box keeps its height (D-111). */
+.turn-box { margin: 0.75rem 0; }
+.turn-box[hidden] { display: none; }
+.turn-view { display: grid; gap: 0.5rem; }
+.turn-canvas { max-width: 100%; height: auto; background: var(--canvas-bg); border: 1px solid var(--border); border-radius: 4px; justify-self: start; touch-action: none; cursor: grab; }
+.turn-canvas[hidden] { display: none; }
+.turn-desc { margin: 0; }
+.turn-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+@media print {
+  .turn-box, .turn-slot, section.improve { display: none !important; }
+}
+
+/* Milestone 5a: the top bar's pages, Save, and "My models". */
+.top-nav { display: flex; flex-wrap: wrap; gap: 0.75rem; }
+.nav-link { display: inline-flex; align-items: center; min-height: 44px; }
+.nav-link[hidden] { display: none; }
+.save-area { margin: 0.75rem 0; }
+.save-area[hidden], .save-prompt[hidden], .save-signin[hidden] { display: none; }
+.save-prompt { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin: 0.5rem 0; }
+.save-prompt input { flex: 1 1 12rem; min-width: 0; min-height: 44px; }
+.save-signin { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.models-screen { max-width: 60rem; }
+.models-screen[hidden], .workspace[hidden], .promise[hidden], .models-retry[hidden] { display: none; }
+.model-list { list-style: none; padding: 0; margin: 0.5rem 0; }
+.model-row { border: 1px solid var(--field-border); border-radius: 6px; padding: 0.5rem 0.75rem; margin: 0.5rem 0; }
+.model-name { margin: 0; font-size: 1.1rem; overflow-wrap: anywhere; }
+.model-facts { margin: 0.25rem 0; }
+.share-row { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.share-link { flex: 1 1 16rem; min-width: 0; min-height: 44px; }
+.rename-form { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.rename-field { flex: 1 1 12rem; min-width: 0; min-height: 44px; }
+@media print { .save-area, .top-nav { display: none; } }
+.your-data[hidden] { display: none; }
+
+/* Milestone 5b: the shared page, admin and About. */
+.shared-screen[hidden], .admin-screen[hidden], .about-screen[hidden], .shared-body[hidden], .admin-lists[hidden] { display: none; }
+.shared-screen, .admin-screen, .about-screen { max-width: 60rem; }
+.shared-screen h2, .admin-share-name { overflow-wrap: anywhere; }
+.shared-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+.button-link { display: inline-flex; align-items: center; min-height: 44px; padding: 0 0.75rem; border: 1px solid var(--field-border); border-radius: 6px; }
+/* On a phone the table keeps its words whole and scrolls in its own box (m5b's observation 5). */
+.admin-table td, .admin-table th { padding: 0.25rem 0.5rem; text-align: left; white-space: nowrap; }
+.admin-share-list { list-style: none; padding: 0; }
+.admin-share { margin: 0.5rem 0; }
+.disclaimer { margin-top: 1.5rem; font-size: 0.9rem; }
+@media print {
+  /* A shared model prints as its list of steps (AC-60 with AC-41). */
+  .shared-screen .steps-screen, .shared-screen .shared-actions, .shared-screen .iso-controls { display: none !important; }
+  .top-nav { display: none !important; }
+}
+
+/* Milestone 6: About's generated tables and word lists (AC-75). */
+table.about-table { border-collapse: collapse; width: 100%; margin: 0.25rem 0 0.75rem; }
+table.about-table caption { text-align: left; color: var(--muted); font-size: 0.9rem; padding-bottom: 0.25rem; }
+table.about-table th, table.about-table td { text-align: left; vertical-align: top; padding: 0.3rem 0.5rem; border-bottom: 1px solid var(--border); }
+table.about-table tbody th { font-weight: 600; }
+.about-words { margin: 0.25rem 0 0.75rem; }
+.about-words dt { font-weight: 600; margin-top: 0.5rem; }
+.about-words dd { margin: 0.1rem 0 0 1rem; }
+
+/* Milestone 6: a table that scrolls sideways is a named region the keyboard can reach and scroll (AC-69, AC-71). */
+.table-wrap:focus-visible { outline-offset: 0; }
+
+/*
+ * The sign-in buttons on the dark page (m6's branding check, D-102): Google's dark theme, fill #131314, stroke
+ * #8E918F, text #E3E3E3, with the dark G from the same zip; the email button the same, so neither is more prominent;
+ * the panel in the page's colours. The values are tokens, light on :root and dark in the two dark blocks above, so
+ * print keeps the light set.
+ */
+.hw-signin-button { background: var(--signin-bg); border-color: var(--signin-border); color: var(--signin-text); }
+.hw-signin-button:hover { background: var(--signin-hover); }
+.hw-signin-glyph { color: var(--signin-glyph); }
+.hw-signin-google-logo .hw-g-light { display: var(--g-light); }
+.hw-signin-google-logo .hw-g-dark { display: var(--g-dark); }
+.hw-signin-panel { background: var(--surface); color: var(--text); border-color: var(--border); }
+.hw-signin-panel input[type='email'], .hw-signin-panel input.hw-signin-code-input { background: var(--surface); color: var(--text); border-color: var(--field-border); }
+.hw-signin-hint { color: var(--signin-hint); }
+.hw-signin-panel input::placeholder { color: var(--signin-hint); opacity: 1; }
+.hw-signin-error { color: var(--signin-error); }
+.hw-signin-panel input.hw-signin-code-input[aria-invalid='true'] { border-color: var(--signin-error); }
+.hw-signin-text { color: var(--signin-link); }
+.hw-signin-text:focus-visible, .hw-signin-button:focus-visible { outline-color: var(--signin-link); }
+main button[aria-disabled="true"] { cursor: progress; opacity: 0.6; }

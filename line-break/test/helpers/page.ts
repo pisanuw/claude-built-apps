@@ -1,0 +1,139 @@
+/** Helpers for the jsdom page tests: mount the app on a fake storage, change the route, find controls by their text. */
+import { makeCtx, mountApp, type App, type Ctx } from '../../src/ui/app';
+import { localStore, STORAGE_KEY } from '../../src/lib/store';
+import type { AnswersApi, ApiResult, FirstAnswerBody, Histogram, PostAnswer } from '../../src/lib/answers-api';
+import { localDevice, type Device } from '../../src/lib/device';
+
+/**
+ * A fake `/api/answers` for the page tests: each call is kept with a promise the test settles (`answer`), or settled
+ * at once by `auto` when set.
+ */
+export class FakeApi implements AnswersApi {
+  posts: FirstAnswerBody[] = [];
+  gets: string[] = [];
+  auto: { post?: ApiResult<PostAnswer>; get?: ApiResult<Histogram> } | null = { post: { kind: 'unavailable' }, get: { kind: 'unavailable' } };
+  private waiting: ((r: ApiResult<never>) => void)[] = [];
+  post(body: FirstAnswerBody): Promise<ApiResult<PostAnswer>> {
+    this.posts.push(body);
+    return this.next(this.auto?.post);
+  }
+  get(key: string): Promise<ApiResult<Histogram>> {
+    this.gets.push(key);
+    return this.next(this.auto?.get);
+  }
+  private next<T>(auto: ApiResult<T> | undefined): Promise<ApiResult<T>> {
+    if (auto) return Promise.resolve(auto);
+    return new Promise((resolve) => this.waiting.push(resolve as (r: ApiResult<never>) => void));
+  }
+  /** Settles the oldest call still waiting. */
+  answer(r: ApiResult<PostAnswer> | ApiResult<Histogram>): void {
+    const next = this.waiting.shift();
+    if (!next) throw new Error('no call is waiting');
+    next(r as ApiResult<never>);
+  }
+  get pending(): number {
+    return this.waiting.length;
+  }
+}
+
+/** Lets the page's promises run (a fake answer settles in a microtask). */
+export const flush = () => new Promise((r) => setTimeout(r, 0));
+
+export class FakeStorage {
+  map = new Map<string, string>();
+  throwing = false;
+  /** Readable but not writable: every write refused, as a full quota does (R1a.2-1). */
+  readOnly = false;
+  getItem(k: string) {
+    if (this.throwing) throw new Error('blocked');
+    return this.map.get(k) ?? null;
+  }
+  setItem(k: string, v: string) {
+    if (this.throwing) throw new Error('blocked');
+    if (this.readOnly) throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+    this.map.set(k, v);
+  }
+  removeItem(k: string) {
+    this.map.delete(k);
+  }
+  progress() {
+    return JSON.parse(this.map.get(STORAGE_KEY) ?? 'null');
+  }
+}
+
+export interface Page {
+  app: App;
+  ctx: Ctx;
+  main: HTMLElement;
+  storage: FakeStorage;
+  api: FakeApi;
+}
+
+/** Changes the route the way the browser does, once (jsdom's own hashchange for location.hash would come later). */
+export function go(hash: string): void {
+  history.replaceState(null, '', hash);
+  window.dispatchEvent(new HashChangeEvent('hashchange'));
+}
+
+export function mount(hash = '#/', storage = new FakeStorage(), api = new FakeApi(), device?: Device): Page {
+  document.body.innerHTML = '<main id="main"></main>';
+  history.replaceState(null, '', hash);
+  const main = document.getElementById('main') as HTMLElement;
+  const ctx = makeCtx(localStore(() => storage as unknown as Storage), { api, device: device ?? localDevice(() => storage as unknown as Storage, () => 'd'.repeat(32)) });
+  const app = mountApp(main, ctx, window);
+  return { app, ctx, main, storage, api };
+}
+
+export const all = (sel: string, root: ParentNode = document) => [...root.querySelectorAll<HTMLElement>(sel)];
+
+/** A button or link whose text (or aria-label) starts with `name`. */
+export function control(name: string, root: ParentNode = document): HTMLElement {
+  const el = all('button, a', root).find((e) => (e.textContent ?? '').trim() === name || (e.getAttribute('aria-label') ?? '').startsWith(name));
+  if (!el) throw new Error(`no control "${name}"`);
+  return el;
+}
+
+export const word = (i: number) => document.querySelector<HTMLElement>(`.play .editor .w[data-i="${i}"]`) as HTMLElement;
+export const clickWord = (i: number) => word(i).click();
+export const rowsOfPage = () => all('.play .editor .row');
+export const live = () => document.getElementById('lb-live')?.textContent ?? '';
+
+/** Gives every word span a box: x by its place in its row (10 px a character), y by its row (40 px a row). */
+export function stubLayout(): void {
+  Element.prototype.getBoundingClientRect = function (this: Element) {
+    const el = this as HTMLElement;
+    if (el.classList?.contains('w')) {
+      const row = el.closest('.row') as HTMLElement;
+      const rows = [...(row.parentElement?.children ?? [])];
+      const r = rows.indexOf(row);
+      const spans = [...row.querySelectorAll('.w')];
+      let x = 0;
+      for (const s of spans) {
+        if (s === el) break;
+        x += ((s.textContent ?? '').length + 1) * 10;
+      }
+      const w = (el.textContent ?? '').length * 10;
+      return { left: x, right: x + w, top: r * 40, bottom: r * 40 + 30, width: w, height: 30, x, y: r * 40, toJSON: () => ({}) } as DOMRect;
+    }
+    return { left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+  };
+}
+
+export function pointer(type: string, target: Element, x: number, y: number, id = 1, pointerType = 'mouse'): void {
+  const e = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y });
+  Object.defineProperty(e, 'pointerId', { value: id });
+  Object.defineProperty(e, 'pointerType', { value: pointerType });
+  target.dispatchEvent(e);
+}
+
+/** A touchstart with one touch point per [x, y]; returns whether the page cancelled its default (pan, zoom, click). */
+export function touchStart(target: Element, ...points: [number, number][]): boolean {
+  const e = new Event('touchstart', { bubbles: true, cancelable: true });
+  Object.defineProperty(e, 'touches', { value: points.map(([clientX, clientY], i) => ({ identifier: i, clientX, clientY, target })) });
+  target.dispatchEvent(e);
+  return e.defaultPrevented;
+}
+
+export function key(target: Element, k: string): void {
+  target.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
+}

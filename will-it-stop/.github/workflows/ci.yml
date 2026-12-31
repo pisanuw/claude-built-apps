@@ -1,0 +1,38 @@
+# CI for the standalone mirror of this app in the pisan-labs org.
+# GitHub ignores this file inside the monorepo (only the root .github runs
+# there); it becomes active when the mirror workflow puts this folder at the
+# root of pisan-labs/<app>. Adapted from bombe-bench's, with this app's needs:
+# a throwaway Postgres for test/schema-race.test.ts (with CI set, a missing
+# WIS_PG_URL fails that test instead of skipping it), and the Playwright
+# walkthrough, which builds and serves the app itself with a fake database
+# address (playwright.config.ts) and needs nothing from the monorepo.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      # From the monorepo: a service container's image is pulled without signing in, and registries refuse that now and then.
+      - uses: pisanuw/claude-built-apps/.github/actions/postgres@main
+        with:
+          port: 55437
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run coverage
+        env:
+          WIS_PG_URL: postgres://postgres:race@127.0.0.1:55437/postgres
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: npm run e2e

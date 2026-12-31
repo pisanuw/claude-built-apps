@@ -64,6 +64,22 @@ custom domain is not used) in `platform.analytics_apps` with
 failed deploy. Set `analytics: false` at the top level of `target.yml` to opt an
 app out. Like the footer, changing the script deploys nothing by itself.
 
+## robots.txt and sitemap.xml
+
+Every Netlify deploy with a `netlify.customDomain` also writes `robots.txt`
+and `sitemap.xml` into the publish dir from
+[`scripts/site-sitemap.mjs`](../../scripts/site-sitemap.mjs), each only where
+the app ships none. They name the served address (`<app>.hintwise.org`, from
+`appDomainFor()`), not the `pisan.me` name in `target.yml`. robots.txt allows
+everything and names `https://<app>.hintwise.org/sitemap.xml`; the sitemap
+lists `/` and every other top-level `.html` page except `404.html` and pages
+with a robots `noindex` meta tag. An app's own robots.txt with no `Sitemap:`
+line is kept, with a warning. Set `sitemap: false` at the top level of
+`target.yml` to opt an app out. The runner's SPA fallback in `_redirects` is
+not forced, so Netlify serves the files. A failure writing them is a warning,
+not a failed deploy. Like the footer, changing the script deploys nothing by
+itself.
+
 ## Removing a secret
 
 Taking a name out of `envPassthrough` only stops the deploy sending it; the

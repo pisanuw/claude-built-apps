@@ -4,11 +4,11 @@
  */
 import { el } from './dom.ts';
 
-/** AC-73: the sign-in record, and nothing else tracked. */
+/** AC-73: the sign-in record, and nothing else tracked beyond the platform's visit counts (owner, 14 December 2026, decision 3). */
 export const PRIVACY_VISITS =
-  'When you sign in, Bot Ladder records the first and the last time you used it (the last time is updated at most once an hour). No other tracking is added.';
-/** AC-73 with CR-6: what HintWise admins can see, and why. */
-export const PRIVACY_ADMINS = 'HintWise admins can see every ladder, class ladders too (handles, bot names, results and replays), to remove abusive names.';
+  'When you sign in, Bot Ladder records the first and the last time you used it (the last time is updated at most once an hour). Apart from HintWise\'s own cookieless visit counts, no tracking is added.';
+/** AC-73 with CR-6: what HintWise admins can see, and why; the second sentence is the owner's (14 December 2026, decision 3). */
+export const PRIVACY_ADMINS = 'HintWise admins can see every ladder, class ladders too (handles, bot names, results and replays), to remove abusive names. Admins see each player\'s email address and when they last signed in.';
 /** AC-73: the runner reads what is entered. */
 export const PRIVACY_RUNNER = "The ladder's runner reads the source of every bot entered in a ladder, to play its matches.";
 

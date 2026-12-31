@@ -24,6 +24,13 @@ export const ALL_PROFILES: DisabilityProfile[] = [
 export type WcagLevel = 'A' | 'AA' | 'AAA';
 
 /**
+ * The level shown with an issue: a WCAG level, or 'best-practice' for a
+ * finding that is worth fixing but is not a failure of any WCAG success
+ * criterion on its own (its wcagCriterion then says so).
+ */
+export type IssueLevel = WcagLevel | 'best-practice';
+
+/**
  * Severity ranking, ordered. Higher index == more severe. Kept as a const
  * tuple so we can sort and compare without a separate lookup table.
  */
@@ -38,7 +45,7 @@ export interface Issue {
   title: string;
   severity: Severity;
   wcagCriterion: string;
-  wcagLevel: WcagLevel;
+  wcagLevel: IssueLevel;
   /** Which lived-experience profiles this issue degrades. */
   profiles: DisabilityProfile[];
   /** Plain-language description of the real-world impact. */
@@ -60,7 +67,7 @@ export interface RuleMeta {
   id: string;
   title: string;
   wcagCriterion: string;
-  wcagLevel: WcagLevel;
+  wcagLevel: IssueLevel;
   defaultSeverity: Severity;
   profiles: DisabilityProfile[];
 }
@@ -105,4 +112,9 @@ export interface Report {
   readingOrder: ReadingOrderNode[];
   /** Overall score 0-100. */
   score: number;
+  /**
+   * A plain note when only part of the page was checked (limits.ts), so a
+   * cut page is never shown as a clean pass; null when all of it was.
+   */
+  cut: string | null;
 }

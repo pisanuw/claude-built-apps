@@ -21,9 +21,9 @@ export const num = (v: unknown): number => {
  * The request body as text, or null when it is larger than `max` bytes. A
  * too-large Content-Length is refused before reading, and the stream is
  * cancelled as soon as it passes the limit, so a public function never holds
- * a huge body in memory.
+ * a huge body in memory. A Response works too (an outside app's answer).
  */
-export async function readBody(req: Request, max: number): Promise<string | null> {
+export async function readBody(req: Pick<Request, 'headers' | 'body'>, max: number): Promise<string | null> {
   const declared = Number(req.headers.get('content-length'));
   if (Number.isFinite(declared) && declared > max) return null;
   if (!req.body) return '';

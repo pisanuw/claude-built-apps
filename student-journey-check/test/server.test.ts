@@ -56,6 +56,11 @@ describe('netTransport', () => {
     const big = respond('x'.repeat(5000), { headers: { 'content-type': 'text/html' } });
     const t = netTransport({ fetchImpl: big as unknown as typeof fetch, lookup: publicDns, maxBytes: 1000 });
     expect((await t({ method: 'GET', url: 'https://a.com/', headers: {} })).text).toHaveLength(1000);
+    for (const [length, capped] of [[999, false], [1000, false], [1001, true]] as const) {
+      const f = respond('x'.repeat(length), { headers: { 'content-type': 'text/html' } });
+      const r = await netTransport({ fetchImpl: f as unknown as typeof fetch, lookup: publicDns, maxBytes: 1000 })({ method: 'GET', url: 'https://a.com/', headers: {} });
+      expect([r.text.length, r.capped]).toEqual([Math.min(length, 1000), capped]);
+    }
     const img = respond('PNG', { headers: { 'content-type': 'image/png' } });
     const t2 = netTransport({ fetchImpl: img as unknown as typeof fetch, lookup: publicDns });
     expect((await t2({ method: 'GET', url: 'https://a.com/', headers: {} })).text).toBe('');

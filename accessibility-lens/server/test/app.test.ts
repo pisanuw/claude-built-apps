@@ -81,3 +81,68 @@ describe('POST /api/scan', () => {
     expect([422, 500]).toContain(res.status);
   });
 });
+
+describe('per-address limit on POST /api/scan', () => {
+  const scanAs = (app: ReturnType<typeof createApp>, headers: Record<string, string> = {}) =>
+    request(app).post('/api/scan').set(headers).send({ url: 'https://example.com' });
+
+  it('allows the limit, then answers 429 with a plain message and Retry-After', async () => {
+    let now = 1_000_000;
+    const app = createApp({
+      ai: new HeuristicProvider(),
+      fetchImpl: htmlFetch(PAGE),
+      scanLimit: { limit: 2, windowMs: 60_000, now: () => now },
+    });
+    expect((await scanAs(app)).status).toBe(200);
+    expect((await scanAs(app)).status).toBe(200);
+    now += 15_000;
+    const refused = await scanAs(app);
+    expect(refused.status).toBe(429);
+    expect(refused.headers['retry-after']).toBe('45');
+    expect(refused.body.error).toBe('Too many scans from your address. Please wait 45 seconds and try again.');
+    // A new window starts once the old one is over.
+    now += 45_000;
+    expect((await scanAs(app)).status).toBe(200);
+  });
+
+  it('says "1 second" in the singular', async () => {
+    let now = 0;
+    const app = createApp({
+      ai: new HeuristicProvider(),
+      fetchImpl: htmlFetch(PAGE),
+      scanLimit: { limit: 1, windowMs: 1_000, now: () => now },
+    });
+    await scanAs(app);
+    now = 500;
+    expect((await scanAs(app)).body.error).toMatch(/wait 1 second and/);
+  });
+
+  it('on Netlify, counts each client address from Netlify\'s header separately', async () => {
+    const app = createApp({
+      ai: new HeuristicProvider(),
+      fetchImpl: htmlFetch(PAGE),
+      addressFrom: 'netlify',
+      scanLimit: { limit: 1 },
+    });
+    expect((await scanAs(app, { 'x-nf-client-connection-ip': '203.0.113.1' })).status).toBe(200);
+    expect((await scanAs(app, { 'x-nf-client-connection-ip': '203.0.113.1' })).status).toBe(429);
+    expect((await scanAs(app, { 'x-nf-client-connection-ip': '203.0.113.2' })).status).toBe(200);
+  });
+
+  it('never reads X-Forwarded-For, and off Netlify ignores the Netlify header', async () => {
+    const app = createApp({
+      ai: new HeuristicProvider(),
+      fetchImpl: htmlFetch(PAGE),
+      scanLimit: { limit: 1 },
+    });
+    expect((await scanAs(app, { 'x-forwarded-for': '198.51.100.1' })).status).toBe(200);
+    expect((await scanAs(app, { 'x-forwarded-for': '198.51.100.2' })).status).toBe(429);
+    expect((await scanAs(app, { 'x-nf-client-connection-ip': '198.51.100.3' })).status).toBe(429);
+  });
+
+  it('uses generous defaults: 30 scans a minute', async () => {
+    const app = createApp({ ai: new HeuristicProvider(), fetchImpl: htmlFetch(PAGE) });
+    for (let i = 0; i < 30; i++) expect((await scanAs(app)).status).toBe(200);
+    expect((await scanAs(app)).status).toBe(429);
+  });
+});

@@ -61,6 +61,11 @@ export interface ScanReport {
   unclassifiedCookies: string[];
   /** Cookies that were already there when the recording started (not counted). */
   preexistingCookies: string[];
+  /**
+   * True when the file had no cookies at all, so cookie leaks were not
+   * checked (absent in checks saved before 2026-12-10).
+   */
+  noCookies?: boolean;
   plugins: PluginSighting[];
   warnings: string[];
 }
@@ -99,6 +104,18 @@ function requestEvidence(r: Request, vendor: Vendor): Pick<Evidence, 'leak' | 'n
   return { leak: true };
 }
 
+/** How to keep the cookies in a Chrome export (DevTools since Chrome 130). */
+export const KEEP_COOKIES =
+  'in Chrome DevTools settings (the gear), under Preferences, Network, tick “Allow to generate HAR with sensitive data”; then, in the Network panel’s top bar, click the Export HAR button (the down arrow) and choose “Export HAR (with sensitive data)…”';
+
+/**
+ * The notice for a file with no cookies at all. Such a file is a Chrome
+ * export without the sensitive data, or a visit to a site that set no
+ * cookies; the file cannot tell which, so the notice says what was not
+ * checked and how to keep cookies, and the report never reads as clean.
+ */
+export const NO_COOKIES_NOTICE = `This file has no cookies in it, so cookie leaks were not checked, only tracker requests. That is right for a site that sets no cookies. If yours sets any (a cart, a login, analytics), record again with the cookies kept: ${KEEP_COOKIES}.`;
+
 const MODE_LABEL: Record<Mode, string> = { 'no-choice': 'before choosing', rejected: 'after Reject all' };
 
 export function modeLabel(mode: Mode): string {
@@ -111,18 +128,15 @@ export function analyze(capture: Capture, mode: Mode, now: Date = new Date()): S
   const warnings: string[] = [];
   const site = capture.siteHost;
 
-  if (capture.looksSanitized) {
-    warnings.push(
-      'This recording has no cookies in it at all. Newer Chrome versions remove cookies when saving a HAR unless you turn on “Allow to generate HAR with sensitive data” in DevTools settings and use “Export HAR (with sensitive data)”. Tracker requests below are still checked, but cookie leaks cannot be.',
-    );
-  }
+  if (capture.looksSanitized) warnings.push(NO_COOKIES_NOTICE);
   if (!cmp.name) {
     warnings.push('No consent banner was recognised (Complianz, CookieYes, Cookiebot, OneTrust, Borlabs and Real Cookie Banner are). If your banner is another one, findings are still valid, but the click moment cannot be found.');
   }
   if (mode === 'rejected' && cmp.name) {
     if (cmp.choice === 'accepted' || cmp.choice === 'custom') {
       warnings.push(`${cmp.name}’s cookie says the visitor ${cmp.choice === 'accepted' ? 'accepted' : 'made a custom choice'}, not Reject all. Only what happened before that click is counted.`);
-    } else if (cmp.choiceIndex === -1) {
+    } else if (cmp.choiceIndex === -1 && !capture.looksSanitized) {
+      // In a file with no cookies the choice cookie is missing too; the notice above covers it.
       warnings.push(`No Reject all choice was found in ${cmp.name}’s cookie. Make sure you clicked Reject all and then opened at least one more page while recording.`);
     }
   }
@@ -216,6 +230,7 @@ export function analyze(capture: Capture, mode: Mode, now: Date = new Date()): S
     findings: sorted,
     unclassifiedCookies: [...unclassified].sort(),
     preexistingCookies: [...preexisting].sort(),
+    noCookies: capture.looksSanitized,
     plugins: pluginInventory(capture),
     warnings,
   };

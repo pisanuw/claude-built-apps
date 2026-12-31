@@ -1,0 +1,4 @@
+{
+  "header": "Names of other forehead-guessing and charades apps and games, and their makers, that Share-a-Deck must never use in a deck, a page, a title or a file name (SPEC AC-2, AC-82). Matched case-insensitively as substrings. This file and its test are the only places they appear.",
+  "names": ["heads up", "headsup", "heads-up!", "hedbanz", "headbandz", "ellen's game", "ellen degeneres", "warner bros", "charades!", "psych!", "piccolo charades", "forehead quiz app"]
+}

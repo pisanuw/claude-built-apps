@@ -51,7 +51,7 @@ export function ProfilePanel({ report }: ProfilePanelProps): JSX.Element {
   return (
     <section aria-labelledby="profiles-heading" className="mt-8">
       <h2 id="profiles-heading" className="mb-4 font-display text-2xl font-semibold text-ink">
-        Experience it as each user
+        What each group meets
       </h2>
 
       <div role="tablist" aria-label="Disability profiles" onKeyDown={onKeyDown} className="flex flex-wrap gap-2">
@@ -90,7 +90,9 @@ export function ProfilePanel({ report }: ProfilePanelProps): JSX.Element {
 
         <h3 className="mb-3 mt-8 font-display text-xl font-semibold text-ink">
           {issues.length === 0
-            ? 'No detected issues for this group'
+            ? report.cut
+              ? 'No detected issues for this group in the part checked'
+              : 'No detected issues for this group'
             : `${issues.length} issue${issues.length === 1 ? '' : 's'} affecting this group`}
         </h3>
         <div className="space-y-4">

@@ -1,0 +1,20 @@
+name: Postgres 17 for tests
+description: >-
+  Starts a throwaway PostgreSQL 17 on 127.0.0.1 for tests that need real, separate connections (PGlite has one).
+  Use it instead of a `services:` container: those pull their image without signing in, and the registries refuse
+  runners now and then (Docker Hub on 16 December 2026, ECR Public's "Data limit exceeded" from 26 December).
+  Superuser postgres, password race. The step fails when the server cannot be had; it never skips.
+
+inputs:
+  port:
+    description: The port on 127.0.0.1; one of its own per app.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Install and start Postgres 17
+      shell: bash
+      run: bash "$GITHUB_ACTION_PATH/start.sh"
+      env:
+        PORT: ${{ inputs.port }}

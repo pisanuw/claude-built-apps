@@ -53,7 +53,8 @@ For each open popup:
 
 - Keyboard focus moves into it when it opens
 - Tab stays inside it while it is open (Shift+Tab too)
-- The Escape key closes it, and focus lands somewhere sensible afterwards
+- The Escape key closes it, and focus lands somewhere sensible afterwards (not
+  for chat buttons, and not for age gates, which are answered rather than closed)
 - The close button has a name a screen reader can read, and is at least
   24 × 24 pixels
 - Screen readers are told a popup opened (a dialog), it has a title, and the

@@ -33,7 +33,10 @@ testable with no API key.
   set via inline `style` attributes and walks inline-style ancestors for the
   background, defaulting to white. It will miss contrast problems defined in
   stylesheets. This is stated in the UI and the rule's doc comment so results are
-  never oversold.
+  never oversold. The minimum is 4.5:1 for all text: WCAG's 3:1 for large-scale
+  text (24px, or 18.66px bold) is not applied, because inline styles do not show
+  reliably how large text is drawn; when the ratio is 3:1 or more, the finding
+  says the text passes if it is large (2026-12-10).
 - **Rule set is a curated subset of WCAG 2.1**, not a complete audit. Eleven
   high-value, unambiguous rules were chosen (alt text, labels, headings, link
   text, button names, language, title, viewport zoom, duplicate ids, positive
@@ -78,6 +81,28 @@ easy to tune in `engine/analyze.ts`. They are not a recognized WCAG metric.
   deployment should also run the fetcher in a network-restricted egress sandbox.
 - Request body is capped (64 kB) and fetched pages are capped (4 MB) with a 12 s
   timeout.
+- The scan bounds its work (`server/src/engine/limits.ts`): a page is read up to
+  60,000 elements, 512 levels of nesting, or a nesting-depth sum of 1,500,000, and
+  the report carries a note when it was cut, which also says that a finding near the
+  cut may be caused by the cut. Names are cut to 500 characters and quoted ids to
+  200. Long names and ids only ever lose their end, which no check depends on. The
+  limits bound the size of the work, not its time: the parser and the DOM library
+  can still be slow on some pages within them, and a deadline for the scan is a
+  possible later change.
+- `/api/scan` allows 30 scans a minute per address, then answers 429 with a
+  Retry-After header. An IPv4 address counts as itself, an IPv6 address by its /64.
+  On Netlify the address is the `x-nf-client-connection-ip` header; the limit rests
+  on Netlify setting it itself and replacing any value a visitor sends.
+  X-Forwarded-For, which a visitor can set, is never read. The standalone server
+  counts the connection's address, so behind a proxy (Render) every visitor counts
+  as one address and shares one limit. The counts are kept in memory, so each warm
+  function instance counts on its own and a new instance starts at zero: it slows
+  one address sending scan after scan, but it is not a hard cap across instances.
+  The table keeps at most 10,000 addresses; past that the window that started first
+  is dropped (it is the nearest to its end, and refusing new addresses would turn
+  away people who have not scanned). Netlify's own rate-limit rules would be
+  stronger, but they are set in `netlify.toml`, and the deploy runner writes its own
+  config for this site.
 
 ## Testing
 
@@ -92,5 +117,5 @@ easy to tune in `engine/analyze.ts`. They are not a recognized WCAG metric.
 - Persisting and sharing reports (the idea mentioned a shareable link). Would add
   a datastore; deliberately skipped to keep the deploy stateless and free.
 - Headless-browser rendering for SPA support.
-- Authentication, rate limiting, and per-user API keys.
+- Authentication, a rate limit shared across function instances, and per-user API keys.
 - A richer accessible-name computation (the current one is a pragmatic subset).

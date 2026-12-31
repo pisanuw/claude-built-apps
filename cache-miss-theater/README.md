@@ -59,8 +59,9 @@ Built from idea 2026-10-10 n2 in
    pass), perturbed by a seeded RNG over sizes, element types and cache
    geometry. Every answer comes from simulating the exact code shown. Any
    question opens in the editor to step through. Export as Markdown with an
-   answer key or as QTI 1.2 (numerical and multiple-choice items, the dialect
-   Canvas imports).
+   answer key or as a QTI 1.2 package (numerical and multiple-choice items):
+   a `.zip` with `imsmanifest.xml` and the assessment, which is what Canvas's
+   Import Course Content asks for ("QTI .zip file").
 
 Eight presets: row-major vs column-major sum, matrix multiply ijk vs ikj,
 blocked matrix multiply with a block-size sweep, naive vs blocked transpose,
@@ -101,8 +102,11 @@ sharing.
   the real cache uses FIFO or random replacement, so a few "conflict" misses
   under those policies are really policy misses. This is the usual textbook
   definition but worth knowing.
-- The QTI export follows the Canvas QTI 1.2 dialect but has not been imported
-  into a live Canvas course yet.
+- The QTI package follows Canvas's QTI 1.2 dialect and the layout its
+  importer reads (the manifest first, then every `.xml` in the package), but
+  it has not been imported into a live Canvas course yet: try it in a sandbox
+  course first. The `.zip` is written by a small built-in writer (stored, not
+  compressed), so the export adds no dependency.
 
 ## Development
 
@@ -111,7 +115,7 @@ npm install
 npm run dev        # Vite dev server
 npm run lint
 npm run typecheck
-npm run coverage   # vitest, 62 tests, thresholds 85%
+npm run coverage   # vitest, 91 tests, thresholds 85%
 npm run build      # dist/
 ```
 

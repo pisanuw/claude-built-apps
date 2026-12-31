@@ -367,8 +367,11 @@ The contract is `platform/src/signin/README.md`.
 - **Footer** of every visitor email, text and HTML: why this address got it
   (per type), "Questions or trouble signing in? support@hintwise.org (or
   just reply).", "HintWise builds tools for small businesses, startups and
-  educators. More apps: studio.hintwise.org", and "Stop all email from
-  HintWise (sign-in links too)". No postal address (owner): every
+  educators. More apps: hintwise.org", and "Stop all email from
+  HintWise (sign-in links too)". The More apps link was
+  studio.hintwise.org (it answers 301 to hintwise.org) until 10 Dec 2026;
+  a function sends the new one from its next deploy (sign-in-link,
+  auth-email-hook, app-notify). No postal address (owner): every
   HintWise email is transactional, app-notify included (only what the
   person opted into about the app they use, never promotion as its
   purpose). Promotional email would first need a PO box in the footer
@@ -502,7 +505,8 @@ Ship order, each step a "Supabase admin" dispatch after the owner's yes:
 the sign-in panel, in the person's panel next to Sign out) lets a signed-in person delete their
 account. The `delete-account` edge function
 (platform/src/account/delete-service.ts) checks the session token, needs a
-sign-in from the last 15 minutes and the word DELETE, then runs
+sign-in from the last 15 minutes and the word DELETE, then asks every outside
+app to forget the person (below), and only when all of them are done runs
 `platform.delete_hintwise_data(uid)` (shared/0004_account_deletion.sql):
 
 - In `platform` and every `app_%` schema, each column with a foreign key to
@@ -521,9 +525,71 @@ sign-in from the last 15 minutes and the word DELETE, then runs
   they are listed in `platform.account_auto_references` (0005; today
   `public.profiles`, from `public.handle_new_user`), and their rows go with
   the sign-in by cascade.
-- Data a HintWise app keeps outside this project (UpvoteMe, PasteMD) is not
-  covered yet.
-- The log holds counts and outcomes only (an error logs its SQLSTATE code).
+- **Outside apps** (owner, 22 Dec 2026: "Do the full fix afterwards"). An app
+  that keeps a person's data in its own store is listed, with its forget
+  address, in `platform/src/account/outside-apps.ts` (`OUTSIDE_APPS`, the one
+  list; today Autocomplete Mess, `https://autocomplete-mess.hintwise.org/api/forget`).
+  Before it deletes anything, the function sends each one, all at once,
+  `POST <forgetUrl>` with `Authorization: Bearer <the person's session token>`
+  (the same token, already checked as recent) and `{"confirm":"DELETE"}`, with
+  8 seconds to answer and no redirect followed.
+- **The forget contract**, which an app answers before it is listed:
+  - it checks the token itself (`GET https://auth.hintwise.org/auth/v1/user`
+    with the public anon key), removes everything it keeps for that account,
+    and answers 200 `{"forgotten": true}` (removed) or `{"forgotten": false}`
+    (nothing was stored, also on a repeat);
+  - it never logs, stores or forwards the `Authorization` header or the
+    token: it sends it only to the sign-in service to check it. The token
+    reads and writes the person's rows in every HintWise app until it
+    expires, so a listed app's function is reviewed for that before it joins
+    the list;
+  - anything else (another status, a redirect, no boolean `forgotten`, an
+    answer over 4 KB, no answer in time) is a failure.
+- **When an outside app fails**, nothing more is deleted, and the person gets
+  503 "We could not confirm that your data in <app> was removed, so your
+  account was not deleted. Try again in a minute, or email
+  support@hintwise.org." ("Try again later" when the app answered 429, whose
+  limit may last the hour; "could not confirm", because a late or lost answer
+  may follow a removal that happened). So
+  the account is never deleted while an outside app may still hold the
+  person's data. An app's forget cannot be undone, though: an app that
+  removed the data and answered late, or answered done beside one that
+  failed, has already forgotten the person while the account stays, and it
+  answers "nothing stored" on the retry, which finishes the job. Likewise,
+  if every app answered done and `delete_hintwise_data` then fails, the
+  outside data is gone and the account stays until a retry.
+- **Where the token goes:** only to a `https://<label>.hintwise.org/<path>`
+  address with the app's own label, and only when that label is on the
+  sign-in allow-list (`isAppLabel`: the generated app-hosts list or
+  `EXTERNAL_APP_LABELS`), checked in code before any request and tested. Take
+  an app out of `OUTSIDE_APPS`, and redeploy delete-account, before its site
+  is retired, so its name never gets anyone's token.
+- **Not reached yet** (`NOT_REACHED_APPS`). The rule: every HintWise app (one
+  served at `https://<app>.hintwise.org`) that keeps a person's data outside
+  the shared project, under their HintWise sign-in or their email address, is
+  in `OUTSIDE_APPS` or here; data in the project with no key to `auth.users`
+  counts as outside. Today: UpvoteMe (NextAuth users in `app_upvoteme`, with
+  no key to `auth.users`), PasteMD (users and posts in Netlify Blobs, keyed by
+  email address), YPai (conversations and saved keys in SQLite on its Render
+  server), Chess TD (its own accounts, Google sign-in on its Render server,
+  `td.hintwise.org`) and MeetMe (its own accounts and calendar access, Google
+  sign-in on its Netlify functions; both from docs/google-oauth.md). Each
+  moves to `OUTSIDE_APPS` once it answers the forget contract at its
+  hintwise.org address; then delete-account is redeployed. The messages name
+  them, so they say no more than is done:
+  - before deleting, the template's "Delete my account" description says "It
+    does not reach UpvoteMe, PasteMD, YPai, Chess TD or MeetMe: delete what
+    you made there first." (while that can still be done: an app keyed to the
+    sign-in cannot be reached once it is gone);
+  - after, the success message reads "Your account is deleted, and so is your
+    data in every HintWise app but UpvoteMe, PasteMD, YPai, Chess TD and
+    MeetMe. If you used any of them, delete what you made there, or email
+    support@hintwise.org." The function sends it with `deleted`, and the
+    template shows the function's words (its own `DELETED_MESSAGE` and the
+    description are the same text, kept equal by a platform test).
+- The log holds counts and outcomes only (an error logs its SQLSTATE code; an
+  outside app that failed logs its label and the kind of failure). It never
+  says whether an outside app held anything for the person.
 - Rules for app schemas: every table holding a person's rows has a foreign
   key to `auth.users(id)`, and a table that points at another app table uses
   `on delete cascade` (a `no action` key there makes the delete fail, and the
@@ -533,7 +599,10 @@ sign-in from the last 15 minutes and the word DELETE, then runs
   user's `last_sign_in_at`. After "data-deleted" the app signs out every
   session of the person (scope global).
 - Known small race: if another app creates a row for the person between the
-  check and the sign-in's removal, that row cascades away with it.
+  check and the sign-in's removal, that row cascades away with it. Likewise,
+  an outside app that writes for the person (a game open in another tab)
+  between its forget and the sign-in's removal keeps that write, under an
+  account that no longer exists.
 
 ## 3. LLM calls: bring your own key, or the owner's key behind caps
 
@@ -567,6 +636,21 @@ model wherever deterministic code does the job.
   4. writes one `llm_usage` row (tokens, cost from the pricing table below,
      ok/error) and returns the Messages API response unchanged, or with
      `stream: true` passes the events on (below).
+- **App-key mode, for visitors who are not signed in** (owner, 15 Nov:
+  "1a"; `shared/0013_llm_app_anon.sql`). An app's own server sends
+  `x-hintwise-app-key: <secret>` with the public anon key as the bearer; when
+  the secret's sha256 matches the app's `platform.llm_app_anon` row (admin
+  command `anon-setup <slug> --key-sha256=<hex>`), the call runs as the
+  row's stand-in user, so every cap counts all such visitors as one person.
+  Browsers cannot send the header.
+  - **App key only** (owner, 14 Dec: "14dec06:46 yes all";
+    `shared/0018_llm_app_key_only.sql`). `llm_apps.app_key_only`, default
+    false. When true, the gateway refuses with 403 `app` every call for the
+    app that does not carry the app's own valid key, `check` included, so a
+    signed-in account cannot spend the visitors' shared allowance directly; a
+    wrong key is still 401. Set with `anon-setup ... --app-key-only` or SQL.
+    Order to ship: `apply-shared`, then `deploy-gateway`, then the ops file.
+    Let Me Claude That: `ops/letmeclaudethat-app-key-only.sql`.
 - **Thinking and effort** (Claude API documentation, checked 18 Nov).
   - All three models run adaptive thinking when a request has no `thinking`
     field. So a reply can begin with a `thinking` block (its text is empty
@@ -686,7 +770,7 @@ model wherever deterministic code does the job.
   check it again when a model is added. Cache writes are priced at the
   5-minute rate.
 - Deploying the gateway: `deploy-gateway` in the Supabase admin workflow
-  (Supabase CLI via `supabase/setup-cli@v2`, `supabase functions deploy
+  (Supabase CLI via `supabase/setup-cli@v3`, `supabase functions deploy
   llm-gateway`), and `set-gateway-key` writes the `ANTHROPIC_API_KEY` function
   secret from the repo secret of the same name. The gateway's pure logic
   (caps, pricing, request validation, thinking settings, streaming and its

@@ -1,4 +1,4 @@
-import { extractFacts } from '../core/extract';
+import { extractFacts, PARTIAL_NOTE } from '../core/extract';
 import type { PageError, PageFacts } from '../core/types';
 import { bareHost } from '../core/urls';
 
@@ -14,6 +14,8 @@ export interface RawResponse {
   /** Lower-case header names. */
   headers: Record<string, string>;
   text: string;
+  /** True when the page was longer than the transport reads, so `text` is only its start. */
+  capped?: boolean;
 }
 
 export type Transport = (req: RawRequest) => Promise<RawResponse>;
@@ -59,7 +61,8 @@ export async function fetchFacts(site: string, url: string, transport: Transport
     }
     const type = res.headers['content-type'] ?? '';
     if (type && !/html|xml/i.test(type)) return { url, error: 'That address is not a web page.', status: res.status };
-    return extractFacts(res.text, finalUrl, res.status);
+    const facts = extractFacts(res.text, finalUrl, res.status);
+    return res.capped ? { ...facts, partial: PARTIAL_NOTE } : facts;
   } catch (e) {
     if (e instanceof CheckError) return { url, error: e.message };
     return { url, error: 'The page could not be read.' };

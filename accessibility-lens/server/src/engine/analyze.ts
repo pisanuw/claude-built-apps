@@ -9,6 +9,7 @@ import type {
 import { ALL_PROFILES, SEVERITY_ORDER } from './types.js';
 import { ALL_RULES } from './rules/index.js';
 import { buildReadingOrder } from './screenReaderOrder.js';
+import { cutNote, cutPage, PAGE_LIMITS, type PageLimits } from './limits.js';
 
 /** Penalty weight applied to the score for each issue, by severity. */
 const SEVERITY_WEIGHT: Record<Severity, number> = {
@@ -21,6 +22,8 @@ const SEVERITY_WEIGHT: Record<Severity, number> = {
 export interface AnalyzeOptions {
   /** Rules to run; defaults to the full registry. Injectable for testing. */
   rules?: typeof ALL_RULES;
+  /** Page limits (limits.ts); injectable for testing. */
+  limits?: PageLimits;
 }
 
 /**
@@ -34,7 +37,11 @@ export function analyzeHtml(
   options: AnalyzeOptions = {},
 ): Report {
   const rules = options.rules ?? ALL_RULES;
-  const dom = new JSDOM(html);
+  // Bound the work before any rule runs (limits.ts): the page is read up to
+  // the element limits, so every walk below is at most MAX_DEPTH deep.
+  const limits = options.limits ?? PAGE_LIMITS;
+  const pageCut = cutPage(html, limits);
+  const dom = new JSDOM(pageCut.html);
   const doc = dom.window.document;
 
   const issues: Issue[] = [];
@@ -58,6 +65,7 @@ export function analyzeHtml(
     profileScores,
     readingOrder,
     score,
+    cut: cutNote(pageCut, limits),
   };
 }
 

@@ -84,6 +84,7 @@ Details: docs/platform.md sections 2 and "Sign-in links".
 - **Email: a 6-digit code** (owner, 22 November 2026: "it should send a 6 digit code like upvoteme, so all hintwise apps have the same approach to sign-in and magic link/code", and "That should be the default for all new apps"). The platform's `sign-in-link` function emails the code, with the link below it while apps move to the code; the template's `sendMagicLink` asks for it and `mountSignIn` shows the code box. **Never `signInWithOtp`**: the email hook refuses that for hintwise.org pages. An app with its own sign-in UI uses `sendMagicLink` and `verifySignInCode` and has the same box (the template's README, "Email sign-in").
 - **New app label:** in option A, run `npm run app-hosts` in `platform/` and commit it (CI fails while it's stale). In option B, add the label to `EXTERNAL_APP_LABELS`. In both cases `sign-in-link` and `delete-account` are then redeployed, or email links and account deletion are refused for the app.
 - **"Delete my account" is required** (`account.ts`, in the person's panel next to Sign out).
+- **Data kept outside the shared project** (Netlify Blobs, its own database): the app answers the forget contract and is listed in `platform/src/account/outside-apps.ts`, then `delete-account` is redeployed, so a deletion from any HintWise app reaches it (docs/platform.md, "Account deletion").
 - Sign-in returns only to `https://*.hintwise.org/**`: not localhost, netlify.app or deploy previews. Tests and the Playwright walkthrough use fakes.
 
 ## 5. Data
@@ -118,7 +119,7 @@ Every HintWise app has the same "built by" footer: the HintWise icon, then the o
 - **Layout:** don't make `body` a row flexbox, or the footer sits beside the app. Column flex and grid are fine (`:host` spans every grid column).
 - **CSP:** a `style-src` without `'unsafe-inline'` must list `FOOTER_STYLE_CSP` (today `'sha256-4VDViIffTKl8oDDJg58VHCVBOHSQm7GPM7eZ1fAKuzc='`). Otherwise the browser drops the style, and the footer shows unstyled and left-aligned (PasteMD, 11 Nov).
 - **Live check:** `curl -s https://<slug>.hintwise.org/ | grep -c data-site-footer` prints 1.
-- **Every app at once:** `node scripts/footer-audit.mjs` compares each live app's footer with `footerHtml()` today (read-only; exit 1 when any app is stale, differs, missing or duplicated). Keeper runs it every week (owner, 18 Nov 2026). A stale footer in an option A app means the app has not been deployed since the footer changed. A footer whose "More apps" link is still the old studio.hintwise.org (it answers 301 to hintwise.org) counts as current: the link moved to hintwise.org on 7 Dec 2026 with no app redeployed for it.
+- **Every app at once:** `node scripts/footer-audit.mjs` compares each live app's footer with `footerHtml()` today (read-only; exit 1 when any app is stale, differs, missing or duplicated). Keeper runs it every week (owner, 18 Nov 2026). A stale footer in an option A app means the app has not been deployed since the footer changed. A footer whose "More apps" link is still the old studio.hintwise.org (it answers 301 to hintwise.org) counts as current: the link moved to hintwise.org on 7 Dec 2026 with no app redeployed for it. Such an app is marked: `oldLink: true` in `--json`, "old link" at the end of its row, and a count after the summary line. `OLD_PROJECTS_LINK` goes once that count is 0; removing it earlier turns those apps into `differs`.
 - **Changing the footer:**
   - Only the owner changes the wording. Edit `scripts/site-footer.mjs` and run `node --test scripts/site-footer.test.mjs`.
   - Apps in this repo pick it up on their next deploy; a manual Deploy run with `all` costs credits for every app.
@@ -144,7 +145,7 @@ From `platform/brand/README.md`:
 ### The favicon
 
 - An app with its own icon keeps it. Chess TD keeps its chess piece, for example.
-- An app with none uses the HintWise icon: paste the tag in `platform/brand/favicon-link.html` into `<head>`. It's an inline SVG, so there's no file to serve. Its `data:` address is percent-encoded (space as `%20`, `<` as `%3C`, `>` as `%3E`, `#` as `%23`) so the HTML validator accepts it; encode an app's own inline icon the same way.
+- An app with none uses the HintWise icon: paste the tag in `platform/brand/favicon-link.html` into `<head>`. It's an inline SVG, so there's no file to serve. Its `data:` address is percent-encoded, which the HTML validator requires. Encode an app's own inline icon the same way: write the SVG with single quotes and pass it through `encodeURIComponent`. By hand, encode at least space (`%20`), `<` (`%3C`), `>` (`%3E`), `%` (`%25`), `{`, `}`, `|`, `^`, `\` and line breaks, and `#` (`%23`, as in `fill='%23312E81'`): a browser ends the address at a bare `#`, so the icon is cut off there and does not show.
 - `platform/brand/favicon.ico`, `hintwise-icon-*.png` and `apple-touch-icon.png` are there if a manifest needs PNGs.
 
 ### Light and dark mode
@@ -167,6 +168,11 @@ Every HintWise app has a light and dark mode switch (owner, 27 Nov 2026; Manager
 - **App events:** `window.hintwise?.track('<name>', { short: 'props' })` for the actions that matter (a search picked, an operation run). Never put what a visitor typed in a prop.
 - **Privacy text:** don't promise "no tracking" or "nothing is sent anywhere". Say what stays private (what the visitor enters or uploads) and that visits are counted without cookies.
 - **CSP:** a `connect-src` must allow `https://auth.hintwise.org`.
+
+### robots.txt and sitemap
+
+- **Option A:** the deploy writes `robots.txt` and `sitemap.xml` for `https://<app>.hintwise.org` (`scripts/site-sitemap.mjs`) when the built publish dir has none: the root plus every other top-level `.html` page, skipping `404.html` and pages with `<meta name="robots" content="noindex">`. **Don't add them yourself** unless the app needs more (then ship both, with a `Sitemap:` line in robots.txt). Set `sitemap: false` in target.yml only if the app must stay out of search.
+- **Option B:** ship `robots.txt` (with `Sitemap: https://<host>/sitemap.xml`) and `sitemap.xml` in the app's static files, and keep any SPA fallback non-forced so the files are served.
 
 ## 7. Model calls
 

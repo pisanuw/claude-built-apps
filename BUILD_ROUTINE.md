@@ -15,13 +15,19 @@ Google sign-in button rules, the deploy rules and the finish checklist below
 still apply to every project, as build-day.md says.
 
 Since 9 November 2026 (owner's decision) the routine builds **one substantial
-project per week** instead of one small app per day. A project takes up to
-seven build days. Each day is a fresh session; the only state it inherits is
+project at a time** instead of one small app per day, and the next project
+starts right after each launch (owner, 18 December 2026: "projects start one
+after another"; until then one project per week). A project aims at about
+three build days, more or less as it needs (owner, 18 December 2026: "shorten
+the development time down to 3 days", "we can spend more or less time"; until
+then up to seven). Each day is a fresh session; the only state it inherits is
 the project's own `<slug>/HANDOFF.md`, which this routine rewrites at the end
 of every day and which the owner can paste into any other session to continue
 the work. Apps use the shared platform in `docs/platform.md` (Supabase for
 sign-in and data, the LLM gateway, backend-hub) instead of being single-page
 tools.
+
+**Full speed (the owner, 2026-12-26T08:27Z: "go full speed on builds, if you hit a session limit, just restart the task, no throttling, run things in parallel, no more x number of days to build, do things asap").** No day limit, no one-milestone-a-day, no "day 7": a run builds until the project launches or it cannot go on, and PManager starts the next run at once. Several projects run at once, one conductor session each, each working only on the project its run names. Usage-limit stops are restarted at the reset, without pacing. The details are in hintwise-workflow routines/build-day.md ("Full speed"), which wins over the day rules below. The release rules and what needs the owner's yes are unchanged.
 
 Repos pisanuw/daily-project-ideas, pisanuw/claude-built-apps and pisanorg/yusuf
 are cloned. Push directly to each repo's default branch (main, main, master),

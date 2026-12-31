@@ -120,14 +120,70 @@ export function deleteStudent(l: Ledger, studentId: string): { ledger: Ledger; a
 
 export const attachmentKey = (requestId: string, attachmentId: string) => `${requestId}/${attachmentId}`;
 
-/** Every course the professor knows this student from: their own roster entries plus every request, deduplicated, oldest first. */
-export function coursesFor(l: Ledger, studentId: string): CourseTaken[] {
+/** A course as the outline shows it: one entry per course, term and role, from the roster and the requests. */
+export interface MergedCourse extends CourseTaken {
+  /** Where the grade shown came from: the professor's roster, or a student's request ('' when there is none). */
+  gradeFrom: 'roster' | 'request' | '';
+  /** True when the professor's roster lists this course, term and role. */
+  onRoster: boolean;
+  /** Other grades the student reported for this course, term and role, different from the one shown. */
+  otherGrades: string[];
+}
+
+/** A course, as the outline matches it: its code, or its title when it has no code (trimmed, any case). */
+export const courseKey = (c: CourseTaken) => key(c.code || c.title);
+/** A course and term, without the role: the roster's line and the request's line for one class share it. */
+export const courseTermKey = (c: CourseTaken) => `${courseKey(c)}|${key(c.term)}`;
+
+/**
+ * The student's courses, oldest term first, one entry per course, term and
+ * role (an empty role counts as "student"): a TA row and a student row of the
+ * same course stay apart, so a grade reported in one role is never put on
+ * a row of another role.
+ *
+ * The roster (the professor's own record) comes first and wins a field it
+ * fills in. A roster entry keeps the roster's code and title: a name from a
+ * request is the student's word, never put on the professor's line. A grade
+ * the roster leaves empty is taken from the student's requests, so nothing the
+ * student reported is lost (the outline marks it as theirs). Requests
+ * are read with `leadRequestId` first (the one a letter is being written for),
+ * then the others newest first. A request grade that differs from the one
+ * shown is kept in `otherGrades` for the professor to check.
+ */
+export function coursesFor(l: Ledger, studentId: string, leadRequestId?: string): MergedCourse[] {
   const s = student(l, studentId);
-  const all = [...(s?.courses ?? []), ...l.requests.filter((r) => r.studentId === studentId).flatMap((r) => r.packet.courses)];
-  const seen = new Map<string, CourseTaken>();
-  for (const c of all) {
-    const k = `${key(c.code || c.title)}|${key(c.term)}`;
-    if (!seen.has(k)) seen.set(k, c);
+  const lead = (r: LedgerRequest) => (r.packet.id === leadRequestId ? 0 : 1);
+  const requests = l.requests
+    .map((r, i) => ({ r, i }))
+    .filter(({ r }) => r.studentId === studentId)
+    .sort((a, b) => lead(a.r) - lead(b.r) || b.r.packet.createdAt.localeCompare(a.r.packet.createdAt) || b.i - a.i)
+    .map(({ r }) => r);
+  const tagged = [
+    ...(s?.courses ?? []).map((c) => ({ c, from: 'roster' as const })),
+    ...requests.flatMap((r) => r.packet.courses.map((c) => ({ c, from: 'request' as const }))),
+  ];
+  const seen = new Map<string, MergedCourse>();
+  for (const { c, from } of tagged) {
+    const k = `${courseTermKey(c)}|${key(c.role) || 'student'}`;
+    const m = seen.get(k);
+    if (!m) {
+      seen.set(k, { ...c, gradeFrom: c.grade.trim() ? from : '', onRoster: from === 'roster', otherGrades: [] });
+      continue;
+    }
+    // A roster line keeps the roster's name: a code or title from a request is the student's word.
+    if (!(m.onRoster && from === 'request')) {
+      if (!m.code.trim()) m.code = c.code;
+      if (!m.title.trim()) m.title = c.title;
+    }
+    if (!m.role.trim()) m.role = c.role;
+    const g = c.grade.trim();
+    if (!g) continue;
+    if (!m.grade.trim()) {
+      m.grade = c.grade;
+      m.gradeFrom = from;
+    } else if (from === 'request' && key(g) !== key(m.grade) && !m.otherGrades.some((o) => key(o) === key(g))) {
+      m.otherGrades.push(g);
+    }
   }
   return [...seen.values()].sort((a, b) => (termKey(a.term) ?? 0) - (termKey(b.term) ?? 0));
 }

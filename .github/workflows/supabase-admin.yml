@@ -41,7 +41,8 @@
 #                            request; remove ONLY on a request sent from that address that passes DMARC,
 #                            or after a confirming reply from it
 #   anon-setup <arg: slug>   flag --key-sha256=<hex>: the stand-in sign-in visitors+<slug>@hintwise.org and
-#                            platform.llm_app_anon (shared/0013) for anonymous gateway use; anon-off <arg> removes it
+#                            platform.llm_app_anon (shared/0013) for anonymous gateway use; anon-off <arg> removes it;
+#                            with --app-key-only also llm_apps.app_key_only (shared/0018): no call without the app key
 #   account-deletion-test    live test of Delete my account with a throwaway sign-in (masked; counts only)
 #   gateway-check            post-deploy check of llm-gateway as the test app gateway-check (cheapest model,
 #                            $0.05 a day; switched off again at the end of every run): a fresh masked app
@@ -207,13 +208,13 @@ jobs:
           git push origin "HEAD:$GITHUB_REF_NAME"
           echo "Committed platform/supabase.json."
 
-      - uses: supabase/setup-cli@v2
+      - uses: supabase/setup-cli@v3
         if: inputs.command == 'deploy-function' || inputs.command == 'deploy-gateway' || inputs.command == 'set-gateway-key' || inputs.command == 'set-sign-in-secrets' || inputs.command == 'notify-schedule' || inputs.command == 'report-secret' || inputs.command == 'email-hook'
         with:
           version: latest
-          # Resolving "latest" without a token hits GitHub's unauthenticated rate limit
-          # (failed run 43611572630, 14 Nov); the run's own token lifts it.
-          github-token: ${{ github.token }}
+          # v3 resolves and installs the CLI from npm and takes no github-token (the
+          # v2 token was there for GitHub's unauthenticated rate limit, failed run
+          # 43611572630, 14 Nov).
 
       - name: Deploy an edge function
         if: inputs.command == 'deploy-function' || inputs.command == 'deploy-gateway'

@@ -73,6 +73,42 @@ export function matrixCases(): MatrixCase[] {
   return out;
 }
 
+/**
+ * The footer's "More apps" line as the email fixtures were rendered (main at
+ * 4864b8a and 1382bd3: studio.hintwise.org) and as it is since 10 Dec 2026
+ * (hintwise.org, email.ts STUDIO_URL), in the text and in the HTML.
+ */
+const MORE_APPS_STYLE = 'color:#312E81;text-decoration:underline';
+export const MORE_APPS_NEW = {
+  text: 'More apps: https://hintwise.org/',
+  html: `More apps: <a class="hw-link" href="https://hintwise.org/" style="${MORE_APPS_STYLE}">hintwise.org</a>`,
+};
+export const MORE_APPS_OLD = {
+  text: 'More apps: https://studio.hintwise.org/',
+  html: `More apps: <a class="hw-link" href="https://studio.hintwise.org/" style="${MORE_APPS_STYLE}">studio.hintwise.org</a>`,
+};
+
+/**
+ * A message with today's "More apps" link put back to the old one, so the
+ * fixtures still prove that nothing else changed. Throws unless the text and
+ * the HTML each hold today's line exactly once and the old one not at all.
+ */
+export function withOldMoreAppsLink<M extends { text: string; html: string }>(m: M): M {
+  const swap = (s: string, key: 'text' | 'html'): string => {
+    const parts = s.split(MORE_APPS_NEW[key]);
+    if (parts.length !== 2 || s.includes(MORE_APPS_OLD[key])) {
+      throw new Error(`expected today's "More apps" ${key} line once, and the old one never (found it ${parts.length - 1} time(s))`);
+    }
+    return parts.join(MORE_APPS_OLD[key]);
+  };
+  return { ...m, text: swap(m.text, 'text'), html: swap(m.html, 'html') };
+}
+
+/** A plan with each message's "More apps" link put back to the old one (withOldMoreAppsLink). */
+export function withOldMoreAppsLinks(plan: HookPlan): HookPlan {
+  return plan.action === 'send' ? { ...plan, messages: plan.messages.map(withOldMoreAppsLink) } : plan;
+}
+
 /** A plan as the fixture keeps it: every field, each message's HTML as its sha256 (the text is kept whole). */
 export function pinnedPlan(plan: HookPlan): Record<string, unknown> {
   if (plan.action === 'refuse') return { ...plan };

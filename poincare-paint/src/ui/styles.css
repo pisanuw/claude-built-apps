@@ -81,6 +81,9 @@ body {
 .title-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 hw-theme-toggle:not([hidden]) { display: inline-flex; flex: none; width: var(--hw-theme-toggle-size, 44px); height: var(--hw-theme-toggle-size, 44px); }
 .tagline { margin: 4px 0 0; color: var(--muted); max-width: 72ch; }
+/* The introduction under the tagline (src/intro.ts). */
+.intro { margin: 8px 0 0; max-width: 88ch; }
+.intro a { color: var(--accent); }
 
 .layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 20px; align-items: start; }
 @media (max-width: 860px) {

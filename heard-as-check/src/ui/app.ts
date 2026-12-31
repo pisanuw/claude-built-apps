@@ -20,6 +20,8 @@ import type { KeysStore } from '../lib/keys';
 import { sessionNotes, type DataStore, type StoppedNotes } from '../lib/data';
 import { dataCard, keysCard, whatWeKeepCard } from './account';
 import { checkDoneProps, pageTrack, type Track } from '../lib/analytics';
+import { ABOUT, INTRO } from '../about';
+import { isAboutHash, renderAbout, renderIntro } from '../aboutPage';
 
 export interface AppDeps {
   /** The sign-in client, or null in preview mode (a build without Supabase values). */
@@ -185,8 +187,44 @@ export function mount(root: HTMLElement, deps: AppDeps): () => void {
   };
 
   if (!shell) main.append(el(doc, 'p', { class: 'promise' }, PROMISE), el(doc, 'p', { class: 'label' }, SIMULATED_LABEL));
-  main.append(area, live, examplesCard(doc, openSample), resultArea, whatWeKeepCard(doc));
+  // The introduction: who it is for, what a visitor can do without signing in, and the About link.
+  main.append(renderIntro(doc, INTRO), area, live, examplesCard(doc, openSample), resultArea, whatWeKeepCard(doc));
+  // The About link at the foot of every screen (the deploy's site footer follows #app).
+  const foot = el(doc, 'footer', { class: 'app-foot' });
+  const aboutLink = el(doc, 'a', { href: '#about' }, `About ${APP_NAME}`);
+  foot.append(aboutLink);
   if (!shell) root.append(header, main);
+  root.append(foot);
+
+  // The About page at #about: the home screen's parts are hidden, not taken down, so a check, a result or the
+  // person's cards are as they were on the way back. On it, its own heading is the page's h1 and the name a link home.
+  const win = doc.defaultView;
+  const siteH1 = header.querySelector<HTMLElement>(':scope > h1');
+  const homeTitle = el(doc, 'p', { class: 'site-title' });
+  homeTitle.append(el(doc, 'a', { href: '#' }, APP_NAME));
+  const pageTitle = doc.title;
+  let about: HTMLElement | null = null;
+  const route = (focus: boolean) => {
+    if (ended) return;
+    const on = isAboutHash(win?.location.hash ?? '');
+    main.classList.toggle('on-about', on);
+    if (on) {
+      about ??= renderAbout(doc, ABOUT);
+      if (!about.isConnected) main.append(about);
+      if (siteH1?.isConnected) siteH1.replaceWith(homeTitle);
+      aboutLink.setAttribute('aria-current', 'page');
+      doc.title = ABOUT.title;
+      if (focus) about.querySelector<HTMLElement>('h1')?.focus();
+    } else if (about?.isConnected) {
+      about.remove();
+      if (siteH1 && homeTitle.isConnected) homeTitle.replaceWith(siteH1);
+      aboutLink.removeAttribute('aria-current');
+      doc.title = pageTitle;
+    }
+  };
+  const onHash = () => route(true);
+  route(false);
+  win?.addEventListener('hashchange', onHash);
 
   const token = async (): Promise<string | null> => {
     if (!deps.client) return null;
@@ -249,6 +287,7 @@ export function mount(root: HTMLElement, deps: AppDeps): () => void {
   // The page's clean-up stops a running check and frees the shown result's download addresses (R3.2-5).
   // After it, nothing more is drawn: an example still loading is dropped, and the upload box goes (R3.3-3, D-110).
   const end = () => {
+    win?.removeEventListener('hashchange', onHash);
     ticket++;
     screen.abort();
     // The shown result goes with its download addresses, and the examples open nothing more (R3.F-3).

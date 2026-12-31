@@ -1,5 +1,5 @@
 import type { Issue, Rule } from '../types.js';
-import { describeElement, snippetOf, isHiddenFromA11y } from '../dom.js';
+import { describeElement, snippetOf, hasText, isHiddenFromA11y } from '../dom.js';
 
 const LABELABLE = ['input', 'select', 'textarea'];
 // Input types that do not need a visible text label.
@@ -20,12 +20,13 @@ export const formLabelRule: Rule = {
   evaluate(doc: Document): Issue[] {
     const issues: Issue[] = [];
     const controls = Array.from(doc.querySelectorAll(LABELABLE.join(',')));
+    const inLabel = new Map<Element, boolean>();
     for (const el of controls) {
       if (isHiddenFromA11y(el)) continue;
       const type = (el.getAttribute('type') ?? '').toLowerCase();
       if (el.tagName.toLowerCase() === 'input' && EXEMPT_INPUT_TYPES.has(type)) continue;
 
-      if (hasAccessibleLabel(el, doc)) continue;
+      if (hasAccessibleLabel(el, doc, inLabel)) continue;
 
       issues.push({
         ruleId: this.id,
@@ -46,7 +47,7 @@ export const formLabelRule: Rule = {
   },
 };
 
-function hasAccessibleLabel(el: Element, doc: Document): boolean {
+function hasAccessibleLabel(el: Element, doc: Document, inLabel: Map<Element, boolean>): boolean {
   if (el.getAttribute('aria-label')?.trim()) return true;
   if (el.getAttribute('aria-labelledby')?.trim()) return true;
   if (el.getAttribute('title')?.trim()) return true;
@@ -57,15 +58,30 @@ function hasAccessibleLabel(el: Element, doc: Document): boolean {
     if (doc.querySelector(`label[for="${escaped}"]`)) return true;
   }
   // Wrapped in a <label> with its own text.
-  let parent: Element | null = el.parentElement;
-  while (parent) {
-    if (parent.tagName.toLowerCase() === 'label') {
-      const text = (parent.textContent ?? '').replace(/\s+/g, ' ').trim();
-      if (text) return true;
+  return insideLabelWithText(el.parentElement, inLabel);
+}
+
+/**
+ * True when `node` or an ancestor is a <label> holding text. Each element's
+ * answer is kept in `known`, so many controls in one label read it once.
+ */
+function insideLabelWithText(node: Element | null, known: Map<Element, boolean>): boolean {
+  const path: Element[] = [];
+  let answer = false;
+  for (; node; node = node.parentElement) {
+    const seen = known.get(node);
+    if (seen !== undefined) {
+      answer = seen;
+      break;
     }
-    parent = parent.parentElement;
+    path.push(node);
+    if (node.tagName.toLowerCase() === 'label' && hasText(node)) {
+      answer = true;
+      break;
+    }
   }
-  return false;
+  for (const p of path) known.set(p, answer);
+  return answer;
 }
 
 /** Minimal attribute-value escaping for ids used in a selector. */

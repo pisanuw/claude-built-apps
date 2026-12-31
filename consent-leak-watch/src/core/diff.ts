@@ -27,7 +27,12 @@ export interface ScanDiff {
   sameSite: boolean;
   sameMode: boolean;
   newLeaks: Finding[];
+  /** Leaks of the last check that are gone, and that the new file could show (not one seen through a cookie, when the new file has no cookies). */
   fixedLeaks: Finding[];
+  /** Gone leaks the last check saw through a cookie, when the new file has no cookies: not checked, so not fixed. */
+  notChecked: Finding[];
+  /** True when the last check's file had no cookies, so its cookie leaks were not checked. */
+  beforeNoCookies: boolean;
   stillLeaking: Finding[];
   /** Cookie or request names that are new within a vendor that was already leaking. */
   newEvidence: Array<{ vendor: string; names: string[] }>;
@@ -47,7 +52,13 @@ export function diffReports(before: ScanReport, after: ScanReport): ScanDiff {
   const b = leaks(before);
   const a = leaks(after);
   const newLeaks = [...a.values()].filter((f) => !b.has(f.vendorId));
-  const fixedLeaks = [...b.values()].filter((f) => !a.has(f.vendorId));
+  // A file with no cookies cannot show that a cookie leak stopped: a leak
+  // seen through any cookie last time is "not checked", even if its requests
+  // stopped (a shop's server can still set the cookie).
+  const hadCookie = (f: Finding) => f.evidence.some((e) => e.leak && e.type === 'cookie');
+  const gone = [...b.values()].filter((f) => !a.has(f.vendorId));
+  const notChecked = after.noCookies ? gone.filter(hadCookie) : [];
+  const fixedLeaks = gone.filter((f) => !notChecked.includes(f));
   const stillLeaking = [...a.values()].filter((f) => b.has(f.vendorId));
 
   const newEvidence: ScanDiff['newEvidence'] = [];
@@ -88,6 +99,8 @@ export function diffReports(before: ScanReport, after: ScanReport): ScanDiff {
     sameMode: before.mode === after.mode,
     newLeaks,
     fixedLeaks,
+    notChecked,
+    beforeNoCookies: before.noCookies === true,
     stillLeaking,
     newEvidence,
     pluginChanges,

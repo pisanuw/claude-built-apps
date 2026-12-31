@@ -81,6 +81,25 @@ describe('diffReports', () => {
     expect(d.pluginChanges.map((c) => `${c.label}:${c.change}`)).toEqual(['Meta for WooCommerce:updated', 'New:added', 'Old:removed']);
     expect(d.suspects.map((s) => s.slug)).toEqual(['facebook-for-woocommerce']);
 
+    // A leak seen through any cookie is "not checked", not fixed, when the new file has no cookies (RCL.2-3);
+    // a leak seen through requests only can still be fixed.
+    const cookieLeak = f({ vendorId: 'wc-attribution', vendor: 'WooCommerce order attribution', evidence: [{ type: 'cookie', name: 'sbjs_current', firstUrl: '', page: '', phase: 'before-choice', count: 1, leak: true }] });
+    const requestLeak = f({ vendorId: 'tiktok', vendor: 'TikTok Pixel', evidence: [{ type: 'request', name: 'x', firstUrl: '', page: '', phase: 'before-choice', count: 1, leak: true }, { type: 'cookie', name: '_ttp', firstUrl: '', page: '', phase: 'before-choice', count: 1, leak: true }] });
+    const requestOnly = f({ vendorId: 'hotjar', vendor: 'Hotjar', evidence: [{ type: 'request', name: 'y', firstUrl: '', page: '', phase: 'before-choice', count: 1, leak: true }, { type: 'cookie', name: '_hjSession', firstUrl: '', page: '', phase: 'before-choice', count: 1, leak: false }] });
+    const last: ScanReport = { ...after, findings: [cookieLeak, requestLeak, requestOnly] };
+    const empty: ScanReport = { ...after, findings: [], noCookies: true };
+    const unchecked = diffReports(last, empty);
+    expect(unchecked.fixedLeaks.map((x) => x.vendorId)).toEqual(['hotjar']);
+    expect(unchecked.notChecked.map((x) => x.vendorId)).toEqual(['wc-attribution', 'tiktok']);
+    expect(unchecked.beforeNoCookies).toBe(false);
+    expect(diffReports(empty, last)).toMatchObject({ beforeNoCookies: true, notChecked: [] });
+    // A check saved before this field existed counts as having had cookies.
+    expect(diffReports(last, { ...after, findings: [] }).fixedLeaks).toHaveLength(3);
+    const md = toMarkdown([empty], [unchecked, diffReports(empty, last)]);
+    expect(md).toContain('Not checked this time (the new file has no cookies): WooCommerce order attribution, TikTok Pixel.');
+    expect(md).toContain('The last check’s file had no cookies');
+    expect(md).toContain('Cookies were not checked: the file has none.');
+
     const fixed = diffReports(after, before);
     expect(fixed.fixedLeaks.map((x) => x.vendorId)).toEqual(['meta', 'tiktok', 'youtube']);
     expect(diffReports(before, rejected)).toMatchObject({ sameMode: false, sameSite: true });

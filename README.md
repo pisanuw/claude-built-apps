@@ -1,4 +1,4 @@
-# 61 apps built by Claude
+# 87 apps built by Claude
 
 Free tools for small businesses, teachers, students and the curious. Every
 one is live: click a name below and it opens in your browser. Most need no
@@ -82,6 +82,7 @@ addresses for now.
 | App | What it does |
 |---|---|
 | [Accessibility Fleet Log](https://accessibility-fleet-log.hintwise.org/) ([code](./accessibility-fleet-log)) | For agencies looking after many client sites: everyone's accessibility status on one screen, a dated log of problems found and fixed, a statement per site and a monthly report under your name. |
+| [Chess TD](https://chesstd.hintwise.org/) | For chess clubs and tournament organisers: Swiss and round-robin pairings by FIDE and US Chess rules, results by keyboard and standings with tiebreaks, in the browser and offline. |
 | [Consent Leak Watch](https://consent-leak-watch.hintwise.org/) ([code](./consent-leak-watch)) | Check that your shop's cookie banner really blocks trackers, and which plugin broke it. |
 | [Delivery Canary](https://delivery-canary.hintwise.org/) ([code](./delivery-canary)) | For Shopify shops that sell digital files: a free test order on a schedule tells you when your download email lands in Spam, never arrives, or its link stops giving the right file, before a customer writes in. |
 | [Donation Receipts](https://donation-receipts.hintwise.org/) ([code](./donation-receipts)) | For small charities, churches and community groups: numbered donation receipts with your ABN and the right tax wording, and one 30 June statement per donor, straight from your Xero or bank export. |
@@ -90,6 +91,7 @@ addresses for now.
 | [Popup Check](https://popup-check.hintwise.org/) ([code](./popup-check)) | A free bookmark that tests your email popup, age gate, cookie banner and chat button with the keyboard and a screen-reader view, and keeps a dated report with a message for the app’s support. |
 | [Qualified Overtime Checker](https://qualified-overtime-checker.hintwise.org/) ([code](./qualified-overtime-checker)) | For small businesses with hourly staff and their bookkeepers: checks the new overtime figure on each W-2 (Box 12, code TT) against your timesheets, and lists who needs a correction, by how much and why, with a worksheet to keep. |
 | [Student Journey Check](https://student-journey-check.hintwise.org/) ([code](./student-journey-check)) | A test student walks your online course after every update and tells you which step your students would get stuck on. |
+| [Summit Navigator](https://summit-navigator.hintwise.org/) ([code](./summit-navigator)) | A conference program you can use in a hallway: day tabs, track filters, search, a starred personal agenda and a now-and-next banner in your own time zone. |
 | [US Duty Price Sheet](https://us-duty-price-sheet.hintwise.org/) ([code](./us-duty-price-sheet)) | For UK makers who post to US customers duty paid: a US code for every product, a US price and postage table with the duty included, and a list of which prices to change when US duty changes. |
 
 ### Developer and web tools
@@ -127,8 +129,11 @@ addresses for now.
 | [Code Analogy Forge](https://code-analogy-forge.hintwise.org/) ([code](./code-analogy-forge)) | Three analogies for a piece of code or a CS concept, pitched at the audience you choose. |
 | [Lewis Structure Alt Text](https://lewis-alt-text.hintwise.org/) ([code](./lewis-alt-text)) | Screen-reader alt text for Lewis structures and related chemistry figures that describes what is drawn without giving away the answer. |
 | [Tagging Doctor](https://tagging-doctor.hintwise.org/) ([code](./tagging-doctor)) | For LaTeX course materials and the April 2027 accessibility deadline: see in your browser what stops each document from producing a tagged PDF, take the fixes and the alt texts you approve on a copy, then compile it and check it against PDF/UA-2. |
+| [Term Puzzle Season](https://term-puzzle-season.hintwise.org/) ([code](./term-puzzle-season)) | For instructors and coding-club advisers: a short coding-puzzle season on your own calendar, where every player gets their own input and the board counts the days they solve, not their speed. |
 | [Dossier Comment Reflector](https://dossier-comment-reflector.hintwise.org/) ([code](./dossier-comment-reflector)) | Years of student evaluation comments in; themes, before-and-after evidence for your course changes, fair quotes and a page-limited tenure reflection draft out. |
 | [Research Map](https://research-map.hintwise.org/) ([code](https://github.com/pisan-labs/research-map)) | A school's faculty as a map where people with similar research sit close together; search a topic or paste a project idea to find possible advisors and collaborators. Live for UW Bothell STEM and UW Tacoma. |
+| [AI for Professors](https://ai-for-professors.hintwise.org/) ([code](https://github.com/pisan-labs/ai-for-professors)) | A free course for college and university teachers in any discipline: what students do with AI, how to stress-test and redesign assignments, course policy, and small projects to build in Claude, with real worked examples; sign in to share what you built and try Claude in the page. |
+| [Digital Student Assistant](https://digital-student-assistant.com/) | The AI teaching assistant for my data structures courses: it asks before it tells, will not hand over homework solutions, and teaches from my own lectures. |
 
 ### Interactive CS lessons
 
@@ -167,9 +172,22 @@ addresses for now.
 | [Tamerlane Board](https://tamerlane-board.hintwise.org/) ([code](./tamerlane-board)) | Timur's 14th-century chess with giraffes, war engines and citadels. |
 | [Reverse Minesweeper Studio](https://reverse-minesweeper-studio.hintwise.org/) ([code](./reverse-minesweeper-studio)) | Paint a picture with mines and find out if it can be solved without guessing. |
 | [Outguess Me](https://outguess-me.hintwise.org/) ([code](./outguess-me)) | Press F or J as randomly as you can while an oracle predicts you. You are less random than you think. |
+| [Will It Stop?](https://will-it-stop.hintwise.org/) ([code](./will-it-stop)) | Read a program of a few lines and bet whether it ever stops, then see the reason, one you can check yourself. Five new programs to call each day, the same for everyone, and how the others called them; or make one and send it to stump a friend. |
+| [Two Losing Games](https://two-losing-games.hintwise.org/) ([code](./two-losing-games)) | Two coin games that each lose chips. Find the pattern of switching between them that makes your chips climb, with the exact drift beside every run. |
+| [Nobody Said That](https://nobody-said-that.hintwise.org/) ([code](./nobody-said-that)) | A tiny AI has read only true lines and still says something false: cross out the fewest lines that made it say that, then make one for a friend. |
 | [Sound Sketchpad](https://sound-sketchpad.hintwise.org/) ([code](./sound-sketchpad)) | Describe a sound effect in words and get playable audio with WAV export. |
 | [Emoji Lingua](https://emoji-lingua.hintwise.org/) ([code](./emoji-lingua)) | English to emoji and back. |
 | [Mult Streak](https://mult-streak.hintwise.org/) ([code](./mult-streak)) | Ten multiplications in a row wins a 24-hour crown. |
+| [Brick by Constraint](https://brick-by-constraint.hintwise.org/) ([code](./brick-by-constraint)) | Turn a shape made of cubes (a MagicaVoxel file, a picture or a drawing) into standard bricks you can buy, checked stud by stud for bricks that float or hang, with numbered build steps, a parts list, an LDraw file and a link to share. |
+| [Share-a-Deck](https://share-a-deck.hintwise.org/) ([code](./share-a-deck)) | Kid-safe guessing-game decks: type a topic or paste a word list, then play on a phone (hold it to your forehead), on the classroom projector, as the imposter word game or on printed cards, and share the deck with one link that a whole class plays without signing in. |
+| [Worst Case Workshop](https://worst-case-workshop.hintwise.org/) ([code](./worst-case-workshop)) | Arrange 20 cards to make quicksort work as hard as possible, chase par against McIlroy's adversary, which makes up its input while the sort runs, and see the gap grow to 1,000 cards. |
+| [Tetromino Arcade](https://tetromino-arcade.hintwise.org/) ([code](./tetromino-arcade)) | A falling-block puzzle game with modern rules, seven modes, a computer opponent, replays and a daily challenge. |
+| [Tangle to Untie](https://tangle-to-untie.hintwise.org/) ([code](./tangle-to-untie)) | A loop with 11 crossings that looks knotted and is not. Untie it with the true moves of knot theory, but no move makes it smaller until you first make it bigger. |
+| [Sorting Network Golf](https://sorting-network-golf.hintwise.org/) ([code](./sorting-network-golf)) | Join wires with comparators until every input comes out sorted, over seven holes with proven pars: see which input still fails, and send a friend your card. |
+| [MyChessMaster](https://mychessmaster.net/) | A chess coach for tournament players: Stockfish finds where each game went wrong and the mistakes become prep sheets. |
+| [Photo to PGN](https://photo2pgn.hintwise.org/) | Photograph a handwritten chess scoresheet and get a PGN file, every move checked, doubtful ones flagged for you to fix on a board. |
+| [Let Me Claude That](https://letmeclaudethat.hintwise.org/) ([code](https://github.com/pisan-labs/let-me-claude-that-for-you)) | Someone asked you something Claude could answer? Make a link that replays the question being asked on a mock chat page and Claude's real answer arriving, in a Snarky, Kind or Teach tone, then offers to continue in Claude. Not affiliated with Anthropic. |
+| [Frank Verdict](https://frank-verdict.hintwise.org/) ([code](https://github.com/pisan-labs/frank-verdict)) | Point your phone's camera at your lunch, or pick a photo, and it says whether it sees a hot dog. The model runs in your browser, so the photo never leaves your device. |
 
 For the technical side of each app (how it works, design decisions and what
 it deliberately leaves out), see [PROJECTS.md](./PROJECTS.md). Each app also has its own

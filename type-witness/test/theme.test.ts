@@ -266,7 +266,7 @@ describe('the switch in the header', () => {
 
   it('ends the title row, which takes the header\'s first line, and says what it will do', () => {
     expectInTitleRow(root);
-    expect(root.querySelector('header.top > .title-row + .tagline + .toolbar')).not.toBeNull();
+    expect(root.querySelector('header.top > .title-row + .tagline + .intro + .toolbar')).not.toBeNull();
     expect(button().getAttribute('aria-label')).toBe('Switch to dark mode');
   });
 

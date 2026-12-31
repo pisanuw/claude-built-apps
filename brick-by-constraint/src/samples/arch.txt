@@ -1,0 +1,19 @@
+# Arch: two pillars and a lintel two layers thick.
+layer 0
+44....44
+44....44
+layer 1
+44....44
+44....44
+layer 2
+44....44
+44....44
+layer 3
+44....44
+44....44
+layer 4
+55555555
+55555555
+layer 5
+55555555
+55555555

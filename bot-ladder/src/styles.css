@@ -241,6 +241,11 @@ a.class-link { display: inline-flex; align-items: center; min-height: 44px; min-
 .admin-ladder-list, .lock-list, .class-list { padding-left: 1.25rem; }
 .replay-gone { color: var(--muted); }
 .mod { display: inline-flex; flex-wrap: wrap; gap: 0.25rem; }
+/* A question asked in the page (askInPage) before an admin removes a bot's name: a full-width box under its button. */
+.ask { flex: 1 1 100%; box-sizing: border-box; max-width: 100%; margin: 0.25rem 0; padding: 0.25rem 0.75rem; border: 1px solid var(--field-border); border-radius: 4px; background: var(--surface); }
+.ask-question { margin: 0.25rem 0; overflow-wrap: anywhere; }
+#bot-own label { overflow-wrap: anywhere; }
+#bot-own input[type='text'] { flex: 1 1 12rem; }
 
 /* The docs page (AC-79). */
 .docs .rules-table th[scope="row"] { text-align: left; }

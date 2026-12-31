@@ -12,8 +12,10 @@ import { wilson } from '../core/rating.ts';
 import { MAP_FILES } from '../core/maps/index.ts';
 import { resimulate, type Replay } from '../core/replay.ts';
 import type { LadderMatch, LadderStore, Standing, Track } from '../lib/ladder.ts';
+import { isLocked } from '../lib/moderation.ts';
+import type { BotStore } from '../lib/store.ts';
 import type { Person } from './account.ts';
-import { el, retryBox, when } from './dom.ts';
+import { askInPage, el, retryBox, when } from './dom.ts';
 import { Viewer, type ViewerDeps } from './viewer.ts';
 
 export const LOADING_STANDINGS = 'Loading the standings...';
@@ -27,6 +29,15 @@ export const NOT_FOUND = 'Not found';
 export const NO_LADDER_HERE = 'The ladders need the live site: this preview has no database.';
 export const SELF_DECLARED = 'self-declared';
 export const ALLOW_NEW = 'Allow a new one';
+/** The admin's removal of a bot's name, on the bot's page and in the admin panel: not a rename of one's own bot. */
+export const REMOVE_NAME_ADMIN = 'Remove name (admin)';
+/** The yes of its question. */
+export const REMOVE_NAME = 'Remove name';
+
+/** The question before an admin removes a bot's name, asked in the page (askInPage). */
+export function removeNameQuestion(name: string): string {
+  return `Remove the name "${name}"? It becomes "Renamed bot" and its owner cannot choose another until you allow a new one.`;
+}
 
 /** ". <note>" for a line that ends with its own full stop: the hub's notes end with one, which is not doubled (R5.2-2, R5.3-3 (1)). */
 export function noteTail(note: string | null | undefined, label = ''): string {
@@ -41,8 +52,12 @@ export interface PageCtx {
   viewer?: Pick<ViewerDeps, 'readToken' | 'raf' | 'cancelRaf'>;
   /** Called with a viewer this page mounted, so the app can dispose of it when the page goes. */
   ownViewer?: (v: Viewer) => void;
-  /** Asks before an admin's removal (the app's confirm). */
+  /** Asks before a teacher's or an admin's removal (the app's confirm); a bot's name is asked about in the page. */
   confirm?: (text: string) => boolean;
+  /** The signed-in person's own bots (null signed out): a bot's page offers its owner a rename. */
+  bots?: BotStore | null;
+  /** Called after the owner renamed a bot on its page, so the editor holding that bot shows the new name. */
+  renamedBot?: (botId: string, name: string) => void;
 }
 
 export function mapName(id: string): string {
@@ -282,11 +297,14 @@ async function findRow(ctx: PageCtx, ladderId: string, botId: string): Promise<{
 }
 
 /**
- * An admin's action on a bot's page (AC-72; R5.2-1): "Rename bot", or "Allow a new one" when its name is locked, for
- * a person's bot. The page exists for every bot with a match, and every place a bot's name shows links to it, so a
- * name stays in reach also after the bot left the standings and the ladder's newest 500 matches.
+ * An admin's action on a bot's page (AC-72; R5.2-1): "Remove name (admin)", or "Allow a new one" when its name is
+ * locked, for a person's bot. The page exists for every bot with a match, and every place a bot's name shows links
+ * to it, so a name stays in reach also after the bot left the standings and the ladder's newest 500 matches. The
+ * question is asked in the page (askInPage), since in-app browsers answer `window.confirm` "no" at once. On the
+ * admin's own bot only "Allow a new one" shows, when its name is locked: removing their own bot's name is never
+ * offered (`own`).
  */
-async function botAdmin(box: HTMLElement, ctx: PageCtx, botId: string, name: string, again: () => void, focus: boolean): Promise<void> {
+async function botAdmin(box: HTMLElement, ctx: PageCtx, botId: string, name: string, again: () => void, focus: boolean, own = false): Promise<void> {
   const store = ctx.ladder;
   if (!ctx.person || !store) return;
   const admin = await store.isAdmin();
@@ -294,13 +312,13 @@ async function botAdmin(box: HTMLElement, ctx: PageCtx, botId: string, name: str
   const locks = await store.adminLocks();
   if (!ctx.live()) return;
   // A failed read of the locks offers Retry, as every failure state of the milestone does (R5.3-3 (2)).
-  if (!locks.ok) return retryBox(box, `Could not read what an admin removed. ${locks.message}`, () => void botAdmin(box, ctx, botId, name, again, focus));
+  if (!locks.ok) return retryBox(box, `Could not read what an admin removed. ${locks.message}`, () => void botAdmin(box, ctx, botId, name, again, focus, own));
   const locked = locks.value.some((l) => l.kind === 'bot_name' && l.targetId === botId);
-  const b = el('button', { type: 'button', id: 'bot-admin-name', class: locked ? 'allow-new' : 'hide', 'data-kind': 'bot_name' }, locked ? ALLOW_NEW : 'Rename bot');
+  if (own && !locked) return void box.replaceChildren();
+  const label = locked ? ALLOW_NEW : REMOVE_NAME_ADMIN;
+  const b = el('button', { type: 'button', id: 'bot-admin-name', class: locked ? 'allow-new' : 'hide', 'data-kind': 'bot_name', 'aria-label': `${label}: ${name}` }, label);
   const status = el('p', { id: 'bot-admin-status', role: 'status' });
-  b.addEventListener('click', () => {
-    // No confirm given is a no: a rename that locks is never made without its question (R5.3-3 (3)).
-    if (!locked && !(ctx.confirm ?? (() => false))(`Rename "${name}" to "Renamed bot"? Its owner cannot choose another name until you allow a new one.`)) return;
+  const act = () => {
     b.disabled = true;
     void (locked ? store.adminUnlock('bot_name', botId) : store.adminHide('bot_name', botId)).then((r) => {
       if (!ctx.live()) return;
@@ -308,18 +326,76 @@ async function botAdmin(box: HTMLElement, ctx: PageCtx, botId: string, name: str
       b.disabled = false;
       status.textContent = r.message;
     });
-  });
-  box.replaceChildren(el('p', {}, 'HintWise admin: ', b), status);
+  };
+  const ask = el('div', { id: 'bot-admin-ask' });
+  // Only the question's yes removes the name: a removal that locks is never made without it (R5.3-3 (3)).
+  if (locked) b.addEventListener('click', act);
+  else askInPage({ trigger: b, box: ask, question: removeNameQuestion(name), yes: REMOVE_NAME, yesName: `${REMOVE_NAME}: ${name}`, onYes: act });
+  box.replaceChildren(el('p', {}, 'HintWise admin: ', b), ask, status);
   if (focus) b.focus();
+}
+
+/**
+ * The owner's rename on their own bot's page, as on My bots: the same store call and name rules, and a name an admin
+ * removed is refused in the database's words beside the field (AC-94).
+ */
+function ownRename(box: HTMLElement, ctx: PageCtx, store: BotStore, botId: string, name: string, heading: HTMLElement): void {
+  const field = el('input', { type: 'text', id: 'bot-rename-name', maxlength: '40', 'aria-describedby': 'bot-rename-error' });
+  field.value = name;
+  const label = el('label', { for: 'bot-rename-name', class: 'inline' }, `New name for ${name}`);
+  const btn = el('button', { type: 'button', id: 'bot-rename', class: 'rename', 'aria-label': `Rename: ${name}` }, 'Rename');
+  const error = el('p', { class: 'save-error rename-error', role: 'alert', id: 'bot-rename-error' });
+  error.hidden = true;
+  const status = el('p', { class: 'save-status', id: 'bot-rename-status', role: 'status' });
+  btn.addEventListener('click', () => {
+    error.hidden = true;
+    btn.disabled = true;
+    void store.renameBot(botId, field.value).then((r) => {
+      if (!ctx.live()) return;
+      btn.disabled = false;
+      if (r.ok) {
+        heading.textContent = r.value;
+        field.value = r.value;
+        label.textContent = `New name for ${r.value}`;
+        btn.setAttribute('aria-label', `Rename: ${r.value}`);
+        status.textContent = `Renamed to ${r.value}.`;
+        ctx.renamedBot?.(botId, r.value);
+      } else if (isLocked(r.message)) {
+        error.textContent = `The name of this bot: ${r.message}`;
+        error.hidden = false;
+      } else status.textContent = r.message;
+    });
+  });
+  box.replaceChildren(el('h3', {}, 'Your bot'), label, el('div', { class: 'bot-row' }, field, btn), error, status);
+}
+
+/**
+ * What the signed-in person can do on a bot's page: rename it when it is their own (with the bots table's row
+ * level security telling, ownBotName), else an admin's action. A failed read offers Retry and shows no admin
+ * action, since the bot may be the viewer's own.
+ */
+async function botControls(ownBox: HTMLElement, adminBox: HTMLElement, ctx: PageCtx, botId: string, name: string, heading: HTMLElement, again: () => void, focus: boolean): Promise<void> {
+  const bots = ctx.bots;
+  if (!ctx.person || !bots) return botAdmin(adminBox, ctx, botId, name, again, focus);
+  const mine = await bots.ownBotName(botId);
+  if (!ctx.live()) return;
+  if (!mine.ok) return retryBox(ownBox, `Could not read whether this bot is yours. ${mine.message}`, () => void botControls(ownBox, adminBox, ctx, botId, name, heading, again, focus));
+  if (mine.value === null) {
+    ownBox.replaceChildren();
+    return botAdmin(adminBox, ctx, botId, name, again, focus);
+  }
+  ownRename(ownBox, ctx, bots, botId, mine.value, heading);
+  return botAdmin(adminBox, ctx, botId, mine.value, again, focus, true);
 }
 
 /** `#/bot/<ladder>/<bot>` (AC-61, AC-65): the bot's row and its recent matches, also after it is withdrawn. */
 export function mountBotPage(root: HTMLElement, ctx: PageCtx, ladderId: string, botId: string, focusAdmin = false): void {
   const heading = el('h2', { id: 'bot-heading' }, 'A bot');
   const info = el('div', { id: 'bot-info' });
+  const ownBox = el('div', { id: 'bot-own' });
   const adminBox = el('div', { id: 'bot-admin' });
   const box = el('div', { id: 'bot-matches' }, el('p', { role: 'status', class: 'loading' }, 'Loading the matches...'));
-  root.replaceChildren(el('section', { class: 'pane', 'aria-labelledby': 'bot-heading' }, heading, info, adminBox, el('h3', {}, 'Recent matches'), box));
+  root.replaceChildren(el('section', { class: 'pane', 'aria-labelledby': 'bot-heading' }, heading, info, ownBox, adminBox, el('h3', {}, 'Recent matches'), box));
   if (!ctx.ladder) {
     box.replaceChildren(el('p', {}, NO_LADDER_HERE));
     return;
@@ -347,7 +423,7 @@ export function mountBotPage(root: HTMLElement, ctx: PageCtx, ladderId: string, 
     } else info.append(el('p', { class: 'muted' }, 'Not in the standings now (withdrawn or replaced by a newer version). Its past matches stay here.'));
     box.replaceChildren(ms.value.length ? matchesTable(ms.value, ladderId, botId) : el('p', { class: 'empty' }, 'No matches yet: the next round plays them.'));
     const house = r ? r.house : first ? (first.aBotId === botId ? first.aHouse : first.bHouse) : true;
-    if (!house) await botAdmin(adminBox, ctx, botId, name, () => mountBotPage(root, ctx, ladderId, botId, true), focusAdmin);
+    if (!house) await botControls(ownBox, adminBox, ctx, botId, name, heading, () => mountBotPage(root, ctx, ladderId, botId, true), focusAdmin);
   })();
 }
 

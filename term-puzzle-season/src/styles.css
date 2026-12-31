@@ -1,0 +1,235 @@
+/*
+ * Term Puzzle Season's stylesheet. Colours are tokens on :root, with the dark set twice, the same values: for the
+ * switch (data-theme) and for the device setting before or without scripts; both only for screens, so print takes the
+ * light set (docs/new-app-guide.md, "Light and dark mode"; test/theme.test.ts checks the two blocks match and the
+ * contrast).
+ */
+:root {
+  color-scheme: light;
+  --bg: #f7f6f2;
+  --surface: #ffffff;
+  --text: #1c1d21;
+  --muted: #4a5160;
+  --border: #d5d7dc;
+  --field-border: #6b7280;
+  --accent: #1d4ed8;
+  --on-accent: #ffffff;
+  --error: #b3261e;
+  --success: #1b6b34;
+  /* The sign-in panel's hint, error line and text buttons: the template's light values. */
+  --signin-hint: #444746;
+  --signin-error: #b3261e;
+  --signin-link: #0b57d0;
+  /* Google's sign-in button, Light theme (BUILD_ROUTINE.md, "Google sign-in button"); the dark sets take its Dark theme. */
+  --g-fill: #ffffff;
+  --g-stroke: #747775;
+  --g-text: #1f1f1f;
+  --g-hover: #f8f9fa;
+}
+@media screen {
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #121418;
+    --surface: #1b1e24;
+    --text: #e8e9ec;
+    --muted: #a8aeb9;
+    --border: #3a3f48;
+    --field-border: #858d9b;
+    --accent: #8db4ff;
+    --on-accent: #0d1117;
+    --error: #ff9b91;
+    --success: #7fd49a;
+    --signin-hint: #a8aeb9;
+    --signin-error: #ff9b91;
+    --signin-link: #8db4ff;
+    --g-fill: #131314;
+    --g-stroke: #8e918f;
+    --g-text: #e3e3e3;
+    --g-hover: #1e1f20;
+  }
+}
+@media screen and (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #121418;
+    --surface: #1b1e24;
+    --text: #e8e9ec;
+    --muted: #a8aeb9;
+    --border: #3a3f48;
+    --field-border: #858d9b;
+    --accent: #8db4ff;
+    --on-accent: #0d1117;
+    --error: #ff9b91;
+    --success: #7fd49a;
+    --signin-hint: #a8aeb9;
+    --signin-error: #ff9b91;
+    --signin-link: #8db4ff;
+    --g-fill: #131314;
+    --g-stroke: #8e918f;
+    --g-text: #e3e3e3;
+    --g-hover: #1e1f20;
+  }
+}
+@media print {
+  hw-theme-toggle { display: none !important; }
+  #signin { display: none !important; }
+  main button, main form { display: none !important; }
+}
+
+/* Keep body a block: the deploy adds the footer after #app. */
+body { margin: 0; font: 16px/1.5 system-ui, sans-serif; color: var(--text); background: var(--bg); }
+#app { max-width: 48rem; min-height: 100vh; margin: 0 auto; padding: 1rem; box-sizing: border-box; }
+
+/* The top bar: the name at the left; the theme switch, then sign-in, at the right. */
+.top-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem; }
+.top-bar .site-name { margin: 0; font-weight: 700; font-size: 1.5rem; min-width: 0; overflow-wrap: anywhere; }
+.top-bar .site-name a { color: inherit; text-decoration: none; display: inline-flex; align-items: center; min-height: 44px; }
+.top-actions { display: flex; align-items: center; justify-content: flex-end; gap: 0.5rem; margin-left: auto; min-height: 44px; }
+/* Below 640 px the switch and sign-in take a row of their own, in the served HTML (an empty row) as in the drawn page,
+   so the page below does not move when the script draws them (AC-54's layout shift). */
+@media (max-width: 639.98px) {
+  .top-actions { flex: 1 0 100%; }
+}
+hw-theme-toggle:not([hidden]) { display: inline-flex; flex: none; width: var(--hw-theme-toggle-size, 44px); height: var(--hw-theme-toggle-size, 44px); }
+
+a { color: var(--accent); }
+h2 { font-size: 1.25rem; margin: 1.25rem 0 0.5rem; }
+h3 { font-size: 1.05rem; margin: 1rem 0 0.5rem; }
+/* A 60-character name with no break opportunity (in a heading, a link or a sentence) must not widen the page (review R1.1-5). */
+main, h2, h3 { overflow-wrap: anywhere; }
+/* main's first child's top margin stays inside main, so main does not move when "Loading..." gives way to a heading. */
+main { display: flow-root; }
+.promise, .hint, .role, .when { color: var(--muted); }
+.hint { margin: 0.25rem 0; }
+.lead { font-weight: 600; }
+section, form { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 1rem; margin: 1rem 0; }
+main label { display: block; font-weight: 600; margin-top: 0.75rem; }
+main .check { display: flex; align-items: center; gap: 0.5rem; min-height: 44px; margin-top: 0.75rem; }
+main .check label { margin: 0; font-weight: 400; }
+main input[type="checkbox"], main input[type="radio"] { flex: none; width: 24px; height: 24px; margin: 0; }
+main fieldset { border: 1px solid var(--border); border-radius: 6px; padding: 0.25rem 0.75rem 0.5rem; margin: 0.75rem 0 0; min-width: 0; }
+main legend { font-weight: 600; padding: 0 0.25rem; }
+h4 { font-size: 1rem; margin: 0.75rem 0 0.25rem; }
+.season { border-top: 1px solid var(--border); padding-top: 0.25rem; margin-top: 0.75rem; }
+.season:first-of-type { border-top: 0; }
+.policy-sentence { font-weight: 600; margin: 0.5rem 0 0; }
+.policy-note { margin: 0.25rem 0 0.5rem; white-space: pre-wrap; }
+.mark { font-weight: 600; }
+.own-result { font-weight: 600; }
+main input[type="text"], main input[type="number"], main input[type="datetime-local"], main select, main textarea {
+  font: inherit; box-sizing: border-box; width: 100%; max-width: 30rem; min-height: 44px; padding: 0.4rem 0.6rem; border-radius: 6px;
+  color: var(--text); background: var(--surface); border: 1px solid var(--field-border);
+}
+/* Scoped to main: the sign-in controls in the header keep the template's own styles. */
+main button {
+  font: inherit; min-height: 44px; padding: 0.4rem 0.9rem; margin-top: 0.75rem; border-radius: 6px; cursor: pointer;
+  color: var(--text); background: var(--surface); border: 1px solid var(--field-border);
+}
+main button.primary { color: var(--on-accent); background: var(--accent); border-color: var(--accent); }
+main button:disabled { cursor: not-allowed; opacity: 0.6; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.answer-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.answer-row input { flex: 1 1 12rem; }
+.answer-row button { margin-top: 0; }
+.input-text { font: 16px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace !important; white-space: pre-wrap; overflow-wrap: anywhere; resize: vertical; max-width: 100% !important; }
+code { font: 1.25rem/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: 0.08em; overflow-wrap: anywhere; }
+.result { font-weight: 600; min-height: 1.5em; }
+[role="alert"] { color: var(--error); font-weight: 600; }
+.done { color: var(--success); font-weight: 600; }
+ul.groups, ul.puzzles, ul.players { padding-left: 1.25rem; }
+ul li { margin: 0.35rem 0; overflow-wrap: anywhere; }
+.nick { font-weight: 600; }
+
+/* The board and the admin tables (AC-31, AC-38; review R3.1-6): a table keeps its words whole and scrolls sideways
+   inside its own region, which is a keyboard stop, instead of breaking words between letters on a phone. */
+.board-scroll { max-width: 100%; overflow-x: auto; margin: 0.5rem 0; }
+.board-scroll:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+table.board, table.admin { border-collapse: collapse; overflow-wrap: normal; word-break: normal; }
+table.board caption, table.admin caption { text-align: left; font-weight: 600; padding: 0 0 0.35rem; }
+table.board th, table.board td, table.admin th, table.admin td { overflow-wrap: normal; padding: 0.4rem 0.6rem; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+table.board thead th, table.admin thead th { border-bottom: 2px solid var(--field-border); white-space: nowrap; }
+table.board td { text-align: right; }
+table.board th, table.board td { white-space: nowrap; }
+table.board tr.mine { font-weight: 700; }
+
+/* The sign-in buttons follow the page's theme with Google's own two themes (AC-57): the template's G is unchanged, and
+   only its square background and border, which Google's Dark asset draws #131314 and #8E918F, take the theme's
+   values. Below 640 px the two round icon buttons are 44 px, the app's touch size (AC-51), keeping their shape. */
+.hw-signin-button { background: var(--g-fill); border-color: var(--g-stroke); color: var(--g-text); }
+.hw-signin-button:hover { background: var(--g-hover); }
+.hw-signin-google-logo svg > path:nth-of-type(1) { fill: var(--g-fill); }
+.hw-signin-google-logo svg > path:nth-of-type(2) { stroke: var(--g-stroke); }
+@media (max-width: 639.98px) {
+  .hw-signin-icon { width: 44px; height: 44px; }
+}
+/* The sign-in panel follows the theme. */
+.hw-signin-panel { background: var(--surface); color: var(--text); border-color: var(--border); }
+.hw-signin-panel input[type='email'], .hw-signin-panel input.hw-signin-code-input { background: var(--surface); color: var(--text); border-color: var(--field-border); }
+.hw-signin-hint { color: var(--signin-hint); }
+.hw-signin-panel input::placeholder { color: var(--signin-hint); opacity: 1; }
+.hw-signin-error { color: var(--signin-error); }
+.hw-signin-text { color: var(--signin-link); }
+/* The panel's own controls and text at the app's sizes (AC-51, acceptance/m6.md L-1, D-121): its buttons, fields, text
+   buttons and the account's "Delete" summary at least 44 px high, and its text at 16 px, the code box keeping its 20 px.
+   The template's files stay byte for byte; only the bar's two buttons keep Google's 40 px and 14 px label. */
+.top-actions .hw-signin-panel .hw-signin-button,
+.top-actions .hw-signin-panel input,
+.top-actions .hw-signin-panel .hw-signin-text,
+.top-actions .hw-signin-panel button,
+.top-actions .hw-signin-panel summary { min-height: 44px; font-size: 1rem; }
+.top-actions .hw-signin-panel summary { box-sizing: border-box; padding: 10px 0; line-height: 24px; }
+.top-actions .hw-signin-panel .hw-signin-hint { font-size: 1rem; }
+.top-actions .hw-signin-panel input.hw-signin-code-input { font-size: 20px; }
+
+/* The season's puzzles in order and the library to pick from (AC-43, AC-44). */
+ol.order-list { padding-left: 1.5rem; margin: 0.5rem 0; }
+ol.order-list li { margin: 0.5rem 0; }
+.order-title { display: block; font-weight: 600; }
+.order-buttons, .library-buttons { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.order-buttons button, .library-buttons button { margin-top: 0.25rem; }
+#setup-library { margin: 0.75rem 0 0; padding: 0.75rem; }
+h5 { font-size: 1rem; margin: 1rem 0 0.25rem; }
+h6 { font-size: 1rem; margin: 0; }
+ul.library-list { list-style: none; padding: 0; margin: 0; }
+li.library-item { border-top: 1px solid var(--border); padding: 0.75rem 0 0.5rem; }
+li.library-item p { margin: 0.25rem 0; }
+.level { font-weight: 600; }
+.try { margin-top: 0.5rem; }
+.try-input { font: 16px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace !important; white-space: pre-wrap; overflow-wrap: anywhere; resize: vertical; max-width: 100% !important; }
+.try-stage { margin: 0.75rem 0 0; }
+.try-answers { font-weight: 600; display: flex; flex-wrap: wrap; gap: 0 1.5rem; }
+/* `display` above must not undo the `hidden` attribute: the answers stay hidden until asked for (AC-43). */
+.try[hidden], .try-answers[hidden], #setup-no-picks[hidden] { display: none; }
+/* A move button at an end of the list keeps the focus but does nothing (review R4.1-2). It is dimmed by the theme's
+   muted colours, not by opacity, which would dim its focus ring too (review R4.F1-1: 2.9:1 in the light theme). */
+main button[aria-disabled="true"] { cursor: not-allowed; color: var(--muted); background: var(--bg); border-color: var(--border); border-style: dashed; }
+.order-title:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+/* Milestone 5: an organiser's own puzzles (AC-46 to AC-49). The empty form that owns "Add my own puzzle" draws nothing. */
+form#upload-form { border: 0; padding: 0; margin: 0; background: none; }
+#setup-own { margin: 0.75rem 0 0; padding: 0.75rem; }
+ul.own-list { list-style: none; padding: 0; margin: 0; }
+li.own-item { border-top: 1px solid var(--border); padding: 0.75rem 0 0.5rem; }
+li.own-item p { margin: 0.25rem 0; }
+.own-used, .in-season { font-weight: 600; }
+.own-preview { margin-top: 0.5rem; }
+main input[type="file"] { font: inherit; max-width: 100%; min-height: 44px; margin: 0.25rem 0; }
+/* A statement as written: plain text with its line breaks, long words broken rather than scrolled. */
+.statement-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0.75rem 0; }
+
+/* Milestone 6 (AC-51): a link that stands alone (not inside a sentence) is a 44 px target, like a button; the links
+   below the page and the privacy page, and the lists of groups and puzzles, each name with its role or time beside it
+   (review R6.1-2, D-121). Text stays at 16 px or more everywhere in the app's own parts. */
+main p > a, main h4 > a, main li > a, .page-links a { display: inline-flex; align-items: center; min-height: 44px; }
+.page-links { margin: 1rem 0 0; padding: 0 0.25rem; }
+ul.privacy { padding-left: 1.25rem; margin: 0.25rem 0; }
+
+/* The About page and the signed-out home's short introduction (D-124, D-125): the library's puzzles one to a line,
+   what each practises in the muted colour; the About page's h1 at the size of the app's name. */
+main > h1 { font-size: 1.5rem; margin: 1rem 0 0.5rem; overflow-wrap: anywhere; }
+/* `display` must not undo the `hidden` attribute: the links stay hidden while a screen says only that it loads (AC-54). */
+.page-links:not([hidden]) { display: flex; flex-wrap: wrap; gap: 0 1rem; }
+section.intro ul, section.intro ol { padding-left: 1.25rem; margin: 0.25rem 0; }
+section.intro p { margin: 0.25rem 0 0.5rem; }
+.practises { color: var(--muted); }

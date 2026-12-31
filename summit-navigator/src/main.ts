@@ -61,6 +61,28 @@ hdrRow.append(agendaBtn, tzBtn);
 hdr.append(hdrRow);
 root.append(hdr);
 
+/* ---------- introduction for a new visitor (owner, 20 Dec 2026); the details are on about.html ---------- */
+const intro = el('section', 'intro');
+intro.setAttribute('aria-label', 'Introduction');
+const introWhat = el('p');
+introWhat.append(
+  el('strong', undefined, 'Summit Navigator'),
+  ` is a phone-friendly program for the ${data.conference.name} in Atlanta. `,
+  el('strong', undefined, 'The summit is over:'),
+  ' it ran from 30 August to 2 September 2026. The page stays up as an archive of its program, and as a schedule app that other conferences can reuse.',
+);
+const introHow = el(
+  'p',
+  undefined,
+  `Inside: ${data.sessions.length} program items over ${data.days.length} days in ${data.tracks.length} tracks. ` +
+    'Pick a day, tap a track or search, and star (☆) sessions to build your own agenda. ' +
+    'No sign-in: your stars stay in this browser. Times and rooms are illustrative, not the official program.',
+);
+const introLink = el('a', 'intro-link', 'About Summit Navigator');
+introLink.href = 'about.html';
+intro.append(introWhat, introHow, introLink);
+root.append(intro);
+
 /* ---------- sticky nav ---------- */
 const sticky = el('nav', 'sticky');
 const dayTabs = el('div', 'daytabs');
@@ -98,6 +120,11 @@ foot.append(
     'Stars are saved in your browser only. Built as a reusable template: swap src/data/schedule.json for any conference.',
   ),
 );
+const aboutLine = el('p');
+const aboutLink = el('a', undefined, 'About Summit Navigator');
+aboutLink.href = 'about.html';
+aboutLine.append(aboutLink);
+foot.append(aboutLine);
 root.append(foot);
 
 /* ---------- events ---------- */

@@ -20,6 +20,7 @@ import type { Metrics, ScenarioSpec, SimResult } from './core/types';
 import { renderBuilding } from './ui/building';
 import { renderDiskView } from './ui/diskview';
 import { runInWorker } from './ui/runner';
+import { ABOUT_HREF, ABOUT_LABEL, introBlock } from './intro';
 
 // ---------------------------------------------------------------------------
 // Tiny DOM helpers
@@ -632,7 +633,7 @@ document.getElementById('app')!.replaceChildren(
     'header',
     {},
     h('div', { class: 'title-row' }, h('h1', {}, 'Elevator Algorithm Lab'), h('hw-theme-toggle')),
-    h('p', {}, 'Write a dispatch policy, run it against seeded traffic, and flip to the disk view: FCFS, SSTF, SCAN and LOOK were elevator algorithms all along.'),
+    introBlock(),
     h('div', { class: 'toolbar' }, apiButton, h('button', { onclick: () => void share() }, 'Share link'), shareStatus),
   ),
   h(
@@ -646,6 +647,8 @@ document.getElementById('app')!.replaceChildren(
     {},
     'Everything runs in your browser; nothing is uploaded. Scenarios replay identically for a seed. ',
     h('a', { href: 'https://github.com/pisanuw/Claude-capstone/tree/main/elevator-algorithm-lab' }, 'Source and README'),
+    ' · ',
+    h('a', { href: ABOUT_HREF }, ABOUT_LABEL),
     '.',
   ),
 );

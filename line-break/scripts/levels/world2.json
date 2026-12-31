@@ -1,0 +1,130 @@
+{
+  "font": {
+    "file": "public/fonts/IBMPlexSerif-Regular-Latin1.woff2",
+    "sha256": "324a502545695a3e8dd9e9d9273ec56e3aa2a729689807756b9439e2c7a48071"
+  },
+  "levels": [
+    {
+      "id": "w2-01",
+      "title": "Father Wolf wakes",
+      "edition": 1,
+      "width": 22550,
+      "tolerance": 200,
+      "text": "It was seven o’clock of a very warm evening in the Seeonee hills when Father Wolf woke up from his day’s rest, scratched himself, yawned, and spread out his paws one after the other to get rid of the sleepy feeling in their tips.",
+      "source": {
+        "author": "Rudyard Kipling",
+        "authorDied": 1936,
+        "work": "The Jungle Book (“Mowgli’s Brothers”)",
+        "published": 1894,
+        "excerpt": "the opening sentence"
+      }
+    },
+    {
+      "id": "w2-02",
+      "title": "The woman",
+      "edition": 1,
+      "width": 20900,
+      "tolerance": 1500,
+      "text": "To Sherlock Holmes she is always the woman. I have seldom heard him mention her under any other name. In his eyes she eclipses and predominates the whole of her sex. It was not that he felt any emotion akin to love for Irene Adler. All emotions, and that one particularly, were abhorrent to his cold, precise but admirably balanced mind.",
+      "source": {
+        "author": "Arthur Conan Doyle",
+        "authorDied": 1930,
+        "work": "A Scandal in Bohemia",
+        "published": 1891,
+        "excerpt": "the opening; “the” before “woman” is in italics in the original"
+      }
+    },
+    {
+      "id": "w2-03",
+      "title": "The hero of my own life",
+      "edition": 1,
+      "width": 20400,
+      "tolerance": 300,
+      "text": "Whether I shall turn out to be the hero of my own life, or whether that station will be held by anybody else, these pages must show. To begin my life with the beginning of my life, I record that I was born (as I have been informed and believe) on a Friday, at twelve o’clock at night. It was remarked that the clock began to strike, and I began to cry, simultaneously.",
+      "source": {
+        "author": "Charles Dickens",
+        "authorDied": 1870,
+        "work": "David Copperfield",
+        "published": 1850,
+        "excerpt": "the opening"
+      }
+    },
+    {
+      "id": "w2-04",
+      "title": "The turn of the tide",
+      "edition": 1,
+      "width": 18500,
+      "tolerance": 150,
+      "text": "The Nellie, a cruising yawl, swung to her anchor without a flutter of the sails, and was at rest. The flood had made, the wind was nearly calm, and being bound down the river, the only thing for it was to come to and wait for the turn of the tide.",
+      "source": {
+        "author": "Joseph Conrad",
+        "authorDied": 1924,
+        "work": "Heart of Darkness",
+        "published": 1899,
+        "excerpt": "the opening"
+      }
+    },
+    {
+      "id": "w2-05",
+      "title": "A truth universally acknowledged",
+      "edition": 1,
+      "width": 21950,
+      "tolerance": 600,
+      "text": "It is a truth universally acknowledged, that a single man in possession of a good fortune must be in want of a wife. However little known the feelings or views of such a man may be on his first entering a neighbourhood, this truth is so well fixed in the minds of the surrounding families, that he is considered as the rightful property of some one or other of their daughters.",
+      "source": {
+        "author": "Jane Austen",
+        "authorDied": 1817,
+        "work": "Pride and Prejudice",
+        "published": 1813,
+        "excerpt": "the opening"
+      }
+    },
+    {
+      "id": "w2-06",
+      "title": "Kansas prairies",
+      "edition": 1,
+      "width": 18100,
+      "tolerance": 800,
+      "text": "Dorothy lived in the midst of the great Kansas prairies, with Uncle Henry, who was a farmer, and Aunt Em, who was the farmer’s wife. Their house was small, for the lumber to build it had to be carried by wagon many miles. There were four walls, a floor and a roof, which made one room; and this room contained a rusty looking cookstove, a cupboard for the dishes, a table, three or four chairs, and the beds.",
+      "source": {
+        "author": "L. Frank Baum",
+        "authorDied": 1919,
+        "work": "The Wonderful Wizard of Oz",
+        "published": 1900,
+        "excerpt": "the opening"
+      }
+    },
+    {
+      "id": "w2-07",
+      "title": "Happy families",
+      "edition": 1,
+      "width": 22100,
+      "tolerance": 600,
+      "text": "Happy families are all alike; every unhappy family is unhappy in its own way. Everything was in confusion in the Oblonskys’ house. The wife had discovered that the husband was carrying on an intrigue with a French girl, who had been a governess in their family, and she had announced to her husband that she could not go on living in the same house with him.",
+      "source": {
+        "author": "Leo Tolstoy",
+        "authorDied": 1910,
+        "work": "Anna Karenina",
+        "published": 1901,
+        "translator": "Constance Garnett",
+        "translatorDied": 1946,
+        "excerpt": "the opening; first published in Russian in 1878, in this translation in 1901"
+      }
+    },
+    {
+      "id": "w2-08",
+      "title": "Without any presents",
+      "edition": 1,
+      "width": 18850,
+      "tolerance": 500,
+      "text": "“Christmas won’t be Christmas without any presents,” grumbled Jo, lying on the rug. “It’s so dreadful to be poor!” sighed Meg, looking down at her old dress. “I don’t think it’s fair for some girls to have plenty of pretty things, and other girls nothing at all,” added little Amy, with an injured sniff. “We’ve got Father and Mother, and each other,” said Beth contentedly from her corner.",
+      "source": {
+        "author": "Louisa May Alcott",
+        "authorDied": 1888,
+        "work": "Little Women",
+        "published": 1868,
+        "excerpt": "the opening"
+      }
+    }
+  ]
+}

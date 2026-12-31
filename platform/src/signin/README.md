@@ -76,7 +76,7 @@ before.
 when `<label>` is:
 - a deployed app (`app-hosts.ts`, generated from each `target.yml`'s
   `netlify.customDomain`, mapped by `scripts/domains.mjs`, or its `siteName`);
-- or one of `EXTERNAL_APP_LABELS` (`stepwise`, from 12 Nov `photo2pgn`, deployed from its own repository pisan-labs/photo2pgn, from 15 Nov `udebt`, from pisanuw/understanding-debt, from 18 Nov `ypai`, from pisanuw/digitalme, from 24 Nov `screen-reader-journeys`, from pisan-labs/screen-reader-journeys, and `ranked-voting`, from pisanuw/ranked-voting, once its move to the shared project is released).
+- or one of `EXTERNAL_APP_LABELS` (`stepwise`, from 12 Nov `photo2pgn`, deployed from its own repository pisan-labs/photo2pgn, from 15 Nov `udebt`, from pisanuw/understanding-debt, from 18 Nov `ypai`, from pisanuw/digitalme, from 24 Nov `screen-reader-journeys`, from pisan-labs/screen-reader-journeys, `ranked-voting`, from pisanuw/ranked-voting, once its move to the shared project is released, from 11 Dec `letmeclaudethat`, from pisan-labs/let-me-claude-that-for-you, for its admin panel at `/admin`, from 16 Dec `ai-for-professors`, from pisan-labs/ai-for-professors, from 21 Dec `autocomplete-mess`, from pisan-labs/autocomplete-mess, and from 27 Dec `chess-peeps`, from pisanuw/chess-peeps (private, for its access list)).
 
 `auth`, `www` and the other `NON_APP_LABELS` are never allowed. The Origin
 and CORS follow the same list.
@@ -482,7 +482,8 @@ Every email the functions send (`email.ts renderEmail`) has:
   this order: why this address got it (one line per type, `WHY` in
   `email.ts`); "Questions or trouble signing in? support@hintwise.org (or
   just reply)."; "HintWise builds tools for small businesses, startups and
-  educators. More apps: studio.hintwise.org"; "Stop all email from
+  educators. More apps: hintwise.org" (`STUDIO_URL`, studio.hintwise.org
+  until 10 Dec 2026); "Stop all email from
   HintWise" (the recipient's opt-out link) "(sign-in links too)". Without
   `EMAIL_OPTOUT_SECRET` the last line names support instead.
 

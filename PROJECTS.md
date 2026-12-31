@@ -1155,7 +1155,8 @@ a bonus for a repeat amount; "link clear matches" links only where one
 donor clearly wins. Receipts are numbered with a prefix and a next number
 that skips any number already used; voiding needs a reason, keeps the
 number in the register and frees the gift for a new receipt. Wording
-depends on DGR status and the $2 deductibility floor; the ABN is checked
+depends on DGR status and, for gifts before 1 July 2024, the old $2
+floor; the ABN is checked
 with the ATO check-digit rule. Statements list each donor's gifts in a
 financial year with receipt numbers and the deductible total, and flag
 gifts with no donor. Output: PDFs from a small writer using the built-in
@@ -1448,3 +1449,390 @@ small shared server, so a new entry waits for the next round rather than
 being rated at once, and the agent track's notes are taken on trust.
 Live: [bot-ladder.hintwise.org](https://bot-ladder.hintwise.org).
 See its [README](./bot-ladder/README.md).
+
+### [AI for Professors](https://github.com/pisan-labs/ai-for-professors) (own repository)
+
+A free online course for college and university teachers in any discipline,
+widening Yusuf Pisan's guide for STEM professors: a short history of language
+models, choosing one, what students actually do with AI (dated, sourced
+surveys), detectors and why they fail, a course AI policy built in the page,
+AI literacy, stress-testing and redesigning assignments, secure assessment,
+discipline playbooks, feedback and grading, accessibility, and building small
+course tools. Twenty-two modules, each with quizzes, and ten small projects (a
+comment bank from a rubric, a reading guide, discussion prompts at three
+levels, a grade chart, a course FAQ, alt text for figures, a bench checklist).
+Every worked example is a real run of the `claude` command-line tool, quoted
+verbatim against its saved raw output, run from a clean environment so that no
+session context can leak into a transcript, and checked by tests (a canary
+run, prompt-token bounds, and a leak scan of every output). Facts are read
+from their sources and a module stays marked Draft until each claim holds.
+Progress stays in the browser. Signed in through the shared HintWise sign-in
+(Google or an emailed code), teachers share their Claude artifacts in a public
+gallery with their names and thumbs up, and "Run it here" boxes call Claude on
+the HintWise key through the capped gateway (20 runs a day and 60 a week per
+person). Built with Astro, in its own repository; the course's backend is a
+schema of its own with row level security on the shared database.
+Live: [ai-for-professors.hintwise.org](https://ai-for-professors.hintwise.org/).
+Code: [pisan-labs/ai-for-professors](https://github.com/pisan-labs/ai-for-professors).
+
+### [`brick-by-constraint/`](./brick-by-constraint)
+
+Brick by Constraint: a shape made of cubes turned into standard bricks you can
+buy and snap together, for hobby builders who design their own models, voxel
+artists, and teachers and students of graph algorithms and search. A shape
+comes from one of six samples, a MagicaVoxel `.vox` file (read in the
+browser, scaled down to 48 cells a side and 8,000 cells with a note saying by
+how much), a PNG or JPEG read as a height map, a draw editor, or layer text.
+The engine in `src/core/` is integer-only TypeScript: a greedy tiler over
+eleven brick kinds that staggers the seams from layer to layer, with a
+validator; a stud-connection graph and union-find that call each brick
+grounded, hung or floating and flag the weak joins that stand on one stud,
+with a verdict and "Add supports"; a build order (grounded bricks by layer,
+then hung ones by breadth-first search) in steps of twelve; and a seeded local
+search in a Web Worker that trades bricks for fewer stacked seams without ever
+making the verdict worse, giving the same layout in Chromium, Firefox and
+WebKit as in Node. The results are a layer view, an isometric view in four
+turns, a turning 3D view drawn on a canvas of its own, above the summary card
+and the tabs on every tab and loaded with the bricks, every brick outline
+readable on all sixteen colours in both themes, a Steps tab that prints as
+instructions, a parts list as CSV, and an LDraw file in build order that
+LeoCAD or LDView opens. Signed in, models are saved in a schema of the app's own with row level security; a share link
+opens a page with the check, the 3D view and the steps for anyone who has it,
+with no public list, and an admin can stop a person's links. About is made
+from the same tables the page uses (bricks, colours, limits, keys), and the
+README's word list is checked against it; the page is checked with axe in both
+themes, by keyboard alone and at 375 px. The honest limitation: it checks how
+the bricks connect, stud to stud, not physics; it does not know weight, how
+hard studs grip, or glue, so a model that "holds together" here can still tip
+or sag.
+Live: [brick-by-constraint.hintwise.org](https://brick-by-constraint.hintwise.org).
+See its [README](./brick-by-constraint/README.md).
+
+### [`term-puzzle-season/`](./term-puzzle-season)
+
+Term Puzzle Season: a short coding-puzzle season for a class or a coding club,
+on the organiser's own calendar, for university CS instructors and club
+advisers. An organiser makes a group (it comes with a warm-up season and its
+first puzzle), sets a season of puzzles from a library of six original ones at
+three levels, daily or weekly, with the first opening and each puzzle's window
+in the group's time zone (clock changes handled), states whether AI help is
+allowed, and gives out a join code or an invite link. Players join with a
+nickname, never their email, and each gets their own input for every puzzle,
+made in the organiser's browser from a seed (the engine runs in the page:
+every puzzle has a generator, two independent solvers that must agree, and a
+worked example), with one answer checked by the database against salted
+hashes; the second stage opens when the first is solved. An organiser can also
+upload a puzzle of their own as a CSV of inputs and answers, read as UTF-8
+only, with the answers hashed in the browser before anything is sent, and
+hand out up to 500 inputs without repeats. The board counts the days (or
+weeks) a player solved and their streaks, never speed, in SQL and in an
+independent TypeScript reference that the tests hold to the same table; it can
+be shared as a read-only link and downloaded as CSV. Player data is deleted by
+group, a number of days after the group's last puzzle closes in any of its
+seasons, by a scheduled Netlify function and whenever someone signs in. Sign-in is the platform's (Google or
+an emailed code), and the data is a schema of the app's own with row level
+security; the page is checked with axe in both themes, by keyboard alone, at
+375 px and with Lighthouse's mobile preset. The honest limitation: it cannot
+stop a player from asking an AI, and the library's solvers are published with
+the source, so a player who runs one on their own input gets their answer;
+per-player inputs stop answers being shared, not that, which is why the board
+counts showing up rather than speed and seasons are ungraded.
+Live: [term-puzzle-season.hintwise.org](https://term-puzzle-season.hintwise.org).
+See its [README](./term-puzzle-season/README.md).
+
+### [Let Me Claude That](https://github.com/pisan-labs/let-me-claude-that-for-you) (own repository)
+
+Let Me Claude That, a HintWise app in the spirit of Let Me Google That For
+You: someone asks you a question Claude could answer, and you send them a link
+that replays the question being asked and Claude's real answer arriving. The
+creator types the question (at most 500 characters) and picks a tone: Snarky,
+Kind, or Teach, which adds up to three tips on asking well, picked by simple
+rules from the question with no extra model call. Tones change only the
+captions and the punchline, never the answer. The answer is made once, when
+the link is made, and stored; opening a link never asks Claude again. It comes
+from Claude Haiku through the HintWise LLM gateway, which holds the key and
+enforces the app's model allow-list, its output limit and its daily, weekly
+and monthly caps; the app's Netlify Function calls it with a secret app key,
+behind a Cloudflare Turnstile check, and refuses new links when either is
+missing rather than falling back to a canned answer. A creator can instead use
+their own Anthropic key, which goes from their browser straight to
+api.anthropic.com and is never sent to HintWise; such answers are stored as
+sent and labelled as made with the sender's own key. Each link is an
+unguessable eight-character code in Netlify Blobs holding the question, the
+answer, the tone, where the answer came from, the model and the time, plus a
+hash of a delete token kept in the creator's browser; no account, name or IP
+address. The recipient's page is a mock chat page in HintWise's own look: a
+pure timeline types `claude.ai` into a mock address bar, types the question
+and streams the AI-made answer in as Markdown (marked, then DOMPurify), with a
+"Skip to the answer" button and, under reduced motion, the steps as a list. It
+ends with "Continue in Claude", which opens the real claude.ai with the
+question filled in, and "Open in the desktop app". Because the question lands
+in the recipient's own Claude, invisible characters (Unicode tags,
+bidirectional controls, zero-width characters and the other default-ignorable
+blocks) are stripped in the browser and again in the function, and a stored
+question is cleaned again on every read. The page carries a meta CSP added at
+build time, a `strict-origin` referrer policy so that claude.ai never sees a
+link's code, and `noindex` on links; analytics masks the code. HintWise admins
+have a signed-in panel at `/admin` to search and delete links. The footer,
+analytics and theme switch are byte-for-byte copies of the platform's, pinned
+by sha256 in the tests. The honest limitation: "Continue in Claude" fills in
+the question through the `?q=` address claude.ai accepts today; if claude.ai
+stops accepting it, the button opens an empty chat and the recipient pastes
+the question. Not affiliated with or endorsed by Anthropic. Claude is a
+trademark of Anthropic, PBC.
+Live: [letmeclaudethat.hintwise.org](https://letmeclaudethat.hintwise.org/).
+Code: [pisan-labs/let-me-claude-that-for-you](https://github.com/pisan-labs/let-me-claude-that-for-you).
+
+### [Frank Verdict](https://github.com/pisan-labs/frank-verdict) (own repository)
+
+Frank Verdict answers one question: is it a hot dog? Take a photo with the
+camera, choose one, or check the app's own drawing, and it says "Hot dog.",
+"Not a hot dog." or "Hard to say.", with a score out of 100. The idea comes
+from a joke in a TV series; the app is not connected with the series and uses
+none of its names, art or code. The recognition is a small image network
+(EfficientNet-Lite0, 3.5 MB after packing its weights into 8 bits) that runs
+in the browser through TensorFlow.js and WebAssembly, so a photo is never
+uploaded or saved. Its last layer was trained again for this one question,
+because the original took french fries for hot dogs. On 1,312 test photos in
+Chromium it found 256 of 280 hot dogs, missed 15 and was unsure of 9, and of
+1,032 photos of other things it called 5 a hot dog. The camera goes off
+once the picture is taken, and the visit counter gets no photo and no verdict. Unit tests, walkthroughs of the built page with the real network and
+a pretend camera, and an axe scan in both themes run in its own CI. The honest
+limitation: a hot dog that is small in the photo or hidden under its toppings
+can be missed, toys and drawings fool it, and it had not been tried on a real
+phone when it was listed.
+Live: [frank-verdict.hintwise.org](https://frank-verdict.hintwise.org/).
+Code: [pisan-labs/frank-verdict](https://github.com/pisan-labs/frank-verdict).
+
+### [`tangle-to-untie/`](./tangle-to-untie)
+
+Tangle to Untie: a puzzle for anyone with a few minutes, and a classroom
+example for teachers of why "always make it simpler" is not always the way.
+The loop is Goeritz's 1934 drawing of the unknot with 11 crossings: it is not
+knotted, but no Reidemeister move makes it smaller, or even keeps its size,
+until the player first makes it bigger. The player twists a strand (four
+pictures show the new loop), pushes one strand over or under another, or
+takes a lit move (untwist, pull apart, slide) by tapping a tinted region or
+its button; Undo, Start again and a chart of the crossing count after every
+move are always there. The engine in `src/engine/` is a plane-only TypeScript
+port of the spec's reference Python, pinned move for move by fixtures the
+Python writes (9,252 moves on 51 positions), and the drawing in `src/draw/`
+ports its grid layout point for point (52 drawings) and draws rounded strands
+with gaps at every under-crossing, numbered regions and strands, and an
+outline of each move's place. Hint runs a port of the reference's best-first
+search (never above 12 crossings, or the count it starts from) in a Web Worker, so the page keeps answering;
+it finds the 18-move way, says when no short way is left and offers to go
+back. A warm-up loop that lit moves alone untie, "Watch a solution" (asked
+first), and a replay link that anyone can step through or play on from are
+on the same screen, which works by keyboard alone (Tab, Enter, Escape),
+speaks each move in a live region and keeps a game over a reload. "How it
+works" is drawn at build time by the same drawing code. Signing in is
+optional (the platform's Google or emailed code): it keeps the player's
+newest 100 solves in a schema of the app's own with row level security, with
+an export and "Delete all my solves", and an admin page lists who signed in.
+The pages are checked with accessibility-lens in both themes, by keyboard, at
+320 and 375 px, and with Lighthouse's mobile preset. The honest limitation:
+the loop is drawn on a grid, so it looks like a circuit diagram rather than
+the classical rope picture, and the drawing can turn and shift between moves.
+Live: [tangle-to-untie.hintwise.org](https://tangle-to-untie.hintwise.org).
+See its [README](./tangle-to-untie/README.md).
+
+### [`two-losing-games/`](./two-losing-games)
+
+Two Losing Games: two coin games that each lose play chips, and a puzzle, find
+the pattern of switching between them that makes your chips climb (Parrondo's
+paradox). Game A is one coin that wins 49.5% of the time; game B has a secret,
+which the page reveals only after a pattern climbs. Any pattern of A and B up to
+20 letters runs as the average of 1,000 seeded players over 1,000 turns, drawn
+as an inline SVG chart with a table beside it, and every run shows its exact
+drift per 1,000 turns. The drift is worked out in the browser from the Markov
+chain on (chips mod 3, place in the pattern), never estimated from the run, so
+the verdict (Climbs, Sinks, Barely moves) is the same every time. A pattern is
+kept as its strategy form (the shortest repeating unit, rotated), so ABB, BAB
+and ABBABB count as one. Six goals give the puzzle a second act, from "Make your
+chips climb" to "The best there is: +65.2", each with a hint that names no
+pattern. "Why does that work?" explains the trick with B's two coins, a dial for
+the chips divided by 3, a step-by-step player, and a player who sees the dial
+and chooses each turn (+314.5). "Copy link to this pattern" and "Challenge a
+friend" send a run, or a challenge that gives the best drift and not the answer.
+Signed out, the patterns tried stay in the browser. Sign-in (the platform's
+panel: Google, or a code by email) keeps them in Supabase under
+`app_two_losing_games`, with row level security and a trigger that holds a
+person to 500. Before the patterns kept in a browser join an account, the page
+asks that person, so on a shared classroom computer nobody's work lands in the
+next person's account. My data downloads and deletes them, and the admin page
+lists who signed in, with counts and never the patterns. There is no server
+code and no model call; four game events are counted through the platform's
+cookieless analytics. The honest limitation: the winning effect exists only
+because game B's odds depend on your chips; it is a lesson in probability, not
+a way to beat a casino.
+Live: [two-losing-games.hintwise.org](https://two-losing-games.hintwise.org/).
+See its [README](./two-losing-games/README.md).
+
+### [`share-a-deck/`](./share-a-deck)
+
+Share-a-Deck: kid-safe guessing-game decks on any topic, for K-12 and language
+teachers, parents and hosts of game nights. A teacher types a topic (with the
+cards' language, the players' age and the kind of card) or pastes a word list,
+two columns from a spreadsheet giving each card a clue, and gets a deck in an
+editor with Undo, where every card, clue, title and note goes through a
+kid-safe check written twice: once in the browser and once as a SQL function
+that the database runs at sharing and at every write of a shared deck, both
+generated from one word list (English and the most common Spanish and French
+terms, with whole-phrase exceptions such as "chink in the armour") and held to
+the same answers on 383 fixtures in four fields. Decks from a topic come from
+the smallest Claude model through the HintWise LLM gateway, behind its daily
+and weekly caps, for signed-in adults, or straight from the browser with the
+person's own key; typed, pasted and starter decks need no model. A deck plays
+four ways: a round on one phone held to the forehead (buttons, or tilt read
+from `deviceorientation` with the word turned upright whatever the rotation
+lock says, a pause when the page is hidden, sound from an oscillator, the wake
+lock, 1 to 6 teams), a classroom screen driven by a presentation remote's keys,
+the imposter word game passed round one phone (a seeded, fair deal; the word in
+no text, attribute or live region before "Show my word"), and a print sheet of
+twelve cards a page fitted to A4 or Letter. A signed-in adult saves decks and
+shares one link; anyone plays it without signing in, through `security
+definer` functions called with the anon key on a client that carries no
+person, and can make their own copy or report it (three reports from distinct
+browsers hide it until an admin looks). The whole schema, with row level
+security and a trigger that tells the owner's writes from the functions', is
+one migration tested in PGlite inside vitest, with a race test on real
+Postgres. HintWise admins have a panel for people, reports, hidden decks and
+blocked terms that the database checks from then on. The modes and the admin
+page are chunks of their own, the page carries a full content security policy
+built from the files it allows, and it is checked with axe in both themes, by
+keyboard alone, at 375 and 320 px, on a phone turned to landscape and with
+Lighthouse's mobile preset. The honest limitation: the kid-safe check is a word
+list and a model's care, not a promise that every deck is fit for children;
+text in other scripts is not checked by the list, and a shared deck relies on
+reports and the admins after that.
+Live: [share-a-deck.hintwise.org](https://share-a-deck.hintwise.org).
+See its [README](./share-a-deck/README.md).
+
+### [`nobody-said-that/`](./nobody-said-that)
+
+Nobody Said That: a short puzzle about how a language model can say something
+false after reading only true sentences, for anyone with a few minutes, and for
+a professor showing a class where a false sentence comes from. A tiny AI has
+read a notebook of true lines; asked to finish two words, it says something
+false that no line says. The player crosses out lines and presses Retrain, and
+the case is solved when the AI's sentence is, word for word, a line still in
+the notebook, with as few lines crossed out as possible. The AI is the smallest
+kind of language model, written out in the page: it counts which word followed
+its last two words in the notebook and takes the most common, with a fixed tie
+rule, so every answer can be traced to lines and checked by retraining; no
+model service is called. Each word of its sentence opens what it counted;
+a solved case shows which true line each piece of the false sentence came
+from, and what a longer memory would have said. The solver tries every set of
+up to four lines, so each of the 24 cases (four chapters, up to fourteen
+lines) stores the true fewest, and a test holds the book to it. A player can
+write a notebook of their own and send it as a link: the lines travel inside
+the link after the #, are checked strictly when opened, and are never sent to
+the server. Signing in (the platform's Google or emailed code) keeps progress
+in a schema of the app's own with row level security, all of it in the first
+migration; guest progress joins an account only after the person says yes. The
+page is checked with axe at phone and desktop widths in both themes, by
+keyboard, and with Lighthouse's mobile preset; its signed-in browser steps run
+against a stand-in of the sign-in service and a real Postgres. The honest
+limitation: the AI is a word counter, not a chatbot. Large chatbots are far
+bigger and built differently, so the game shows how a likely sentence can be
+false, not how any particular product works.
+Live: [nobody-said-that.hintwise.org](https://nobody-said-that.hintwise.org).
+See its [README](./nobody-said-that/README.md).
+
+### [`sorting-network-golf/`](./sorting-network-golf)
+
+Sorting Network Golf: a puzzle course for anyone who likes one, and a way for
+a teacher or a CS student to show the 0-1 principle. Seven holes of 2 to 8
+wires; the player joins two wires with a comparator by clicking, dragging,
+tapping or typing two digits, and adds comparators until the network sorts,
+in as few strokes as they can against par, the proven fewest (1, 3, 5, 9, 12,
+16, 19). A checker in `src/core/` runs every one of the 2^n inputs of 0s and
+1s through the network on each change, so the failing count is exact, and a
+pure rule picks one failing input to trace on the wires: the one traced
+before while it still fails (and shows a swap when any input can), else the
+first that makes some comparator swap, with the fewest 1s, then the lowest. The board draws that input moving
+through the network (a 1 thicker than a 0, each swap outlined, each misplaced
+output circled), only the new step after an add and the whole run for
+"Replay", with reduced motion honoured; a solved hole runs a list of real
+numbers through the same network and says why 2^n inputs prove it sorts
+every list. A comparator that swaps on no input is drawn dashed and can be
+removed from anywhere in the list, with Undo for every change. Progress is
+kept in the browser and shared by its tabs (each write reads the store first
+and merges, and a Reset in one tab reaches the others), with honest notes
+when storage is blocked or unreadable. "Copy link" puts the solved networks
+in the part of the address after `#`, and a friend's page checks every
+network again, so a card shows only what its networks earn and a changed link
+is refused. The pars of 2 to 6 wires are searched again in the tests (a
+breadth-first search over the sets of reachable outputs); 7 and 8 are cited.
+Four game events, numbers only, go to the platform's own analytics. There is
+no server, sign-in or database. The page is checked with axe in both themes,
+by keyboard alone, at 375 px, and with Lighthouse's mobile preset on a copy
+with the deploy's footer and analytics tag. The honest limitation: the pars
+for 7 and 8 wires are others' proofs, not proved here, and the best networks
+are published, so a card proves that its networks sort, not that the player
+found them.
+Live: [sorting-network-golf.hintwise.org](https://sorting-network-golf.hintwise.org).
+See its [README](./sorting-network-golf/README.md).
+
+### [`will-it-stop/`](./will-it-stop)
+
+Will It Stop?: a daily game about the halting problem, for curious players and
+for teachers of computing who want the question felt before it is proved. A
+program is a few plain sentences about jars of counters ("Start: red 13. Stop
+when red is even. Otherwise: take 4 from red."), and the player bets play chips
+on whether it ever stops. Each day brings five programs, one from each of five
+tiers of a bank of 300 generated from a fixed seed and checked by the tests, the
+same for everyone, with a bonus guess about how it ends, a run of the turns, and
+a reason the player can check turn by turn: it stopped after so many turns; the
+jars came back to a position they had held, so it goes round for ever; or a fact
+stays true every turn and rules out the stop. That verdict comes from a referee
+written for the game in plain TypeScript, which runs in the browser (in a Web
+Worker with a 10-second limit for programs a player makes or is sent). Under
+each result is how everyone else called that program, from two counts per
+program in the database with nothing about who bet. After the day's five there
+are "More programs", a link to any one program, "Why?" (Contrary, the reason no
+program can answer for every program) and "The one nobody knows" (the Collatz
+problem, for any start up to a million). "Make your own" builds a program from
+lists of the same words, asks the referee, and copies a challenge link that
+holds only the program, judged again in the friend's browser. Everything plays
+without signing in; signing in (the platform's Google or emailed-code sign-in)
+keeps the history across devices in a schema of the app's own with row level
+security, with My record, "Download my data", "Delete my history" and an admin
+panel that shows counts, not bets. The page is checked with axe in both themes,
+by keyboard alone, at 375 px, with every network call failing and offline after
+load, and with Lighthouse's mobile preset. The honest limitation: the referee
+proves only what it can say in one of its few sentences; programs it cannot
+prove are never in the daily set, and a program made on the page that it cannot
+prove cannot be sent as a challenge.
+Live: [will-it-stop.hintwise.org](https://will-it-stop.hintwise.org).
+See its [README](./will-it-stop/README.md).
+### [`worst-case-workshop/`](./worst-case-workshop)
+
+Worst Case Workshop: an optimisation puzzle about one sorting method, for
+anyone who likes a puzzle, with CS students and their teachers a bonus.
+Twenty cards hold the numbers 1 to 20; every swap (by mouse, finger or
+keyboard) sorts them again with quicksort (the median of the first, middle
+and last card as the pivot, and a partition that keeps each side in order)
+and shows how many comparisons it took, against an average shuffle of about
+80, par 118 and the most possible, 127. The engine in `src/core/` is plain
+TypeScript with no DOM, randomness or clock: the counting sort, written as a
+loop over an explicit stack so 1,000 items cannot overflow it; McIlroy's
+adversary, which gives a card a number only when the sort compares two blank
+cards; and `maxComparisons(n)`, checked against every permutation up to 8 and
+every split up to 1,000. "Where the comparisons go" lists every call of the
+sort as nested lists, each with its cost; the adversary's page replays its run
+one comparison at a time, then hands its cards to the workshop, where one
+swap beats it; a size slider shows the counts at up to 1,000 cards in a table,
+a chart on a logarithmic scale and a dot plot. A link carries an arrangement
+after the `#`, so it never reaches a server. Signed in (the platform's Google
+or emailed code), arrangements are saved in a schema of the app's own with
+row level security, a cap of 50 a person taken under an advisory lock, a
+download and a delete; an admin sees who signed in. The page is checked with
+axe in both themes at 375 and 1,280 px, by keyboard alone, and with
+Lighthouse's mobile preset on the build the deploy makes. The honest
+limitation: the counts are for this one version of quicksort; the in-place
+versions many textbooks print count differently, so 118 and 127 are this
+version's numbers, not every quicksort's.
+Live: [worst-case-workshop.hintwise.org](https://worst-case-workshop.hintwise.org).
+See its [README](./worst-case-workshop/README.md).

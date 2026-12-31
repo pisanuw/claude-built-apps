@@ -108,7 +108,11 @@ export function receiptsView(ctx: Ctx): HTMLElement {
               const issued = issueReceipts(org, ready.map((g) => g.id), ctx.today);
               ui.lastIssued = issued.map((r) => r.number);
               ctx.update();
-              ctx.flash(`Issued ${issued.length} receipts: ${issued[0]!.number} to ${issued[issued.length - 1]!.number}.`);
+              ctx.flash(
+                issued.length === 1
+                  ? `Issued 1 receipt: ${issued[0]!.number}.`
+                  : `Issued ${issued.length} receipts: ${issued[0]!.number} to ${issued[issued.length - 1]!.number}.`,
+              );
             } catch (e) {
               ctx.flash((e as Error).message, 'error');
             }
@@ -121,7 +125,7 @@ export function receiptsView(ctx: Ctx): HTMLElement {
             'p',
             {},
             pdfButton(
-              `Download the ${lastIssued.length} new receipts as one PDF`,
+              lastIssued.length === 1 ? 'Download the new receipt as a PDF' : `Download the ${lastIssued.length} new receipts as one PDF`,
               lastIssued.map(docFor),
               `receipts-${lastIssued[0]!.number}-to-${lastIssued[lastIssued.length - 1]!.number}.pdf`,
               'secondary',
@@ -284,7 +288,7 @@ export function statementsView(ctx: Ctx): HTMLElement {
                 disabled: !!orgProblems(org).length,
                 onclick: () => download(`statements-${fyLabel(fy)}.pdf`, renderPdf(docs, `Statements ${fyLabel(fy)}`), 'application/pdf'),
               },
-              `Download all ${rows.length} statements (one PDF)`,
+              rows.length === 1 ? 'Download the statement (PDF)' : `Download all ${rows.length} statements (one PDF)`,
             ),
             h('button', { type: 'button', class: 'secondary', onclick: () => download(`statements-${fyLabel(fy)}.csv`, statementsCsv(org, fy), 'text/csv') }, 'Statement list (CSV)'),
           ),

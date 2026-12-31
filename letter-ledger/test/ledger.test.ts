@@ -21,6 +21,7 @@ import {
   stats,
   updateStudent,
 } from '../src/core/ledger';
+import { factOutline } from '../src/core/outline';
 import type { Program } from '../src/core/types';
 import { packet, TODAY } from './fixtures';
 
@@ -103,6 +104,39 @@ describe('courses', () => {
     l = updateStudent(l, sid, { courses: [{ code: 'cs 143', title: '', term: 'fall 2025', grade: '', role: '' }, { code: 'CS 142', title: '', term: 'Spring 2025', grade: '', role: '' }, { code: '', title: 'Seminar', term: 'someday', grade: '', role: '' }] });
     expect(coursesFor(l, sid).map((c) => c.code || c.title)).toEqual(['Seminar', 'CS 142', 'cs 143']);
     expect(coursesFor(l, 'nobody')).toEqual([]);
+  });
+
+  it("fills the grade the roster leaves empty from the requests, keeps the roster's name, and keeps different reported grades", async () => {
+    let l = addPacket(emptyLedger(), await packet({ courses: [{ code: 'CS 143', title: 'Data Structures', term: 'Fall 2025', grade: 'A-', role: 'student' }] }), TODAY).ledger;
+    const sid = l.requests[0]!.studentId;
+    l = updateStudent(l, sid, { courses: [{ code: 'cs 143', title: '', term: 'fall 2025', grade: '', role: '' }] });
+    const before = JSON.stringify(l);
+    // The roster's name is kept: a title from the request is the student's word (review RLL.3-1).
+    expect(coursesFor(l, sid)).toEqual([{ code: 'cs 143', title: '', term: 'fall 2025', grade: 'A-', role: 'student', gradeFrom: 'request', onRoster: true, otherGrades: [] }]);
+    expect(JSON.stringify(l)).toBe(before); // the ledger itself is not changed
+    l = updateStudent(l, sid, { courses: [{ code: 'CS 143', title: 'DS', term: 'Fall 2025', grade: 'B+', role: 'student' }] });
+    expect(coursesFor(l, sid)[0]).toMatchObject({ title: 'DS', grade: 'B+', role: 'student', gradeFrom: 'roster', onRoster: true, otherGrades: ['A-'] });
+    // A different role is a different course entry: nothing is merged across roles.
+    l = updateStudent(l, sid, { courses: [{ code: 'CS 143', title: '', term: 'Fall 2025', grade: '', role: 'TA' }] });
+    expect(coursesFor(l, sid).map((c) => [c.role, c.grade, c.onRoster])).toEqual([
+      ['TA', '', true],
+      ['student', 'A-', false],
+    ]);
+  });
+
+  it('merges two requests for the same course: the request asked about leads, then the newest', async () => {
+    let l = addPacket(emptyLedger(), await packet({ courses: [{ code: 'CS 143', title: '', term: 'Fall 2025', grade: '', role: 'student' }] }), TODAY).ledger;
+    l = addPacket(l, await packet({ id: 'req2', courses: [{ code: 'CS 143', title: 'Data Structures', term: 'Fall 2025', grade: 'A', role: 'student' }] }), TODAY).ledger;
+    l = addPacket(l, await packet({ id: 'req3', courses: [{ code: 'CS 143', title: '', term: 'Fall 2025', grade: 'A-', role: 'student' }] }), TODAY).ledger;
+    const sid = l.requests[0]!.studentId;
+    expect(l.requests.every((r) => r.studentId === sid)).toBe(true);
+    // Same createdAt in the fixture: the one added later counts as newer.
+    expect(coursesFor(l, sid)).toEqual([{ code: 'CS 143', title: 'Data Structures', term: 'Fall 2025', grade: 'A-', role: 'student', gradeFrom: 'request', onRoster: false, otherGrades: ['A'] }]);
+    expect(coursesFor(l, sid, 'req2')[0]).toMatchObject({ grade: 'A', otherGrades: ['A-'] });
+    // req1 gave no grade, so the newest request's grade leads its outline.
+    // No roster row, so the line is marked as the student's (review RLL.2-2).
+    expect(factOutline(l, 'req1', { today: TODAY })).toContain("- CS 143 Data Structures, Fall 2025, grade A- (from Ada's request; not on your roster; also reported A)\n");
+    expect(factOutline(l, 'req2', { today: TODAY })).toContain("- CS 143 Data Structures, Fall 2025, grade A (from Ada's request; not on your roster; also reported A-)\n");
   });
 });
 

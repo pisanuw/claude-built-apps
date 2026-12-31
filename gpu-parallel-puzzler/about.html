@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!-- Light and dark mode: sets data-theme before the first paint (platform/src/theme/README.md; test/theme.test.ts pins it) -->
+    <script>(function(){var t;try{t=localStorage.getItem('hw-theme')}catch{}if(t!=='light'&&t!=='dark')t=window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';document.documentElement.setAttribute('data-theme',t)})();</script>
+    <title>About GPU Parallel Puzzler</title>
+    <meta name="description" content="About GPU Parallel Puzzler: twelve parallel-programming puzzles on a simulated GPU, for students and instructors. The levels, the kernel language, how a run is graded, what is stored, and the limits." />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect x='10' y='10' width='80' height='80' rx='12' fill='%231e293b'/%3E%3Cg fill='%2334d399'%3E%3Crect x='22' y='22' width='14' height='14'/%3E%3Crect x='43' y='22' width='14' height='14'/%3E%3Crect x='64' y='22' width='14' height='14'/%3E%3Crect x='22' y='43' width='14' height='14'/%3E%3Crect x='43' y='43' width='14' height='14'/%3E%3Crect x='22' y='64' width='14' height='14'/%3E%3C/g%3E%3C/svg%3E" />
+  </head>
+  <body>
+    <div id="app">
+      <header class="site-header">
+        <div class="title-row">
+          <h1>About GPU Parallel Puzzler</h1>
+          <hw-theme-toggle></hw-theme-toggle>
+        </div>
+        <a class="about-back" href="./">Open the puzzles</a>
+      </header>
+      <main class="about-page prose">
+        <h2>What it is</h2>
+        <p class="lede">GPU Parallel Puzzler is a set of twelve parallel-programming puzzles that run on a simulated GPU in your browser. In each level you write or fix a small CUDA-style kernel, choose the launch (how many blocks, and how many threads in each), and see what the hardware would do with it: warps of 32 threads, branches that split a warp, memory reads that are or are not combined, shared-memory bank conflicts, barriers, atomic operations and data races.</p>
+        <p>Every run is checked for correct output and timed against a par time, with an estimate of the same work on a CPU and plain-language hints that point at the line to change.</p>
+
+        <h2>Who it is for</h2>
+        <ul>
+          <li><strong>Students</strong> learning parallel programming or GPU architecture, for example in a course that uses CUDA. Some programming experience helps; no graphics card is needed.</li>
+          <li><strong>Instructors</strong> who want an assignment: students export their progress as a file, and the Grading tab turns a class's files into one table.</li>
+        </ul>
+
+        <h2>What's inside</h2>
+        <h3>12 levels</h3>
+        <div class="table-scroll" tabindex="0" role="region" aria-label="The twelve levels">
+          <table>
+            <thead><tr><th scope="col">#</th><th scope="col">Level</th><th scope="col">Concept</th><th scope="col">What is wrong with the starter</th></tr></thead>
+            <tbody>
+              <tr><td>1</td><td>One thread per element</td><td>threadIdx, blockIdx, grid</td><td>it covers only one block's worth of the output</td></tr>
+              <tr><td>2</td><td>Off the end</td><td>bounds checks</td><td>it crashes past the end of the array</td></tr>
+              <tr><td>3</td><td>Warp-sized blocks</td><td>warps; block size</td><td>blocks of 48 waste lanes and pay start-up costs</td></tr>
+              <tr><td>4</td><td>Branches that split a warp</td><td>divergence</td><td><code>if (i % 2 == 0)</code> runs both paths in every warp</td></tr>
+              <tr><td>5</td><td>More elements than threads</td><td>grid-stride loops</td><td>2,048 threads for 20,000 elements</td></tr>
+              <tr><td>6</td><td>Chunks or stripes</td><td>coalescing</td><td>CPU-style chunks touch 8 times the memory segments</td></tr>
+              <tr><td>7</td><td>Everyone writes one counter</td><td>races and atomics</td><td><code>out[0] += 1</code> loses updates</td></tr>
+              <tr><td>8</td><td>Sum in shared memory</td><td>shared memory, sync()</td><td>one atomic per element on one address</td></tr>
+              <tr><td>9</td><td>A barrier in a branch</td><td>where sync() may go</td><td><code>sync()</code> inside <code>if (t &lt; st)</code></td></tr>
+              <tr><td>10</td><td>Bank conflicts</td><td>shared memory banks</td><td>an interleaved tree with up to 16-way conflicts</td></tr>
+              <tr><td>11</td><td>Neighbours in a tile</td><td>shared-memory tiling</td><td>each element is fetched nine times</td></tr>
+              <tr><td>12</td><td>Sixteen bins</td><td>privatization</td><td>16,384 atomics on 16 addresses</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <h3>Stars</h3>
+        <p>Each level has up to 3 stars, 36 in all: 1 star for correct output with no data race, 2 for a time within 1.6 times par, 3 for a time within 1.05 times par. Par is the simulated time of a reference solution, which you can reveal (with a warning if you have not solved the level yet).</p>
+        <h3>What a run shows</h3>
+        <ul>
+          <li>The verdict: stars, GPU cycles, and the ratio to par.</li>
+          <li>GPU against CPU: bars from the cost model, with the speed-up.</li>
+          <li>Counters: warp instructions, share of lanes busy, divergent branches, how well memory reads are combined (coalescing), bank-conflict cycles, atomics and the busiest address, sync() calls, races found.</li>
+          <li>Diagnosis: errors with the thread that caused them, output that was never written, each race with the two threads involved, then performance hints ranked by impact, each pointing at a line.</li>
+          <li>Blocks on the SMs: a chart of every block on the simulated GPU's four multiprocessors.</li>
+          <li>Warp inspector: every instruction of one warp with its 32-lane mask; Play steps through it and highlights the line in the editor.</li>
+        </ul>
+        <h3>3 tabs</h3>
+        <ul>
+          <li><strong>Puzzles:</strong> the level list, the brief, the code editor, the launch settings and the results.</li>
+          <li><strong>The machine:</strong> the kernel language and the cost model, in full.</li>
+          <li><strong>Grading:</strong> export your progress as JSON; for instructors, a Markdown rubric with par for each level, and a class table and CSV from any number of student files.</li>
+        </ul>
+        <h3>The kernel language</h3>
+        <p>A small C-like language: <code>let</code>, <code>if</code>/<code>else</code>, <code>for</code>, <code>while</code>, <code>return</code>, <code>shared s[N];</code> for a block's shared array, <code>sync();</code> for a barrier, <code>c ? x : y</code>, <code>min</code>, <code>max</code>, <code>abs</code>, <code>floor</code>, <code>sqrt</code> and <code>atomicAdd</code>. Each thread reads <code>threadIdx.x</code>, <code>blockIdx.x</code>, <code>blockDim.x</code> and <code>gridDim.x</code>, plus the level's parameters such as <code>n</code>.</p>
+
+        <h2>How to use it</h2>
+        <ol>
+          <li>Open <a href="./">the puzzles</a> and pick a level from the list (start with level 1).</li>
+          <li>Read the brief, then change the kernel in the editor.</li>
+          <li>Set the launch: blocks in the grid and threads per block. <strong>Cover n</strong> sets enough blocks to cover the data.</li>
+          <li>Press <strong>Run kernel</strong> (or Ctrl+Enter) and read the verdict and the diagnosis.</li>
+          <li>Improve it until you reach 3 stars, then go on to the next level. <strong>Reset code</strong> brings back the starter.</li>
+        </ol>
+        <h3>A worked example</h3>
+        <p>Level 1, "One thread per element", asks for <code>out[i] = 2 * a[i]</code> on all 1,024 elements. The starter is:</p>
+        <pre class="code" tabindex="0" role="region" aria-label="The starter kernel of level 1"><code>// One thread per element.
+let i = threadIdx.x;
+out[i] = 2 * a[i];</code></pre>
+        <ol>
+          <li>Run it as given (1 block of 256 threads). It earns no star: only the first 256 elements are written, and the diagnosis says part of the output was never written.</li>
+          <li>Give each thread a global index: <code>let i = blockIdx.x * blockDim.x + threadIdx.x;</code></li>
+          <li>Set the grid to 4 blocks of 256 threads (or press Cover n) and run again: every element is right, at par, for 3 stars.</li>
+        </ol>
+
+        <h2>Sign-in and what is stored</h2>
+        <ul>
+          <li>There is no sign-in, no account and no server. The simulated GPU runs in your browser.</li>
+          <li>Your progress (for each level: your code, your launch, your stars, your best time and the number of attempts) is saved in this browser's local storage under the key <code>gpu-parallel-puzzler:v1</code>, the name you type for an export under <code>gpu-parallel-puzzler:name</code>, the level you last opened under <code>gpu-parallel-puzzler:current</code>, and your light or dark choice under <code>hw-theme</code>. Nothing is sent anywhere; an export is a file you download.</li>
+          <li><strong>Erase my progress</strong> (under Start over on the Grading tab) clears your progress; clearing this site's data in your browser clears everything. If storage is blocked, progress lasts only for this visit.</li>
+        </ul>
+
+        <h2>Limits</h2>
+        <ul>
+          <li><strong>A teaching model, not a GPU.</strong> It has no caches, no hidden memory latency, no occupancy limits, no 2D or 3D indices and no real clock. Use the cycle counts to compare your own versions, not to predict a real card.</li>
+          <li>Blocks run in a fixed order, so a kernel with a race gives the same wrong answer every time; the race detector stands in for real nondeterminism.</li>
+          <li>Values are untyped numbers, so <code>/</code> truncates whenever both sides are whole numbers, even <code>9.0 / 2</code>.</li>
+          <li>No server: exports are files, and a student could edit one. An instructor can paste any exported code back into its level to check it.</li>
+        </ul>
+
+        <h2>Where it came from</h2>
+        <ul>
+          <li>Built from idea 2026-06-23 n2 in <a href="https://github.com/pisanuw/daily-project-ideas">pisanuw/daily-project-ideas</a>. The idea's AI hints are replaced by a fixed diagnosis that reads the simulator's counters, and its online dashboard by JSON exports. WebGPU is not used: the GPU is simulated, so every browser gives the same numbers.</li>
+          <li>The source code is in the <a href="https://github.com/pisanuw/claude-built-apps/tree/main/gpu-parallel-puzzler">gpu-parallel-puzzler folder of pisanuw/claude-built-apps</a>, under the MIT License.</li>
+        </ul>
+      </main>
+      <footer class="about-foot">
+        <a href="./">Back to GPU Parallel Puzzler</a>
+      </footer>
+    </div>
+    <script type="module" src="./src/ui/about.ts"></script>
+  </body>
+</html>

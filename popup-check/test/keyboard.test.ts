@@ -226,6 +226,32 @@ describe('scan', () => {
     await tick();
   });
 
+  it('does not show an age gate\'s Escape as pending (the panel has no Escape test for it)', async () => {
+    html('<div style="position:fixed;inset:0"><div role="dialog" aria-modal="true" aria-label="Age check"><p>Are you 21 or older?</p><button>Yes</button><button>No</button></div></div>');
+    const env = testEnv();
+    const scan = scanPage(env, null);
+    const r = scan.items[0].result;
+    expect(r.kind).toBe('age');
+    expect(r.findings.find((f) => f.check === 'escape')).toMatchObject({ status: 'na', how: 'read' });
+    expect(r.findings.some((f) => f.status === 'notrun' && f.check === 'escape')).toBe(false);
+    // The tab test still runs; a guided Escape press leaves it as "does not apply".
+    await runTabTests(env, scan);
+    const steps = ['Yes', 'No', 'Yes'].map((label) => ({ inside: true, label, open: true }));
+    applyGuided(scan.items[0], { steps, tabs: 3, escapePressed: true, closedByEscape: false, focusAfterEscape: null, focusAfterLost: false, controls: 2 });
+    expect(r.findings.find((f) => f.check === 'escape')?.status).toBe('na');
+    expect(r.findings.some((f) => f.status === 'notrun')).toBe(false);
+  });
+
+  it('still shows Escape as not tested yet for an email popup and a cookie banner', () => {
+    html('<div style="position:fixed;inset:0"><div role="dialog" aria-modal="true" aria-label="Offer"><p>Get 15% off your first order</p><button aria-label="Close">x</button></div></div>');
+    let scan = scanPage(testEnv(), null);
+    expect(scan.items[0].result.findings.find((f) => f.check === 'escape')?.status).toBe('notrun');
+    html('<div style="position:fixed;left:0px;right:0px;bottom:0px;height:90px"><p>We use cookies</p><button>Accept</button></div>');
+    scan = scanPage(testEnv(), null);
+    expect(scan.items[0].result.kind).toBe('cookie');
+    expect(scan.items[0].result.findings.find((f) => f.check === 'escape')?.status).toBe('notrun');
+  });
+
   it('skips the tab test for banners and chat buttons', async () => {
     html('<button style="position:fixed;right:10px;bottom:10px;width:50px;height:50px" aria-label="Chat"></button>');
     const env = testEnv();

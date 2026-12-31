@@ -47,7 +47,11 @@ of `pisanuw/daily-project-ideas`.
   propagated through the whole menu with Welchman's diagonal board. A
   position where every hypothesis contradicts itself is rejected. The
   run streams progress from a Web Worker (positions tested, rejected, stops
-  so far) and finishes in about a second for all 60 rotor orders. Each
+  so far). All 60 rotor orders (1,054,560 positions) took 1.2 to 1.6 s for
+  the built-in example crib and 5.7 to 6.6 s for a crib whose one loop
+  misses the test letter, in headless Chromium on a busy 4-core cloud
+  machine (10 December 2026); the time depends on the menu and the
+  computer. Each
   stop lists the implied plugs, how many crib letters they reproduce, and a
   **checking machine** verdict: no letter plugged twice and every other
   component of the menu still consistent. A stop can be wound back to the
@@ -74,7 +78,12 @@ S·P_i·S applied to the plaintext letter. The plugboard is the same for
 every position, so around a loop in the menu, S cancels out: if the crib
 says A→B at position 1, B→C at position 4 and C→A at position 7, then
 P_7·P_4·P_1 must map S(A) to itself. That is a test with no unknowns and
-it fails for about 25 of 26 plug guesses at a wrong position. The diagonal
+it fails for about 25 of the 26 plug guesses at a wrong position: the
+composed scramblers fix about one letter on average, so about one guess
+survives each loop (measured over every core position of three rotor
+orders: 0.997 to 1.010 survivors for loops of 2 to 6 edges; a single loop
+rules out every guess at about 37% of wrong positions, 60% for a two-edge
+loop). The diagonal
 board turns the remaining implications ("A is plugged to K" implies "K is
 plugged to A") into a flood that lights the whole test register whenever
 the position is wrong. Ring settings never enter: they shift where the
@@ -109,7 +118,7 @@ npm run coverage   # vitest with v8 coverage, thresholds 85%
 npm run build      # tsc --noEmit && vite build -> dist/
 ```
 
-55 vitest tests cover the Enigma (textbook vectors including the 1930
+76 vitest tests cover the Enigma (textbook vectors including the 1930
 instruction-manual message with ring settings, plugboard and UKW-A, the
 double step, involution and no-fixed-point properties), crib placement and
 menu construction (cycle basis validity), the Bombe (table correctness,

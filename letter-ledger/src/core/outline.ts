@@ -7,7 +7,7 @@
  */
 
 import { prettyDay, termKey } from './dates';
-import { coursesFor, student } from './ledger';
+import { courseKey, courseTermKey, coursesFor, student } from './ledger';
 import type { Ledger, Note, NoteTag, Program } from './types';
 import { DOC_LABELS, SCOPE_LABELS, STATUS_LABELS, TAG_LABELS } from './types';
 
@@ -49,7 +49,7 @@ export function factOutline(l: Ledger, requestId: string, opts: OutlineOptions):
   const first = name.trim().split(/\s+/)[0] ?? name;
   const grades = pk.release.scope.includes('grades');
   const programs = pk.programs.filter((p) => !opts.programIds?.length || opts.programIds.includes(p.id));
-  const courses = coursesFor(l, r.studentId);
+  const courses = coursesFor(l, r.studentId, pk.id);
   const out: string[] = [];
   const gaps: string[] = [];
 
@@ -73,7 +73,21 @@ export function factOutline(l: Ledger, requestId: string, opts: OutlineOptions):
   for (const c of courses) {
     const bits = [c.code && md(c.code), c.title && md(c.title)].filter(Boolean).join(' ');
     const role = c.role.trim() && c.role.trim().toLowerCase() !== 'student' ? `, as ${md(c.role)}` : '';
-    out.push(`- ${bits}, ${md(c.term)}${role}${grades && c.grade.trim() ? `, grade ${md(c.grade)}` : ''}`);
+    // Whose line it is. A line the roster does not list (this course, term and role) is the
+    // student's alone and says so, with the roles the roster lists for that course and term;
+    // that mark stays even without a grades release. On a roster line, a grade from the
+    // request is marked as the student's report.
+    const showGrade = grades && !!c.grade.trim();
+    const said: string[] = [];
+    if (!c.onRoster) {
+      const roster = courses.filter((o) => o.onRoster && courseTermKey(o) === courseTermKey(c)).map((o) => md(o.role.trim() || 'student'));
+      said.push(`from ${md(first)}'s request; ${roster.length ? `your roster says ${roster.join(', ')}` : 'not on your roster'}`);
+    } else if (showGrade && c.gradeFrom === 'request') said.push(`${md(first)}'s report`);
+    if (showGrade && c.otherGrades.length) {
+      const list = c.otherGrades.map(md).join(', ');
+      said.push(said.length ? `also reported ${list}` : `${md(first)} reported ${list}`);
+    }
+    out.push(`- ${bits}, ${md(c.term)}${role}${showGrade ? `, grade ${md(c.grade)}` : ''}${said.length ? ` (${said.join('; ')})` : ''}`);
   }
   const keys = courses.map((c) => termKey(c.term)).filter((k): k is number => k !== null);
   if (keys.length) {
@@ -120,7 +134,13 @@ export function factOutline(l: Ledger, requestId: string, opts: OutlineOptions):
 
   const academic = notes.filter((n) => ACADEMIC.includes(n.tag)).slice(-3);
   const beyond = notes.filter((n) => BEYOND.includes(n.tag)).slice(-3);
-  const courseList = courses.map((c) => [c.code, c.title].filter(Boolean).join(' ')).filter(Boolean);
+  const named = new Map<string, { label: string; onRoster: boolean }>(); // one name per course: the roster's when it lists the course, else the fullest
+  for (const c of courses) {
+    const label = [c.code, c.title].filter(Boolean).join(' ');
+    const had = named.get(courseKey(c));
+    if (!had || (c.onRoster && !had.onRoster) || (c.onRoster === had.onRoster && label.length > had.label.length)) named.set(courseKey(c), { label, onRoster: c.onRoster });
+  }
+  const courseList = [...named.values()].map((n) => n.label).filter(Boolean);
   out.push('## Suggested structure', '');
   if (programs.length > 1) out.push(`One letter for ${programs.length} programs: keep paragraphs 1-3 and 5 the same and rewrite paragraph 4 for each program.`, '');
   out.push(`1. **Opening.** Who you are, which program${programs.length === 1 ? '' : 's'} this supports, and how long and in what role you have known ${md(first)}${courseList.length ? ` (${courseList.map(md).join(', ')})` : ''}.`);

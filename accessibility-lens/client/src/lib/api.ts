@@ -17,6 +17,10 @@ export async function scan(url: string, fetchImpl: typeof fetch = fetch): Promis
 
   const data = (await res.json().catch(() => ({}))) as Partial<Report> & { error?: string };
   if (!res.ok) {
+    if (res.status === 429 && !data.error) {
+      // A refusal without our JSON body (from a proxy or host in front).
+      throw new ApiError('Too many scans from your address. Please wait a minute and try again.');
+    }
     throw new ApiError(data.error ?? `The scan failed (HTTP ${res.status}).`);
   }
   return data as Report;

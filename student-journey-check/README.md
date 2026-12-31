@@ -71,6 +71,8 @@ course page and (optionally) the price, and press **Run the check**.
 - It reads each page the way your server sends it. It does not run the page's
   scripts, so a problem that only appears after a script runs (a dead button,
   a popup a script opens) can be missed.
+- A page that is very large or deeply nested is checked only up to a limit
+  (`src/core/limits.ts`), and the result says so.
 - It checks that a video is on the lesson and set up correctly, not that it
   plays. A video deleted on YouTube still looks fine here.
 - It does not take quizzes, so it cannot see whether results show after an
