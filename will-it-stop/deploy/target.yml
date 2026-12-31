@@ -36,6 +36,11 @@
 # the states of every screen with the network failing, one polite live region for the end of a run, a two-row menu
 # on a phone, the make card kept in view, and the README for players and teachers. No migration, no new request and
 # no new setting; nothing else here changes.
+#
+# Milestone 7 (2026-12-30), deployed by this change: launch text. The privacy note names the sign-in's own browser
+# data and the sign-in service's 30-day log, and says the crowd lists stay; an About page linked from Today's line;
+# the link preview (public/social.png and its og: and twitter: tags) and a browser title for each screen. No
+# migration, no new request and no new setting; nothing else here changes.
 
 provider: netlify
 projectName: will-it-stop
