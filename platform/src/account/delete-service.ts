@@ -3,12 +3,16 @@
  * function (platform/supabase/functions/delete-account, docs/platform.md
  * "Account deletion"). Plain fetch, no SDK, so vitest covers all of it.
  *
- * Request: POST application/json { confirm: "DELETE" } from a deployed
- * HintWise app page (Origin https://<app>.hintwise.org), with
- * Authorization: Bearer <the user's session token>.
+ * Request: POST application/json { confirm: "DELETE", expectedUserId } from a
+ * deployed HintWise app page (Origin https://<app>.hintwise.org), with
+ * Authorization: Bearer <the user's session token>. expectedUserId is the id
+ * of the person the page shows. App copies older than 31 December 2026 do
+ * not send it; without it, the token alone says whose account it is.
  *
  * Steps:
- *   1. The token must belong to a live user (GET /auth/v1/user).
+ *   1. The token must belong to a live user (GET /auth/v1/user),
+ *      and that user must be expectedUserId when the request has one: a
+ *      browser's session can change to another person's under an open page.
  *   2. That session must come from a sign-in within RECENT_SIGN_IN_MS: the
  *      newest amr[].timestamp in the token, which belongs to the session and
  *      survives token refreshes (the user's last_sign_in_at does not: a
@@ -34,6 +38,7 @@
  *   200 { status: 'data-deleted', message }          HintWise data gone, sign-in kept
  *   401 { status: 'error', message }                 no or expired session
  *   403 { status: 'reauth', message }                sign in again first
+ *   409 { status: 'session-changed', message }       the token is not expectedUserId's; nothing deleted
  *   503 { status: 'error', message }                 an outside app did not answer done; account not deleted
  *   400/403/405/413/500 { status: 'error', message }
  *
@@ -66,6 +71,7 @@ export type DeleteAnswer =
   | { status: 'deleted'; message: string }
   | { status: 'data-deleted'; message: string }
   | { status: 'reauth'; message: string }
+  | { status: 'session-changed'; message: string }
   | { status: 'error'; message: string };
 
 /** The word the person types to confirm. */
@@ -131,6 +137,8 @@ export const SIGN_IN_KEPT = signInKeptMessage(NOT_REACHED_APPS);
 export const SIGN_IN_NOT_REMOVED = signInNotRemovedMessage(NOT_REACHED_APPS);
 export const REAUTH =
   'For your safety, sign in again, then delete your account within 15 minutes.';
+/** The template's SIGN_IN_CHANGED carries the same words. */
+export const SIGN_IN_CHANGED = 'The sign-in in this browser changed. Nothing was deleted.';
 
 const CORS: CorsOptions = { dev: false, allow: (o) => isAppOrigin(o) };
 
@@ -217,8 +225,11 @@ export async function handleDeleteAccount(req: Request, deps: DeleteDeps): Promi
   const text = await readBody(req, MAX_BODY_BYTES);
   if (text === null) return reply(413, { status: 'error', message: 'The request is too large.' });
   let confirm: unknown;
+  let expectedUserId: unknown;
   try {
-    confirm = (JSON.parse(text) as { confirm?: unknown } | null)?.confirm;
+    const body = JSON.parse(text) as { confirm?: unknown; expectedUserId?: unknown } | null;
+    confirm = body?.confirm;
+    expectedUserId = body?.expectedUserId;
   } catch {
     confirm = undefined;
   }
@@ -230,6 +241,11 @@ export async function handleDeleteAccount(req: Request, deps: DeleteDeps): Promi
   try {
     const user = await sessionUser(deps.fetch, deps.env, token);
     if (!user) return reply(401, { status: 'error', message: 'Your session has ended. Sign in again.' });
+    // Absent from older app copies. Anything else that is not this user's id is refused, null and '' too.
+    if (expectedUserId !== undefined && expectedUserId !== user.id) {
+      log('delete-account: session changed');
+      return reply(409, { status: 'session-changed', message: SIGN_IN_CHANGED });
+    }
     if (!signedInRecently(sessionSignInAt(token), now)) {
       log('delete-account: reauth');
       return reply(403, { status: 'reauth', message: REAUTH });

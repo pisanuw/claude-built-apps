@@ -504,8 +504,11 @@ Ship order, each step a "Supabase admin" dispatch after the owner's yes:
 "Delete my account" (platform/templates/app/src/lib/account.ts, shown by
 the sign-in panel, in the person's panel next to Sign out) lets a signed-in person delete their
 account. The `delete-account` edge function
-(platform/src/account/delete-service.ts) checks the session token, needs a
-sign-in from the last 15 minutes and the word DELETE, then asks every outside
+(platform/src/account/delete-service.ts) checks the session token, refuses it
+(409 `session-changed`) when the request's `expectedUserId`, the person the
+panel shows, is someone else (another tab can change the browser's session;
+app copies from before this field do not send it, and are answered as before),
+needs a sign-in from the last 15 minutes and the word DELETE, then asks every outside
 app to forget the person (below), and only when all of them are done runs
 `platform.delete_hintwise_data(uid)` (shared/0004_account_deletion.sql):
 
