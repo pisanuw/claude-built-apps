@@ -249,6 +249,21 @@ describe('runSeedCheck against a recorded Gmail session', () => {
   });
 });
 
+const B64URL = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+/**
+ * A sealed value with one character of its sealed part (the last of the three, at `at`) changed to another. The first
+ * bit of the character's six is flipped: in the last character of a base64url text the low bits can be padding, which
+ * change nothing when decoded, but the first bit is always data.
+ */
+function tamper(sealed: string, at: number): string {
+  const parts = sealed.split('.');
+  const chars = [...parts[2]];
+  const i = at < 0 ? chars.length + at : at;
+  chars[i] = B64URL[B64URL.indexOf(chars[i]) ^ 32];
+  parts[2] = chars.join('');
+  return parts.join('.');
+}
+
 describe('secretbox', () => {
   const key = keyFrom(Buffer.alloc(32, 7).toString('base64'))!;
   it('takes a base64 key or hashes a long text; refuses short or missing ones', () => {
@@ -269,7 +284,12 @@ describe('secretbox', () => {
     expect(open(key, sealed, seedAad('u2', 's1', 'canary@gmail.com', 'shop.example'))).toBeNull();
     expect(open(key, sealed, seedAad('u1', 's1', 'canary@gmail.com', 'other.example'))).toBeNull();
     expect(open(keyFrom('y'.repeat(40))!, sealed, aad)).toBeNull();
-    expect(open(key, `${sealed.slice(0, -2)}AA`, aad)).toBeNull();
+    // The first character of the sealed part is ciphertext, the last is the end of the tag.
+    for (const at of [0, -1]) {
+      const changed = tamper(sealed, at);
+      expect(Buffer.from(changed.split('.')[2], 'base64url')).not.toEqual(Buffer.from(sealed.split('.')[2], 'base64url'));
+      expect(open(key, changed, aad), `character ${at} changed`).toBeNull();
+    }
     expect(open(key, 'v2.nope', aad)).toBeNull();
     expect(seal(key, 'abcdabcdabcdabcd', aad)).not.toBe(sealed);
   });

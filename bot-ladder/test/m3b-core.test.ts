@@ -9,9 +9,10 @@ import { describe, expect, it } from 'vitest';
 import { BotSandbox, HOUSE_BOTS, playMatch, RULE_LIMITS } from '../src/core/index.ts';
 import { sha256 } from '../src/core/sha256.ts';
 import { STARTER_BOT } from '../src/ui/starter.ts';
-import { factory, STARTER_1708872 } from './helpers.ts';
+import { factory, STARTER_1708872, turn } from './helpers.ts';
 
 async function ticks(source: string, n = 3) {
+  await turn();
   const l = BotSandbox.load(await factory(), source, { seed: 1, side: 0, info: {}, limits: { ...RULE_LIMITS, fuelAtLoad: 2000 } });
   if (!l.ok) throw new Error(JSON.stringify(l));
   const out: { status: string; ms: number; logs: string[] }[] = [];
@@ -86,6 +87,7 @@ describe('RM3a.R3-1: a property of strings with v is charged at each place it is
 
 /** Calls of expr that fit in 20 units of fuel, in one tick of fuelPerTick 20 (AC-99 (a)'s measure, D-67). */
 async function callsIn20(setup: string, expr: string) {
+  await turn();
   const l = BotSandbox.load(await factory(), `${setup}\nvar N = 0;\nfunction onTick(v, api) { if (v.k === 2) { api.log(String(N)); return; } N = 0; for (;;) { ${expr}; N++; } }`, { seed: 1, side: 0, info: {}, limits: { ...RULE_LIMITS, fuelAtLoad: 2000, fuelPerTick: 20 } });
   if (!l.ok) throw new Error(JSON.stringify(l));
   l.sandbox.tick(JSON.stringify({ k: 1 }));
@@ -131,6 +133,7 @@ describe('CR-15, AC-100: replace and replaceAll with a text pattern, natively, c
       const src = STARTER_1708872.replace(/function onTick\(view, api\) \{\n/, (m) => `${m}${row.code}\n`);
       expect(src).not.toBe(STARTER_1708872);
       const opp = HOUSE_BOTS.find((b) => b.key === row.opponent)!;
+      await turn();
       const o = await playMatch(factory, { mapId: row.map, seed: 1, keepLogs: false, a: { name: 'My bot', source: src, house: null }, b: { name: opp.name, source: opp.source, house: opp.key } });
       const name = `${row.line} v ${row.opponent} on ${row.map}`;
       if (o.kind !== 'replay') throw new Error(`${name}: ${JSON.stringify(o)}`);
@@ -274,6 +277,7 @@ describe('R3b.3-2: a pattern with a named group stays native; its groups objects
       expect(src).not.toBe(STARTER_BOT);
       for (const opp of ['idle', 'rusher']) for (const mapId of ['open-field', 'corridor']) {
         const b = HOUSE_BOTS.find((h) => h.key === opp)!;
+        await turn();
         const o = await playMatch(factory, { mapId, seed: 1, keepLogs: false, a: { name: 'My bot', source: src, house: null }, b: { name: b.name, source: b.source, house: b.key } });
         if (o.kind !== 'replay') throw new Error(JSON.stringify(o));
         expect(o.replay.result.overBudget, `${line} v ${opp} ${mapId}`).toEqual([0, 0]);
