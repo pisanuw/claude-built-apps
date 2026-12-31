@@ -34,8 +34,17 @@ export interface InterpretFailure {
   hint: string;
 }
 
+function isCron(text: string): boolean {
+  try {
+    parseCron(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function interpretInput(raw: string): Interpreted | InterpretFailure {
-  const text = raw.trim();
+  let text = raw.trim();
   if (text.length === 0) {
     return { ok: false, error: 'nothing to parse', hint: 'Paste a cron expression, an RRULE, or plain English like "every weekday at 4:15am".' };
   }
@@ -62,17 +71,24 @@ export function interpretInput(raw: string): Interpreted | InterpretFailure {
     }
   }
 
+  // A comment beside a plain cron ("0 13 * * 1 # every monday at 9am") is a remark, never
+  // the schedule. A "#1" with no space before it can be cron ("MON#1"), so it stays.
+  const uncommented = text.replace(/(?:^|\s)#.*|#(?!\d).*/gm, '').trim();
+  if (isCron(uncommented)) text = uncommented;
+
   const ghSchedules = extractGithubActionsSchedules(text);
   if (ghSchedules.length > 0) return interpretGithubActions(ghSchedules);
-  if (/cron\s*:/.test(text)) {
+  if (/cron["']?\s*:/.test(text)) {
     // Every entry is commented out or empty. Refuse: the text after a "#" is a
     // remark ("0 13 * * 1 # every monday at 9am ET"), not the schedule.
     return {
       ok: false,
-      error: 'this GitHub Actions snippet has no active cron entry',
-      hint: 'Remove the "#" in front of "- cron:" to preview a commented-out entry, and give an empty one a value.',
+      error: 'this has a "cron:" key but no active cron entry',
+      hint: 'Write the schedule after the key, as in - cron: "0 9 * * 1". Remove the "#" in front of a commented-out entry. For plain English, leave out "cron:".',
     };
   }
+  // The same for several cron lines, each with its remark.
+  if (uncommented.split('\n').some(isCron)) text = uncommented;
 
   const looksLikeCron =
     /^[\d*@]/.test(text) ||

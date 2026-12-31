@@ -31,7 +31,8 @@ of `pisanuw/daily-project-ideas`.
   when an entry uses an `@daily`-style shortcut, which GitHub does not
   accept, or asks for runs more often than every 5 minutes, GitHub's
   shortest interval. A snippet whose entries are all commented out is
-  refused.
+  refused, and the comment beside an entry or a plain cron is never read as
+  its schedule.
 - **Calendar heatmap.** One cell per day, color-coded by firing count,
   with exact fire times on hover/click, month labels, and a 30/90/365-day
   preview window.
@@ -94,7 +95,7 @@ npm run typecheck  # tsc --noEmit
 npm run build      # typecheck + vite build to dist/
 ```
 
-121 tests cover the cron parser, describer, natural-language converter,
+158 tests cover the cron parser, describer, natural-language converter,
 RRULE parser/expander, time-zone engine (including exact 2026 DST
 transition instants for America/Los_Angeles), heatmap aggregation, share
 links, GitHub Actions schedules (time zones, the spring-forward rule, the

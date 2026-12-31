@@ -218,8 +218,61 @@ export interface GithubSchedule {
   timezone: string | null;
 }
 
-const GH_KEY_RE = /\b(cron|timezone)\s*:\s*(?:"([^"]*)"|'([^']*)'|([^\n#]*))/g;
-const GH_FLOW_KEY_RE = /\b(cron|timezone)\s*:\s*(?:"([^"]*)"|'([^']*)'|([^,}\n#]*))/g;
+// A "#" still on the line here is not a YAML comment ("5# note"), but what follows it is never another key.
+const GH_KEY_RE = /\b(cron|timezone)["']?\s*:\s*(?:"([^"]*)"|'([^']*)'|([^\n#]*))(?:[^\n#]*#.*)?/g;
+const GH_FLOW_KEY_RE = /\b(cron|timezone)["']?\s*:\s*(?:"([^"]*)"|'([^']*)'|([^,}\n#]*)(?:#[^,}\n]*)?)/g;
+const GH_KEY_WITHOUT_VALUE_RE = /\b(?:cron|timezone)["']?\s*:$/;
+
+const QUOTED_RE = /"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'/y;
+
+/**
+ * A YAML line without its comment: a "#" starts one at the start of the line
+ * or after white space, and never inside a quoted string. A "#" right after a
+ * closing quote is not valid YAML; it is read as a comment too. An apostrophe
+ * inside a plain value ("Bob's job") opens no string.
+ */
+function withoutYamlComment(line: string): string {
+  let before = ''; // the last character that is not a space; '' at the start and after a list dash
+  let inFlow = false;
+  let afterQuoted = false;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (c === '#' && (i === 0 || afterQuoted || /\s/.test(line[i - 1]))) return line.slice(0, i);
+    afterQuoted = false;
+    // A quote opens a string only where a value or a key can start.
+    if ((c === '"' || c === "'") && (before === '' || ':[{'.includes(before) || (inFlow && before === ','))) {
+      QUOTED_RE.lastIndex = i;
+      const quoted = QUOTED_RE.exec(line);
+      if (quoted !== null) {
+        i += quoted[0].length - 1;
+        afterQuoted = true;
+      }
+    }
+    if (c === '[' || c === '{') inFlow = true;
+    if (!/\s/.test(c) && !(c === '-' && before === '')) before = c;
+  }
+  return line;
+}
+
+/**
+ * The lines of a snippet that hold YAML: comments and blank lines gone, and a
+ * value written on the line after its `cron:` or `timezone:` key joined to it.
+ * Everything below reads these lines only, so no comment is ever data.
+ */
+function yamlLines(text: string): string[] {
+  const out: string[] = [];
+  for (const raw of text.split(/\r?\n/)) {
+    const line = withoutYamlComment(raw).trimEnd();
+    if (line.length === 0) continue;
+    const last = out.length - 1;
+    if (last >= 0 && GH_KEY_WITHOUT_VALUE_RE.test(out[last]) && /^\s*["'\w*@]/.test(line) && !/:$|:\s/.test(line)) {
+      out[last] += ` ${line.trimStart()}`;
+    } else {
+      out.push(line);
+    }
+  }
+  return out;
+}
 
 function readGithubKeys(fragment: string, re: RegExp, into: { cron: string | null; timezone: string | null }): void {
   re.lastIndex = 0;
@@ -241,41 +294,41 @@ function readGithubKeys(fragment: string, re: RegExp, into: { cron: string | nul
  */
 export function extractGithubActionsSchedules(text: string): GithubSchedule[] {
   const out: GithubSchedule[] = [];
-  let item: { indent: number; cron: string | null; timezone: string | null } | null = null;
+  let item: { indent: number; keyRe: RegExp; cron: string | null; timezone: string | null } | null = null;
   const flush = (): void => {
     if (item !== null && item.cron !== null) out.push({ cron: item.cron, timezone: item.timezone });
     item = null;
   };
-  for (const line of text.split(/\r?\n/)) {
-    if (line.trim().length === 0 || /^\s*#/.test(line)) continue;
+  for (const line of yamlLines(text)) {
     const indent = line.length - line.trimStart().length;
-    const flows = line.match(/\{[^{}]*\}/g)?.filter((f) => /\bcron\s*:/.test(f)) ?? [];
+    const flows = line.match(/\{[^{}]*(?:\}|$)/g)?.filter((f) => /\bcron["']?\s*:/.test(f)) ?? [];
     if (flows.length > 0) {
       // One-line items such as `- {cron: '0 5 * * *', timezone: 'Europe/Paris'}`.
       flush();
       for (const flow of flows) {
-        const entry = { indent, cron: null as string | null, timezone: null as string | null };
-        readGithubKeys(flow, GH_FLOW_KEY_RE, entry);
+        const entry = { indent, keyRe: GH_FLOW_KEY_RE, cron: null as string | null, timezone: null as string | null };
+        readGithubKeys(flow, entry.keyRe, entry);
         item = entry;
-        flush();
+        // An item still open at the end of the line goes on below.
+        if (flow.endsWith('}')) flush();
       }
       continue;
     }
     const dash = /^(\s*)-\s*(.*)$/.exec(line);
     if (dash !== null) {
       flush();
-      item = { indent: dash[1].length, cron: null, timezone: null };
-      readGithubKeys(dash[2], GH_KEY_RE, item);
+      item = { indent: dash[1].length, keyRe: dash[2].startsWith('{') ? GH_FLOW_KEY_RE : GH_KEY_RE, cron: null, timezone: null };
+      readGithubKeys(dash[2], item.keyRe, item);
       continue;
     }
     if (item !== null && indent > item.indent) {
-      readGithubKeys(line, GH_KEY_RE, item);
+      readGithubKeys(line, item.keyRe, item);
       continue;
     }
     flush();
-    if (/\b(cron|timezone)\s*:/.test(line)) {
+    if (/\b(cron|timezone)["']?\s*:/.test(line)) {
       // A bare mapping with no list dash: siblings at the same indent belong to it.
-      item = { indent: indent - 1, cron: null, timezone: null };
+      item = { indent: indent - 1, keyRe: GH_KEY_RE, cron: null, timezone: null };
       readGithubKeys(line, GH_KEY_RE, item);
     }
   }

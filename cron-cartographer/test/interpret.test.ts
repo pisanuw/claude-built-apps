@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { interpretInput } from '../src/core/interpret.js';
+import { extractGithubActionsSchedules } from '../src/core/cron.js';
 import { expandSchedule } from '../src/core/expand.js';
 
 describe('interpretInput', () => {
@@ -186,5 +187,84 @@ describe('interpretInput', () => {
       const english = interpretInput('every monday at 9am');
       expect(english.ok && english.kind).toBe('natural-language');
     });
+
+    // [what, text, cron, zone]: the comment is never data, whatever it names (review RCC.S2-1).
+    it.each<[string, string, string, string]>([
+      ['a second cron', "- cron: '0 13 * * 1' # was cron: '0 9 * * 1'", '0 13 * * 1', 'UTC'],
+      ['a cron with no quotes', snippet('    - cron: 0 13 * * 1  # old cron: 0 9 * * 1'), '0 13 * * 1', 'UTC'],
+      ['a cron that is not one', "- cron: '0 13 * * 1' # cron: weekly", '0 13 * * 1', 'UTC'],
+      ['a time zone', "- cron: '0 13 * * 1' # timezone: America/New_York", '0 13 * * 1', 'UTC'],
+      ['an unknown time zone', "- cron: '0 13 * * 1' # timezone: ET", '0 13 * * 1', 'UTC'],
+      ['a quoted key', '- cron: "0 13 * * 1" # "cron": "0 9 * * 1"', '0 13 * * 1', 'UTC'],
+      ['a one-line item', "- cron: '0 13 * * 1' # {cron: '0 9 * * 1'}", '0 13 * * 1', 'UTC'],
+      ['a list item', "- cron: '0 13 * * 1' # - cron: '0 9 * * 1'", '0 13 * * 1', 'UTC'],
+      ['on: and schedule:', "- cron: '0 13 * * 1' # on: schedule: every monday at 9am", '0 13 * * 1', 'UTC'],
+      ['a quote character', "- cron: '0 13 * * 1' # it's cron: '0 9 * * 1'", '0 13 * * 1', 'UTC'],
+      ['a tab before the "#"', "- cron: '0 13 * * 1'\t# cron: '0 9 * * 1'", '0 13 * * 1', 'UTC'],
+      ['no space before the "#"', "- cron: '0 13 * * 1'# timezone: ET", '0 13 * * 1', 'UTC'],
+      ['no space or quotes before the "#"', '- cron: 0 13 * * 1# cron: 0 9 * * 1', '0 13 * * 1', 'UTC'],
+      ['an escaped "#"', "- cron: '0 13 * * 1' \\# cron: '0 9 * * 1'", '0 13 * * 1', 'UTC'],
+      ['a comment after timezone:', "- cron: '0 13 * * 1'\n  timezone: Asia/Tokyo # timezone: ET", '0 13 * * 1', 'Asia/Tokyo'],
+      ['a comment after a bare dash', "- # cron: '0 9 * * 1'\n  cron: '0 13 * * 1'", '0 13 * * 1', 'UTC'],
+      ['Windows line endings', "- cron: '0 13 * * 1' # cron: weekly\r\n  timezone: 'Asia/Tokyo' # timezone: ET\r\n", '0 13 * * 1', 'Asia/Tokyo'],
+      ['after a one-line item', "- {cron: '0 13 * * 1', timezone: Asia/Tokyo} # {cron: '0 9 * * 1'}", '0 13 * * 1', 'Asia/Tokyo'],
+      ['inside an item over two lines', '- {cron: 0 13 * * 1, # cron: 0 9 * * 1}\n   timezone: Asia/Tokyo} # timezone: ET', '0 13 * * 1', 'Asia/Tokyo'],
+      ['after a "{" alone', "- { # cron: '0 9 * * 1'\n    cron: 0 13 * * 1, # timezone: ET\n    timezone: Asia/Tokyo,\n  }", '0 13 * * 1', 'Asia/Tokyo'],
+      ['above, below and beside', snippet("    # cron: '0 9 * * 1'\n    - cron: '0 13 * * 1' # cron: weekly\n    #  timezone: ET\n    #- cron: '0 1 * * *'"), '0 13 * * 1', 'UTC'],
+      ['a "#" in a quoted name', "name: \"a # b\" # cron: 0 9 * * 1\non:\n  schedule:\n    - cron: '0 13 * * 1'", '0 13 * * 1', 'UTC'],
+      ['an escaped quote in a name', "name: \"a \\\" # b\" # cron: 0 9 * * 1\non:\n  schedule:\n    - cron: '0 13 * * 1'", '0 13 * * 1', 'UTC'],
+      ['an apostrophe in a plain name', "name: Bob's job # it's cron: '0 9 * * 1'\non:\n  schedule:\n    - cron: '0 13 * * 1'", '0 13 * * 1', 'UTC'],
+      ['a live entry with quoted keys', '- "cron": "0 13 * * 1" # daily at 5am\n  \'timezone\': "Asia/Tokyo"', '0 13 * * 1', 'Asia/Tokyo'],
+      ['a value on the next line', "- cron: # every monday at 9am\n    '0 13 * * 1' # cron: weekly\n  timezone: # timezone: ET\n    Asia/Tokyo", '0 13 * * 1', 'Asia/Tokyo'],
+      ['an empty entry before a live one', "- cron: # daily at 5am\n- cron: '0 13 * * 1'", '0 13 * * 1', 'UTC'],
+    ])('never reads a comment as data: %s', (_what, text, cron, zone) => {
+      const r = interpretInput(text);
+      expect(r.ok && [r.kind, r.cron, r.scheduleZone]).toEqual(['github-actions', cron, zone]);
+    });
+
+    it('keeps each entry of a list to its own keys, comments aside', () => {
+      expect(
+        extractGithubActionsSchedules(
+          snippet("    - cron: '0 1 * * *' # timezone: ET\n    - cron: '0 2 * * *' # cron: '0 9 * * 1'\n      timezone: Asia/Tokyo # was timezone: UTC\n    # - cron: '0 3 * * *'\n    - {cron: '0 4 * * *'} # {cron: '0 5 * * *'}"),
+        ),
+      ).toEqual([
+        { cron: '0 1 * * *', timezone: null },
+        { cron: '0 2 * * *', timezone: 'Asia/Tokyo' },
+        { cron: '0 4 * * *', timezone: null },
+      ]);
+    });
+
+    it('refuses what GitHub cannot run: a "#" inside the quotes, a commented-out entry with a quoted key', () => {
+      for (const text of [
+        "- cron: '0 13 * * 1 # cron: 0 9 * * 1'",
+        '# - "cron": "0 13 * * 1" # daily at 5am',
+        "- # cron: '0 13 * * 1' # daily at 5am",
+        "- cron: # daily at 5am\n  timezone: ET",
+        '- cron: 0 13 * * 1,',
+      ]) {
+        expect(interpretInput(text).ok, text).toBe(false);
+      }
+    });
+  });
+
+  it.each([
+    ['0 13 * * 1 # every monday at 9am', '0 13 * * 1'],
+    ['30 5 * * 1-5\t#weekdays at 9', '30 5 * * 1-5'],
+    ['0 13 * * 1# daily at 5am', '0 13 * * 1'],
+    ['# every monday at 9am\r\n0 13 * * 1', '0 13 * * 1'],
+    ["0 13 * * 1 # was cron: '0 9 * * 1'", '0 13 * * 1'],
+    ['0 13 * * 1 #1 priority, daily at 5am', '0 13 * * 1'],
+    ['@daily # at 9am', '0 0 * * *'],
+  ])('keeps a pasted cron and never reads its comment: %s', (text, cron) => {
+    const r = interpretInput(text);
+    expect(r.ok && [r.kind, r.cron, r.scheduleZone]).toEqual(['cron', cron, null]);
+  });
+
+  it('refuses several cron lines rather than read their comments, and leaves English with a "#" alone', () => {
+    expect(interpretInput('0 13 * * 1 # monday at 9am\n0 14 * * 2 # daily at 5am').ok).toBe(false);
+    for (const text of ['every monday at 9am # standup', 'team #2 every monday at 9am', '# every monday at 9am']) {
+      const r = interpretInput(text);
+      expect(r.ok && [r.kind, r.cron], text).toEqual(['natural-language', '0 9 * * 1']);
+    }
   });
 });
