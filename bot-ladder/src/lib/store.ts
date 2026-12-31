@@ -6,6 +6,9 @@
  * it can before it asks, and shows the database's own words when the database refuses.
  *
  * Every call answers an Outcome and never throws, so a screen can show the reason in words.
+ *
+ * The client must be the person's own (src/lib/person-client.ts), not the page's shared one: the database acts for
+ * whoever's token a request carries.
  */
 import { sha256, utf8 } from '../core/sha256.ts';
 
@@ -24,6 +27,11 @@ export const LABEL_RULE = 'A label is 1 to 80 characters, with no line breaks or
 export const MAX_SAVED_REPLAY_BYTES = 204_800;
 export const REPLAY_TOO_LARGE = 'This replay was too large to keep';
 export const NO_CHANGES = 'No changes to save';
+/**
+ * Why a call was not sent (src/lib/person-client.ts). True of the one request it is about: an earlier request of the
+ * same call may have gone.
+ */
+export const SESSION_MOVED = 'This browser could not confirm the sign-in for this account, so the request was not sent. Reload the page, then try once more.';
 
 const HANDLE = /^[A-Za-z0-9_-]{3,20}$/;
 // eslint-disable-next-line no-control-regex
@@ -99,6 +107,8 @@ export function messageFor(err: PgError | null | undefined, table = ''): string 
   if (!err) return 'Something went wrong. Try again.';
   const code = err.code ?? '';
   const msg = err.message ?? '';
+  // supabase-js puts the error's name before the words.
+  if (msg.endsWith(SESSION_MOVED)) return SESSION_MOVED;
   if (code === 'P0001') return msg.endsWith('.') ? msg : `${msg}.`;
   if (code === '23505' && table === 'players') return HANDLE_TAKEN;
   if (code === '23514') {
