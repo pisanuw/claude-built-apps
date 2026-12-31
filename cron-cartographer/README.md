@@ -67,30 +67,8 @@ and the same input always produces the same answer, offline.
   Phrases like "last Friday of every month" or "second Tuesday of each
   month" become an RRULE (`FREQ=MONTHLY;BYDAY=-1FR;...`) with a note
   explaining why: five-field cron ORs day-of-month with day-of-week, so it
-  cannot say them. "Every other Tuesday" and "every 3 weeks on Monday"
-  also become an RRULE (`FREQ=WEEKLY;INTERVAL=2;BYDAY=TU;...`), with a note:
-  cron cannot count weeks, and with no `DTSTART` the weeks count from the
-  start of the preview window, so the real schedule may fall in a different
-  week. "The 1st and 15th" becomes day-of-month `1,15`, and "july 4th" or
-  "the 4th of july" sets both the month and the day. "The last weekday",
-  "every other weekday", "the last day of the month", month and day pairs
-  cron cannot say ("jan 1st and jul 4th"), a year or a range of days ("dec
-  25 2026", "dec 24-26"), and ordinals that count weeks, months or minutes
-  ("every 2nd week", "the 15th minute") are refused rather than guessed. So
-  is a number, a part of the day or a "week" that no rule reads ("dec 25 and
-  26", "dec 25 21h", "dec 25 morning"), and a 24-hour time without "at"
-  ("every weekday 17:45"), unless the phrase is only day names and the time
-  ("sat 10:00"). After a month and day, any word outside a short list is
-  refused ("dec 25 at nine", "jan 1st at midday", "dec 25 at 9am please"), and
-  so is a second day rule ("monday, dec 25th"). The same holds for an "Nth"
-  with neither "the" nor a month beside it, which may count anything ("every
-  monday at 9am for 2nd team", "10th working day of the month", "15th of the
-  month at nine"), and for "every other Tuesday" and "every N weeks", which
-  take only days, times and "in <month>" ("every 2 weeks except monday" is
-  refused). Dotted "a.m." and "p.m." are read only after "at" and where they
-  repeat the hour ("at 8 a.m.", "at 12 p.m."): next to a date "at 9 p.m." is
-  refused, and elsewhere it still gives 09:00. A time is read once, so "every
-  day in december 9 am" is not December 9th, and "9.30pm" is read as 9:30 pm.
+  cannot say them. "The last weekday" and "the last day of the month" are
+  refused rather than guessed.
 - A GitHub Actions snippet with several `cron:` entries previews the first
   one (each entry is still checked for the warnings above). GitHub's docs
   do not say what happens in the hour repeated in autumn; the preview runs
@@ -115,7 +93,7 @@ npm run typecheck  # tsc --noEmit
 npm run build      # typecheck + vite build to dist/
 ```
 
-146 tests cover the cron parser, describer, natural-language converter,
+119 tests cover the cron parser, describer, natural-language converter,
 RRULE parser/expander, time-zone engine (including exact 2026 DST
 transition instants for America/Los_Angeles), heatmap aggregation, share
 links, GitHub Actions schedules (time zones, the spring-forward rule, the

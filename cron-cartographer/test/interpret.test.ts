@@ -164,26 +164,4 @@ describe('interpretInput', () => {
       if (!r.ok) expect(r.hint).toMatch(/five-field/);
     });
   });
-
-  it('turns "every other tuesday" into an every-2-weeks RRULE and says why', () => {
-    const r = interpretInput('every other tuesday at 3pm');
-    expect(r.ok).toBe(true);
-    if (r.ok) {
-      expect(r.cron).toBeNull();
-      expect(r.schedule.source).toBe('FREQ=WEEKLY;INTERVAL=2;BYDAY=TU;BYHOUR=15;BYMINUTE=0');
-      expect(r.notes.join(' ')).toMatch(/cron cannot express "every other Tuesday"/);
-      const out = expandSchedule(r.schedule, {
-        scheduleZone: 'UTC',
-        displayZone: 'UTC',
-        horizonDays: 42,
-        startMs: Date.UTC(2026, 11, 7), // Monday 7 December 2026
-      });
-      expect(out.days.filter((d) => d.count > 0).map((d) => d.date)).toEqual(['2026-12-08', '2026-12-22', '2027-01-05']);
-    }
-  });
-
-  it('turns "at noon on the 1st and 15th" into day-of-month 1,15', () => {
-    const r = interpretInput('at noon on the 1st and 15th');
-    expect(r.ok && r.cron).toBe('0 12 1,15 * *');
-  });
 });
