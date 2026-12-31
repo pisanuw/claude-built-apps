@@ -132,7 +132,7 @@ describe('app-key-only apps (shared/0018)', () => {
     // `anonymous` is true only past the 401 for a missing or wrong key.
     expect(src.indexOf("return json(origin, 401, { error: 'auth', anonymous: true")).toBeLessThan(refusal);
     expect(src.indexOf('if (!app || !app.enabled)')).toBeLessThan(refusal);
-    for (const later of ["admin.rpc('app_seen'", 'parsed.body.check === true', 'validateRequest(parsed.body', 'spendFor(request.app', "admin.rpc('credit_reserve'", 'anthropic.beta.messages.create']) {
+    for (const later of ["admin.rpc('app_seen'", 'parsed.body.check === true', 'validateRequest(parsed.body', 'openCall(db, request', 'anthropic.beta.messages.create']) {
       expect(src.indexOf(later), later).toBeGreaterThan(refusal);
     }
   });

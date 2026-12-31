@@ -912,3 +912,4 @@ Format: `YYYY-MM-DD [type] description` (max 200 chars). Types: decision, plan, 
 2026-12-31 [code] two-losing-games: release l1 (#172): a pattern link opened fresh counts its run and its reveal; About names what the sign-in keeps
 
 2026-12-31 [code] share-a-deck: fix L-2 (#173): every dialog fits the window and scrolls inside it, so "Send report" can be reached on laptops
+2026-12-31 [code] platform: the LLM gateway reserves a call before it makes it (shared/0019_llm_reservations.sql, src/gateway/reserve.ts), so parallel calls cannot all pass the caps; the platform CI job runs the gateway's database tests on Postgres. Order: apply-shared, then deploy-gateway.

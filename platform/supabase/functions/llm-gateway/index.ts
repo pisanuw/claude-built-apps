@@ -36,6 +36,11 @@
  * App key only: when the app's row sets llm_apps.app_key_only (shared/0018),
  *           every call for it without the app key, including check, is
  *           refused with 403 app; a wrong key is still 401 auth.
+ * Reserved: before the model call, platform.llm_reserve (shared/0019) decides
+ *           under a lock per app and per person and holds what the call may
+ *           cost (src/gateway/reserve.ts), so calls made together cannot all
+ *           pass a cap. The call's llm_usage row replaces the reservation;
+ *           check counts the reservations too.
  * Credits:  once the free allowance is used up, a call is paid with one of
  *           the person's credits (platform.credits, shared/0008), taken before
  *           the call and given back if it fails; never past the app's caps.
@@ -44,10 +49,11 @@ import Anthropic from 'npm:@anthropic-ai/sdk';
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { jsonHeaders, preflight, sseHeaders } from '../../../src/gateway/cors.ts';
 import { appSlug, parseBody, validateRequest, type AppRow } from '../../../src/gateway/validate.ts';
-import { allowance, decide, funding, type Limits, type Spend } from '../../../src/gateway/caps.ts';
+import { allowance, type Limits, type Spend } from '../../../src/gateway/caps.ts';
 import { ANON_HEADER, appKeyMatches, appKeyOnlyError, refusesWithoutAppKey } from '../../../src/gateway/anon.ts';
-import { buildAnthropicParams, describeError, errorRow, usageRow, type UsageRow } from '../../../src/gateway/request.ts';
-import { startRelay, streamRecord, type Relay, type StreamOutcome } from '../../../src/gateway/stream.ts';
+import { buildAnthropicParams, describeError, errorRow, shutdownRow, usageRow, type UsageRow } from '../../../src/gateway/request.ts';
+import { openCall, type ReserveDb, type ReserveRow } from '../../../src/gateway/reserve.ts';
+import { startRelay, streamRecord, type Relay, type StreamOutcome, type UpstreamError } from '../../../src/gateway/stream.ts';
 
 // Supabase injects SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY into every
 // function; ANTHROPIC_API_KEY is the function secret set by set-gateway-key.
@@ -68,10 +74,13 @@ const NO_SPEND: Spend = {
   app_user_week_calls: 0,
 };
 
+/** A set-returning function's one row, as PostgREST sends it. */
+const firstRow = (data: unknown): unknown => (Array.isArray(data) ? data[0] : data);
+
 async function spendFor(app: string, userId: string): Promise<{ spend: Spend } | { error: string }> {
-  const { data, error } = await admin.rpc('llm_spend_and_calls', { p_app: app, p_user: userId });
+  const { data, error } = await admin.rpc('llm_spend_and_held', { p_app: app, p_user: userId });
   if (error) return { error: error.message };
-  return { spend: ((Array.isArray(data) ? data[0] : data) as Spend | undefined) ?? NO_SPEND };
+  return { spend: (firstRow(data) as Spend | undefined) ?? NO_SPEND };
 }
 
 function json(origin: string | null, status: number, body: unknown): Response {
@@ -90,25 +99,39 @@ async function isAdmin(userId: string): Promise<boolean> {
   return Boolean(data);
 }
 
-async function record(row: UsageRow): Promise<void> {
-  const { error } = await admin.from('llm_usage').insert(row);
-  if (error) console.error('llm_usage insert failed:', error.message);
-}
-
-async function refund(app: string, userId: string, note: string): Promise<void> {
-  const { error } = await admin.rpc('credit_refund', { p_app: app, p_user: userId, p_note: note });
-  if (error) console.error('credit refund failed:', error.message);
-}
+const db: ReserveDb = {
+  async reserve(app, userId, amountUsd, credit) {
+    const { data, error } = await admin.rpc('llm_reserve', { p_app: app, p_user: userId, p_amount: amountUsd, p_credit: credit });
+    if (error) return { error: error.message };
+    const row = firstRow(data) as ReserveRow | undefined;
+    return row ? { value: row } : { error: 'llm_reserve returned no row.' };
+  },
+  async takeCredit(app, userId) {
+    // Atomic: two calls at once cannot spend the same credit.
+    const { data, error } = await admin.rpc('credit_reserve', { p_app: app, p_user: userId });
+    return error ? { error: error.message } : { value: (data as number | null | undefined) ?? null };
+  },
+  credits: creditsOf,
+  async settle(reservationId, row) {
+    const { error } = await admin.rpc('llm_settle', { p_reservation: reservationId, p_row: row });
+    if (error) console.error('llm_settle failed:', error.message);
+  },
+  async refund(app, userId, note) {
+    const { error } = await admin.rpc('credit_refund', { p_app: app, p_user: userId, p_note: note });
+    if (error) console.error('credit refund failed:', error.message);
+  },
+};
 
 // Supabase's runtime keeps the worker alive for promises passed to waitUntil.
 const runtime = (globalThis as { EdgeRuntime?: { waitUntil(p: Promise<unknown>): void } }).EdgeRuntime;
 
-// Streams still open when the worker is about to stop (wall clock, CPU,
-// memory): end each with an error event and record what it used.
-const openStreams = new Set<Relay>();
+// Calls still open when the worker is about to stop (wall clock, CPU, memory):
+// each is recorded, which removes its reservation; a stream first ends with an
+// error event.
+const openCalls = new Set<{ stop(error: UpstreamError): Promise<void> }>();
 addEventListener('beforeunload', (ev) => {
   const reason = String((ev as Event & { detail?: { reason?: unknown } }).detail?.reason ?? 'shutdown');
-  for (const s of openStreams) void s.stop({ name: 'Shutdown', status: null, message: `The gateway stopped before the stream ended (${reason}).` });
+  for (const c of openCalls) void c.stop({ name: 'Shutdown', status: null, message: `The gateway stopped before the call ended (${reason}).` });
 });
 
 Deno.serve(async (req: Request): Promise<Response> => {
@@ -176,33 +199,31 @@ Deno.serve(async (req: Request): Promise<Response> => {
   if (!valid.ok) return json(origin, valid.status, { error: 'request', message: valid.error });
   const request = valid.request;
 
-  const found = await spendFor(request.app, user.id);
-  if ('error' in found) return json(origin, 500, { error: 'database', message: found.error });
-  const decision = decide(found.spend, app as Limits, new Date());
-  const credits = decision.allowed ? 0 : await creditsOf(request.app, user.id);
-  let paid = funding(decision, credits) === 'credit';
-  if (paid) {
-    // Atomic: two calls at once cannot spend the same credit.
-    const { data: left, error: reserveError } = await admin.rpc('credit_reserve', { p_app: request.app, p_user: user.id });
-    if (reserveError) return json(origin, 500, { error: 'database', message: reserveError.message });
-    paid = left !== null && left !== undefined;
-  }
-  if (!decision.allowed && !paid) {
-    return json(origin, 429, {
-      error: 'cap',
-      scope: decision.scope,
-      resets_at: decision.resets_at,
-      credits: 0,
-      ...anonFlag,
-      message: `The ${decision.scope} spending cap for the HintWise key is reached; it resets at ${decision.resets_at}. You can use your own key meanwhile.`,
-    });
+  const call = await openCall(db, request, user.id, app as Limits);
+  if (!call.ok) {
+    if ('error' in call) return json(origin, 500, { error: 'database', message: call.error });
+    const { scope, resets_at, in_flight } = call.refused;
+    const why = in_flight
+      ? `Calls still running hold the rest of the ${scope} cap for the HintWise key; try again when they end, at the latest at ${resets_at}.`
+      : `The ${scope} spending cap for the HintWise key is reached; it resets at ${resets_at}.`;
+    return json(origin, 429, { error: 'cap', scope, resets_at, credits: 0, ...anonFlag, message: `${why} You can use your own key meanwhile.` });
   }
 
+  // Every way a call ends comes through here; the worker stays alive for it.
+  const settle = (row: UsageRow, refundNote: string | null): Promise<void> => {
+    openCalls.delete(waiting);
+    const work = call.settle(row, refundNote);
+    runtime?.waitUntil(work);
+    return work;
+  };
+  // Until the call has a relay (or its answer), the worker's shutdown ends it here.
+  const waiting = { stop: (err: UpstreamError): Promise<void> => settle(shutdownRow(request, user.id, err), err.name) };
+  openCalls.add(waiting);
+
   const failed = async (err: unknown): Promise<Response> => {
-    // A paid call's credit is refunded here, so its row is not paid with it.
-    await record(errorRow(request, user.id, err));
-    if (paid) await refund(request.app, user.id, describeError(err).name);
     const d = describeError(err);
+    // A paid call's credit is refunded here, so its row is not paid with it.
+    await settle(errorRow(request, user.id, err), d.name);
     return json(origin, 502, { error: 'upstream', name: d.name, status: d.status, message: d.message });
   };
 
@@ -219,24 +240,20 @@ Deno.serve(async (req: Request): Promise<Response> => {
     }
     let relay: Relay | null = null;
     let ended = false; // a short stream can end inside startRelay, before relay is set
-    const settle = async (outcome: StreamOutcome): Promise<void> => {
+    const onEnd = async (outcome: StreamOutcome): Promise<void> => {
       ended = true;
-      if (relay) openStreams.delete(relay);
-      const work = (async () => {
-        const { row, refund: giveBack } = streamRecord(request, user.id, outcome, paid);
-        await record(row);
-        if (giveBack) await refund(request.app, user.id, outcome.error?.name ?? 'stream');
-      })();
-      runtime?.waitUntil(work);
-      await work;
+      if (relay) openCalls.delete(relay);
+      const { row, refund } = streamRecord(request, user.id, outcome, call.paid);
+      await settle(row, refund ? (outcome.error?.name ?? 'stream') : null);
     };
-    const started = await startRelay(res.body, { onEnd: settle, abortUpstream: () => upstream.abort() });
+    const started = await startRelay(res.body, { onEnd, abortUpstream: () => upstream.abort() });
     if (!started.ok) {
       const e = started.error;
       return json(origin, 502, { error: 'upstream', name: e.name, status: e.status, message: e.message });
     }
     relay = started;
-    if (!ended) openStreams.add(relay);
+    openCalls.delete(waiting);
+    if (!ended) openCalls.add(relay);
     // After the caller leaves, the upstream is still read to its end.
     runtime?.waitUntil(relay.done);
     return new Response(relay.body, { status: 200, headers: sseHeaders(origin) });
@@ -245,7 +262,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
   try {
     const params = buildAnthropicParams(request) as unknown as Parameters<typeof anthropic.beta.messages.create>[0];
     const response = await anthropic.beta.messages.create(params);
-    await record({ ...usageRow(request, user.id, response as { model?: string; usage?: Anthropic.Beta.BetaUsage }), paid_with_credit: paid });
+    await settle({ ...usageRow(request, user.id, response as { model?: string; usage?: Anthropic.Beta.BetaUsage }), paid_with_credit: call.paid }, null);
     // Unchanged, including stop_reason "refusal": the app decides what to show.
     return json(origin, 200, response);
   } catch (err) {
