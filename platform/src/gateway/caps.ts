@@ -1,7 +1,8 @@
 /**
  * Spending caps for the LLM gateway (docs/platform.md, section 3). Pure:
- * takes the sums from platform.llm_spend_and_calls and the app's limits, returns a
- * decision. Windows are the UTC day, the ISO week (Monday 00:00 UTC) and the
+ * takes the sums from platform.llm_spend_and_held (shared/0019) and the app's
+ * limits, returns a decision. platform.llm_reserve applies the same checks in
+ * the same order under a lock; the check mode uses decide() here. Windows are the UTC day, the ISO week (Monday 00:00 UTC) and the
  * calendar month, matching date_trunc(..., 'UTC') in the SQL.
  */
 
@@ -27,6 +28,13 @@ export interface Spend {
   /** The user's successful calls in this app (platform.llm_spend_and_calls, 0007); absent before. */
   app_user_day_calls?: number | string;
   app_user_week_calls?: number | string;
+  /** How much of the figures above is only reserved by calls in flight (platform.llm_spend_and_held, 0019). */
+  held_app?: number | string;
+  held_user?: number | string;
+  held_app_user?: number | string;
+  held_app_user_calls?: number | string;
+  /** When the last of those reservations expires; null when there are none. */
+  held_until?: string | null;
 }
 
 /** The cap columns of platform.llm_apps. */
@@ -45,7 +53,18 @@ export interface Limits {
 
 export type Decision =
   | { allowed: true }
-  | { allowed: false; scope: Scope; spent: number; cap: number; resets_at: string };
+  | {
+      allowed: false;
+      scope: Scope;
+      spent: number;
+      cap: number;
+      /** When the window ends, or, if only calls in flight fill the cap, when the last of them must have ended. */
+      resets_at: string;
+      /** The cap is reached only with calls still in flight counted. */
+      in_flight: boolean;
+    };
+
+export type Refusal = Extract<Decision, { allowed: false }>;
 
 /** A missing or unparsable amount counts as 0 (a 0 cap blocks every call). */
 export function amount(v: number | string | null | undefined): number {
@@ -89,18 +108,45 @@ function optionalCap(v: number | string | null | undefined): number | null {
 const APP_SCOPES: ReadonlySet<Scope> = new Set(['app-month', 'app-week', 'app-day']);
 const CALL_SCOPES: ReadonlySet<Scope> = new Set(['app-user-week-calls', 'app-user-day-calls']);
 
-/** Every check, in the order decide() applies them; cap null means the app has no such cap. */
-function checks(spend: Spend, limits: Limits): Array<[Scope, number, number | null]> {
+interface Check {
+  scope: Scope;
+  /** The spend or the call count, calls in flight included. */
+  spent: number;
+  /** null means the app has no such cap. */
+  cap: number | null;
+  /** The part of `spent` that calls in flight hold. */
+  held: number;
+}
+
+/** Every check, in the order decide() (and platform.llm_reserve) applies them. */
+function checks(spend: Spend, limits: Limits): Check[] {
+  const app = amount(spend.held_app);
+  const appUser = amount(spend.held_app_user);
+  const calls = amount(spend.held_app_user_calls);
   return [
-    ['app-month', amount(spend.app_month), amount(limits.cap_month_usd)],
-    ['app-week', amount(spend.app_week), amount(limits.cap_week_usd)],
-    ['app-day', amount(spend.app_day), amount(limits.cap_day_usd)],
-    ['app-user-week-calls', amount(spend.app_user_week_calls), optionalCap(limits.cap_app_user_week_calls)],
-    ['app-user-week', amount(spend.app_user_week), optionalCap(limits.cap_app_user_week_usd)],
-    ['app-user-day-calls', amount(spend.app_user_day_calls), optionalCap(limits.cap_app_user_day_calls)],
-    ['app-user-day', amount(spend.app_user_day), optionalCap(limits.cap_app_user_day_usd)],
-    ['user-day', amount(spend.user_day), amount(limits.cap_user_day_usd)],
+    { scope: 'app-month', spent: amount(spend.app_month), cap: amount(limits.cap_month_usd), held: app },
+    { scope: 'app-week', spent: amount(spend.app_week), cap: amount(limits.cap_week_usd), held: app },
+    { scope: 'app-day', spent: amount(spend.app_day), cap: amount(limits.cap_day_usd), held: app },
+    { scope: 'app-user-week-calls', spent: amount(spend.app_user_week_calls), cap: optionalCap(limits.cap_app_user_week_calls), held: calls },
+    { scope: 'app-user-week', spent: amount(spend.app_user_week), cap: optionalCap(limits.cap_app_user_week_usd), held: appUser },
+    { scope: 'app-user-day-calls', spent: amount(spend.app_user_day_calls), cap: optionalCap(limits.cap_app_user_day_calls), held: calls },
+    { scope: 'app-user-day', spent: amount(spend.app_user_day), cap: optionalCap(limits.cap_app_user_day_usd), held: appUser },
+    { scope: 'user-day', spent: amount(spend.user_day), cap: amount(limits.cap_user_day_usd), held: amount(spend.held_user) },
   ];
+}
+
+function refused(c: Check, spend: Spend, now: Date): Refusal {
+  const cap = c.cap ?? 0;
+  const until = Date.parse(spend.held_until ?? '');
+  // Micro-dollars, as the ledger: a float remainder must not turn a full cap into one held by a call in flight.
+  const in_flight = Number.isFinite(until) && Math.round((c.spent - c.held) * 1e6) < Math.round(cap * 1e6);
+  return { allowed: false, scope: c.scope, spent: c.spent, cap, resets_at: in_flight ? new Date(until).toISOString() : resetsAt(c.scope, now), in_flight };
+}
+
+/** The refusal platform.llm_reserve decided on, from its scope and its sums. */
+export function refusal(scope: Scope, spend: Spend, limits: Limits, now: Date = new Date()): Refusal {
+  const c = checks(spend, limits).find((x) => x.scope === scope);
+  return refused(c ?? { scope, spent: 0, cap: 0, held: 0 }, spend, now);
 }
 
 /**
@@ -111,8 +157,8 @@ function checks(spend: Spend, limits: Limits): Array<[Scope, number, number | nu
  * per-user cap across all apps comes last.
  */
 export function decide(spend: Spend, limits: Limits, now: Date = new Date()): Decision {
-  for (const [scope, spent, cap] of checks(spend, limits)) {
-    if (cap !== null && spent >= cap) return { allowed: false, scope, spent, cap, resets_at: resetsAt(scope, now) };
+  for (const c of checks(spend, limits)) {
+    if (c.cap !== null && c.spent >= c.cap) return refused(c, spend, now);
   }
   return { allowed: true };
 }
@@ -140,7 +186,11 @@ export function funding(decision: Decision, credits: number): Funding {
   return credits > 0 ? 'credit' : 'refuse';
 }
 
-/** The gateway's check mode ({app, check: true}): what the next call would get, without a model call. */
+/**
+ * The gateway's check mode ({app, check: true}): what the next call would get,
+ * without a model call. Calls in flight count as in llm_reserve: `used` holds
+ * their reservations, and `calls_left` leaves them out.
+ */
 export interface Allowance {
   /** The next call goes through, free or with a credit. */
   allowed: boolean;
@@ -172,10 +222,10 @@ export function allowance(
   const credits = Math.max(0, Math.floor(amount(person.credits)));
   const admin = person.admin === true;
   const paid = funding(decision, credits);
-  const app_open = all.every(([scope, spent, cap]) => !APP_SCOPES.has(scope) || cap === null || spent < cap);
+  const app_open = all.every(({ scope, spent, cap }) => !APP_SCOPES.has(scope) || cap === null || spent < cap);
   const own: PersonLimit[] = all
-    .filter(([scope, , cap]) => !APP_SCOPES.has(scope) && cap !== null)
-    .map(([scope, used, cap]) => ({
+    .filter(({ scope, cap }) => !APP_SCOPES.has(scope) && cap !== null)
+    .map(({ scope, spent: used, cap }) => ({
       scope,
       unit: CALL_SCOPES.has(scope) ? 'calls' : 'usd',
       used,

@@ -120,3 +120,21 @@ export function errorRow(req: GatewayRequest, userId: string | null, err: unknow
     paid_with_credit: false,
   };
 }
+
+/**
+ * The ledger row for a call the worker is about to drop (beforeunload) before
+ * its answer came. A non-streaming call may have been answered in full, so its
+ * output counts as max_tokens, the most it can be, as for a stream
+ * (stream.ts); its input is not known here. A stream that has sent no event yet
+ * records no output, as for any error before message_start.
+ */
+export function shutdownRow(req: GatewayRequest, userId: string | null, err: unknown): UsageRow {
+  const row = errorRow(req, userId, err);
+  if (req.stream) return row;
+  return {
+    ...row,
+    output_tokens: req.max_tokens,
+    cost_usd: costUsd(req.model, { output_tokens: req.max_tokens }),
+    error: `${row.error}; output_tokens is max_tokens (no answer yet)`.slice(0, 500),
+  };
+}

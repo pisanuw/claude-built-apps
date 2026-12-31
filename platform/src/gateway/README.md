@@ -9,14 +9,22 @@ with `.ts` extensions and only wires them to supabase-js and the Anthropic SDK.
 |---|---|
 | `pricing.ts` | `PRICES`, `KNOWN_MODELS`, `FALLBACK_MODELS`, `costUsd(model, usage)` (Haiku's 100K-token tier, unknown models billed at Opus prices) |
 | `caps.ts` | `decide(spend, limits, now)`: allowed, or `{scope, resets_at}` for `app-month`, `app-week`, `app-day`, `app-user-week`, `app-user-day` (optional per-app caps for one user, 0006) and `user-day` (one user across all apps); UTC windows |
+| `reserve.ts` | `worstCaseUsd(request)`: what a call reserves before it runs; `openCall`: reserve (shared/0019), take a credit when the person's own cap is reached, and settle once |
 | `validate.ts` | `parseBody` (1 MB limit), `appSlug`, `validateRequest` (model in `allowed_models`, `max_tokens` clamped, at most 200 messages, `stream` a boolean) |
 | `thinking.ts` | `checkThinking`: the allow-list for `thinking.type` and `output_config.effort` per model (`claude-opus-5-5`: adaptive only; `claude-sonnet-5-5`: also `between_tools`; `claude-haiku-5-5`: also `disabled`; thinking off needs effort `high` or below) |
 | `cors.ts` | `https://*.hintwise.org` and `http://localhost:5173`; `preflight`, `jsonHeaders`, `sseHeaders` |
-| `request.ts` | `buildAnthropicParams` (server-side refusal fallback behind `SERVER_SIDE_FALLBACK`, not for Haiku), `usageRow`, `errorRow` |
+| `request.ts` | `buildAnthropicParams` (server-side refusal fallback behind `SERVER_SIDE_FALLBACK`, not for Haiku), `usageRow`, `errorRow`, `shutdownRow` |
 | `anon.ts` | app-key mode (shared/0013): `ANON_HEADER` (`x-hintwise-app-key`), `appKeyMatches` (sha256, constant time, at least 32 characters); app-key-only apps (shared/0018): `refusesWithoutAppKey`, `appKeyOnlyError` |
 | `stream.ts` | `SseMeter` (usage from `message_start` and `message_delta`), `startRelay` (events passed through unchanged; an error before the first event comes back as a JSON failure; after the caller leaves the upstream is read to its end; upstream errors, shutdown), `streamRow` (`max_tokens` as output when there was no final `message_delta`), `refundsCredit`, `streamRecord` (a refunded row is not `paid_with_credit`) |
 
 Tests: `platform/test/*.test.ts` (`npm run coverage` in `platform/`).
+`gateway-entry-db.test.ts` and `gateway-reserve-db.test.ts` need a Postgres 16
+or later and are skipped without `PLATFORM_PG_URL` (CI sets it):
+
+```bash
+docker run -d --rm -e POSTGRES_PASSWORD=race -p 127.0.0.1:55438:5432 postgres:17
+PLATFORM_PG_URL=postgres://postgres:race@127.0.0.1:55438/postgres npm test
+```
 
 ## Contract
 
@@ -35,7 +43,7 @@ unchanged (a refusal arrives as `stop_reason: "refusal"`). With
 | 401 | `{ error: 'auth', anonymous: true, message }` app-key mode: the key is missing from `platform.llm_app_anon` or wrong |
 | 403 | `{ error: 'app', message }` app not in `platform.llm_apps` or disabled, or an app-key-only app called without its key |
 | 400 / 413 | `{ error: 'request', message }` bad body, disallowed model, a thinking or effort setting outside the allow-list, too many messages, body over 1 MB |
-| 429 | `{ error: 'cap', scope, resets_at, message }` a spending cap is reached |
+| 429 | `{ error: 'cap', scope, resets_at, message }` a cap is reached; when only calls in flight fill it, `resets_at` is when the last of them must have ended (at most ten minutes) |
 | 502 | `{ error: 'upstream', name, status, message }` the Anthropic call failed (when streaming: before the first event) |
 
 ## App-key mode and app-key-only apps

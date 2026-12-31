@@ -63,6 +63,9 @@ values.
     cache_read_tokens, cache_write_tokens, cost_usd numeric, ok, error,
     created_at)`: the ledger, written only by the gateway (service role),
     readable by nobody from the browser.
+  - `platform.llm_reservations (id, app, user_id, amount_usd,
+    paid_with_credit, created_at, expires_at)` (shared/0019): the gateway's
+    calls in flight; service role only.
   - `platform.migrations (app, file, sha256, applied_at)`: which migration
     files have run (app `platform` for the shared SQL itself).
 - Migrations live in `<slug>/supabase/migrations/NNNN_<name>.sql` and are
@@ -629,11 +632,12 @@ model wherever deterministic code does the job.
      `{ error: 'cap', scope: 'app-day' | 'app-week' | 'app-month' |
      'app-user-week-calls' | 'app-user-week' | 'app-user-day-calls' |
      'app-user-day' | 'user-day', resets_at }` when any cap is reached
-     (since 0007 the user's successful calls in the app are counted too);
+     (since 0007 the user's successful calls in the app are counted too).
+     Since 0019 the same step reserves the call ("Reservations", below);
   3. calls Anthropic with the `ANTHROPIC_API_KEY` function secret,
      `max_tokens` capped at the app's `max_tokens` (default 4096), thinking
      and effort at the model default unless the request sets them (below);
-  4. writes one `llm_usage` row (tokens, cost from the pricing table below,
+  4. replaces the reservation by one `llm_usage` row (tokens, cost from the pricing table below,
      ok/error) and returns the Messages API response unchanged, or with
      `stream: true` passes the events on (below).
 - **App-key mode, for visitors who are not signed in** (owner, 15 Nov:
@@ -761,6 +765,33 @@ model wherever deterministic code does the job.
   out calls paid with a credit. Admins grant with the `credits-grant`
   function (`platform/src/credits/grant.ts`); the workflow's `admin` command
   adds or removes admins. Payment (Paddle) is a later slice.
+- **Reservations** (PManager, 28 Dec; `shared/0019_llm_reservations.sql`,
+  `platform/src/gateway/reserve.ts`). Calls made at the same time used to read
+  the same sums, so together they could pass a cap.
+  - Before the model call, `platform.llm_reserve` takes a lock per app and per
+    person, reads the sums with the calls in flight counted, decides (the same
+    checks in the same order as `decide()`), and inserts a reservation. It
+    counts as one call and as the most the call can cost, in every window.
+  - **The amount:** the prompt at the cache-write price, one token per byte of
+    text, 5,000 tokens per image, plus the whole `max_tokens`, at the prices in
+    `pricing.ts`. A model with a refusal fallback holds the dearer of its own
+    and the default model's price; a model outside the table, the default
+    model's. A PDF, a file named by URL or id, and a server-side tool count
+    100,000 tokens each: an assumption, since the request does not show their
+    size.
+  - A call is still refused only once a cap is reached, so someone who makes
+    one call at a time is never refused for the size of a reservation, and the
+    last call admitted can still end above the cap, as before.
+  - `platform.llm_settle` replaces the reservation by the `llm_usage` row in one
+    transaction, also when the call fails or the worker is stopped. A
+    non-streaming call stopped by the worker's shutdown is now recorded too,
+    with `max_tokens` as output. If the worker dies without that, the
+    reservation stops counting ten minutes after the call began.
+  - A 429 caused only by calls in flight has the usual body, but `resets_at`
+    is when the last of them must have ended, at most ten minutes away. Check
+    mode counts reservations the same way.
+  - Order to ship: `apply-shared`, then `deploy-gateway`. The older gateway
+    ignores the new table and functions; the newer one answers 500 without them.
 - **Default model:** `claude-opus-5-5` ($4 in, $20 out per million tokens,
   cache reads $0.20, cache writes 1.25x input), about 100 typical calls per
   $2 day. Apps may allow `claude-sonnet-5-5` ($2 / $10, cache reads $0.10)
