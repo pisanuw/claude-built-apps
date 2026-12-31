@@ -432,11 +432,13 @@ describe('naturalLanguageToCron', () => {
     expect(naturalLanguageToCron('15th at 8 p.m.')).toBeNull();
     expect(naturalLanguageToCron('15th at 12 a.m.')).toBeNull();
     expect(naturalLanguageToCron('15th at 9 sharp pm')).toBeNull();
+    expect(naturalLanguageToCron('every day at 12a.m.')).toBeNull(); // not noon
   });
 
   it('never joins the words around a time or a date it took out', () => {
     expect(naturalLanguageToCron('march at 9am 15th')).toBeNull();
     expect(naturalLanguageToCron('every other 9am tuesday')).toBeNull();
+    expect(naturalLanguageToCron('the 1st at 9am to the 15th')).toBeNull(); // still a range
     expect(naturalLanguageToCron('dec 24th at 9am and dec 25th at 5pm')).toBeNull(); // four runs, not two
     expect(cron('dec 24th at 9am and dec 25th at 9am')).toBe('0 9 24,25 12 *');
     expect(naturalLanguageToCron('dec 25 at 9am every 2 hours')).toBeNull(); // the 9am would be dropped
