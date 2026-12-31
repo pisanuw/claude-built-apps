@@ -163,5 +163,28 @@ describe('interpretInput', () => {
       expect(r.ok).toBe(false);
       if (!r.ok) expect(r.hint).toMatch(/five-field/);
     });
+
+    it('refuses a snippet whose entries are all commented out or empty, whatever its comments say (review RCC.S1-1)', () => {
+      for (const text of [
+        "#- cron: '0 13 * * 1' # every monday at 9am ET",
+        snippet("    # - cron: '0 13 * * 1-5'  # weekdays at 9am Eastern"),
+        '# nightly at 2am\n#- cron: "0 7 * * *"',
+        snippet("    # - cron: '0 5 * * *' # daily at 5am UTC\n    # - cron: '0 9 * * 1' # weekly"),
+        snippet('    - cron:   # every monday at 9am'),
+      ]) {
+        const r = interpretInput(text);
+        expect(r.ok, text).toBe(false);
+        if (!r.ok) expect(r.error, text).toMatch(/no active cron entry/);
+      }
+    });
+
+    it('still reads the live entry beside a commented-out one, and never its comment', () => {
+      const r = interpretInput(snippet("    # - cron: '0 13 * * 1'  # every monday at 9am ET\n    - cron: '0 14 * * 2'  # daily at 5am"));
+      expect(r.ok && r.cron).toBe('0 14 * * 2');
+      expect(r.ok && r.kind).toBe('github-actions');
+      // English with no cron key is read as before.
+      const english = interpretInput('every monday at 9am');
+      expect(english.ok && english.kind).toBe('natural-language');
+    });
   });
 });

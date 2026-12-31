@@ -64,6 +64,15 @@ export function interpretInput(raw: string): Interpreted | InterpretFailure {
 
   const ghSchedules = extractGithubActionsSchedules(text);
   if (ghSchedules.length > 0) return interpretGithubActions(ghSchedules);
+  if (/cron\s*:/.test(text)) {
+    // Every entry is commented out or empty. Refuse: the text after a "#" is a
+    // remark ("0 13 * * 1 # every monday at 9am ET"), not the schedule.
+    return {
+      ok: false,
+      error: 'this GitHub Actions snippet has no active cron entry',
+      hint: 'Remove the "#" in front of "- cron:" to preview a commented-out entry, and give an empty one a value.',
+    };
+  }
 
   const looksLikeCron =
     /^[\d*@]/.test(text) ||

@@ -30,7 +30,8 @@ of `pisanuw/daily-project-ideas`.
   valid time (2:30 AM becomes 3:00 AM), as those docs say. The app warns
   when an entry uses an `@daily`-style shortcut, which GitHub does not
   accept, or asks for runs more often than every 5 minutes, GitHub's
-  shortest interval.
+  shortest interval. A snippet whose entries are all commented out is
+  refused.
 - **Calendar heatmap.** One cell per day, color-coded by firing count,
   with exact fire times on hover/click, month labels, and a 30/90/365-day
   preview window.
@@ -93,7 +94,7 @@ npm run typecheck  # tsc --noEmit
 npm run build      # typecheck + vite build to dist/
 ```
 
-119 tests cover the cron parser, describer, natural-language converter,
+121 tests cover the cron parser, describer, natural-language converter,
 RRULE parser/expander, time-zone engine (including exact 2026 DST
 transition instants for America/Los_Angeles), heatmap aggregation, share
 links, GitHub Actions schedules (time zones, the spring-forward rule, the

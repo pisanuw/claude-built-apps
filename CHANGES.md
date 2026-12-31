@@ -912,4 +912,4 @@ Format: `YYYY-MM-DD [type] description` (max 200 chars). Types: decision, plan, 
 2026-12-31 [code] two-losing-games: release l1 (#172): a pattern link opened fresh counts its run and its reveal; About names what the sign-in keeps
 
 2026-12-31 [code] share-a-deck: fix L-2 (#173): every dialog fits the window and scrolls inside it, so "Send report" can be reached on laptops
-2026-12-31 [code] cron-cartographer: GitHub schedules honour `timezone:` (UTC without one), move a run in the spring-forward gap to the next valid time, and warn on `@daily`-style shortcuts and under 5 minutes; the English-reader changes tried in PR #72 were left out, by the owner's decision of 24 December, because their last review was not an approval (PR #72).
+2026-12-31 [code] cron-cartographer: GitHub `timezone:` honoured, warnings on `@daily` and under 5 minutes, all-commented snippets refused (#72); English-reader changes left out, not approved
