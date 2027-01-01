@@ -80,6 +80,53 @@ not forced, so Netlify serves the files. A failure writing them is a warning,
 not a failed deploy. Like the footer, changing the script deploys nothing by
 itself.
 
+## Security headers
+
+Every Netlify deploy also writes a `_headers` file into the publish dir from
+[`scripts/site-headers.mjs`](../../scripts/site-headers.mjs), with
+`X-Content-Type-Options: nosniff`,
+`Referrer-Policy: strict-origin-when-cross-origin` and
+`X-Frame-Options: SAMEORIGIN` for every path. The Netlify CLI reads the file
+from the `--dir` it uploads. The deploy never changes the lines
+of an app's own `_headers`; it appends the headers that file does not set on any
+path. A header the app sets on some paths only is left out for the others, with
+a warning.
+
+The frame restriction is left out, so the app alone decides who may frame it,
+when the app sets `X-Frame-Options` itself (on some paths only: any site can
+frame the other pages) or has `frame-ancestors` under `/*` and no other policy
+without it. `frame-ancestors` on some paths only decides for those pages, and
+the others keep `SAMEORIGIN`.
+
+At the top level of `target.yml`:
+
+```yaml
+headers: false               # none of the three
+
+headers:
+  frameAncestors: any        # any site may frame the app
+
+headers:
+  frameAncestors:            # these sites may, and the app itself
+    - https://canvas.example.edu
+```
+
+A list is sent as `Content-Security-Policy: frame-ancestors 'self' <origins>`
+in place of `X-Frame-Options`. If the app has its own policy, the list has no
+effect: `SAMEORIGIN` stays, the deploy warns, and the origins belong in that
+policy. A full
+Content-Security-Policy goes in the app's own `_headers`
+([docs/new-app-guide.md](../../docs/new-app-guide.md), "Security headers"). A
+setting the runner does not understand is a warning and keeps the default.
+
+The runner's lines sit between two marker comments. If an app's own file holds
+those comments with other lines in or after them (a published file, copied and
+edited), the deploy leaves the file as it is, adds nothing, and warns with the
+headers it lacks. A failure writing the file is a warning, not a failed deploy;
+that deploy then has no baseline. These warnings carry the title
+`security-headers` on the run. Like the footer,
+changing the script deploys nothing by itself.
+
 ## Removing a secret
 
 Taking a name out of `envPassthrough` only stops the deploy sending it; the
