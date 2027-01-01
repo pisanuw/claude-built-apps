@@ -27,7 +27,7 @@ function accountRows(): HTMLElement[] {
       'li',
       {},
       el('strong', {}, 'Your email address and name, if you sign in. '),
-      'They are your HintWise account, shared by every HintWise app, and kept at Supabase (US East) until you delete your account with "Delete my account". "Delete my data in this app" leaves them. You and HintWise admins see them. They are not in the download.',
+      'They are your HintWise account, shared by every HintWise app, and kept at Supabase (US East) until you delete your account with "Delete my account"; if another app on the same sign-in still uses your sign-in, they stay with it, and the page tells you. "Delete my data in this app" leaves them. You and HintWise admins see them. They are not in the download.',
     ),
     el(
       'li',

@@ -54,7 +54,8 @@ asks before adding them to anyone's account.
 If you sign in (with Google, or with a code sent to your email), also:
 
 - **Your email address and name**: your HintWise account, shared by every HintWise app, at Supabase (US East), until
-  you delete your account. You and HintWise admins see them.
+  you delete your account; if another app on the same sign-in still uses your sign-in, they stay with it, and the page
+  tells you. You and HintWise admins see them.
 - **The patterns you tried, when signed in**: at Supabase (US East), until you remove them ("Remove", "Delete my data
   in this app" or "Delete my account"). HintWise admins see how many you have, not which.
 - **When you first and last used the app signed in**: at Supabase (US East), until you delete them (they are recorded
@@ -75,7 +76,8 @@ If you sign in (with Google, or with a code sent to your email), also:
 **My data** (`#/data`) downloads your patterns and visit dates (`two-losing-games-my-data.json`), deletes them
 ("Delete my data in this app", which leaves your HintWise account), or deletes your account ("Delete my account", also
 in the menu under your address at the top). Neither touches the patterns kept in this browser while signed out (they
-may be someone else's); signed out, "Clear the patterns on this device" clears them. The page's
+may be someone else's); signed out, "Clear the patterns on this device" clears them. Deleting your account removes your
+sign-in too, unless another app on the same sign-in still uses it (it tells you). The page's
 **About** link says all of this.
 
 ## One honest limit
