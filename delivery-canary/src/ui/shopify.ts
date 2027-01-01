@@ -567,7 +567,7 @@ export function mountShopify(deps: ShopifyCardDeps): { el: HTMLElement; refresh:
         {
           saved: `${read}. The scan is in the late orders card.`,
           'not-saved': `${read}. The scan is in the late orders card, but it was not saved: the card says why.`,
-          'not-scanned': `${read}, but did not scan ${imp.orders.length === 1 ? 'it' : 'them'}: the late orders card says why.`,
+          'not-scanned': `${read}, but there was no scan: the late orders card says why.`,
           busy: `${read}, but the late orders card is busy with another scan. Try again when it finishes.`,
         }[end],
       );

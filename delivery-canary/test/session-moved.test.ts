@@ -7,7 +7,7 @@
  */
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { ANN, BOB, jwtFor, RAW, sessionOf, shopId } from './fake-host';
-import { $, FLOWS, host, openAs, quiet, ready, signIn, text, type } from './page-flows';
+import { $, FLOWS, hears, host, openAs, quiet, ready, signIn, text, type } from './page-flows';
 
 const NOT_SENT =
   'This browser could not confirm the sign-in for this account, so the request was not sent. Someone else may have signed in here, and this page may still show the earlier account. Copy anything you typed first, then open Delivery Canary in a new tab to see which account is signed in before you go on.';
@@ -184,7 +184,7 @@ describe('what the page says', () => {
   it('orders read from Shopify: scanned and saved, scanned only, or not scanned', async () => {
     const read = 'Read 1 order from Shopify';
     for (const k of [0, 1]) {
-      expect((await cut('scan orders from Shopify', k)).says, `after request ${k}`).toBe(`${read}, but did not scan it: the late orders card says why.`);
+      expect((await cut('scan orders from Shopify', k)).says, `after request ${k}`).toBe(`${read}, but there was no scan: the late orders card says why.`);
       expect(text('#orders-status')).toBe(`Could not read your earlier scans: ${NOT_SENT}`);
       expect(text('#scan-result')).toBe('');
     }
@@ -197,9 +197,20 @@ describe('what the page says', () => {
     flow('scan orders from Shopify').press();
     await quiet();
     vi.restoreAllMocks();
-    expect(text('#shopify-status')).toBe(`${read}, but did not scan it: the late orders card says why.`);
+    expect(text('#shopify-status')).toBe(`${read}, but there was no scan: the late orders card says why.`);
     expect(text('#orders-status')).toMatch(/^This browser could not fingerprint the orders/);
   }, 20_000);
+
+  it('the late orders card is busy for as long as the scan of orders from Shopify runs', async () => {
+    const f = flow('scan orders from Shopify');
+    const n = await ready(f);
+    let during: boolean | null = null;
+    host.after = (i) => void (i === n + 1 && (during = $<HTMLButtonElement>('#run-scan').disabled));
+    f.press();
+    await quiet();
+    expect(during).toBe(true);
+    expect($<HTMLButtonElement>('#run-scan').disabled).toBe(false);
+  });
 
   it('a baseline: not saved; or saved, and the check against it not', async () => {
     expect((await cut('save the baseline', -1)).says).toBe(`Could not save the baseline: ${NOT_SENT}`);
@@ -275,9 +286,28 @@ describe('before her shop is loaded', () => {
     expect(host.rows.shops.find((x) => x.user_id === ANN)).toMatchObject({ delivery_app: 'filemonk' });
   });
 
-  it('a choice made before the shop came in is not one afterwards', async () => {
+  it('a choice made before the shop came in is not one afterwards, nor for the next person', async () => {
     await early(() => pick('filemonk'));
     expect($<HTMLSelectElement>('#shop-app').value).toBe('sky-pilot');
+    pick('filemonk');
+    Object.assign(host.rows.shops.find((x) => x.user_id === BOB)!, { delivery_app: 'sky-pilot' });
+    host.after = async (_i, request) => {
+      if (request !== 'GET shops as Bob') return;
+      type('#shop-name', 'Bob renamed');
+      $('#save-shop').click();
+      await new Promise((res) => setTimeout(res, 30));
+    };
+    await hears(BOB);
+    await quiet();
+    expect(host.rows.shops.find((x) => x.user_id === BOB)).toMatchObject({ name: 'Bob renamed', delivery_app: 'sky-pilot' });
+  });
+
+  it('once the shop is in, an app the page itself filled in from an email is saved as shown', async () => {
+    await early(() => undefined);
+    $<HTMLSelectElement>('#shop-app').value = 'filemonk';
+    $('#save-shop').click();
+    await quiet();
+    expect(host.rows.shops.find((x) => x.user_id === ANN)).toMatchObject({ delivery_app: 'filemonk' });
   });
 
   it('a check is judged against her baseline', async () => {
@@ -313,6 +343,7 @@ describe('an ordinary failure, with Ann signed in', () => {
     const scan = await broken('scan an orders file', 2);
     expect(scan.says).toBe('Scanned, but not saved: order_scans: broken');
     expect(scan.sent).toHaveLength(4);
+    expect((await broken('scan orders from Shopify', 3)).says).toBe('Read 1 order from Shopify. The scan is in the late orders card, but it was not saved: the card says why.');
     const forget = await broken('forget the seed inbox', 0);
     expect(forget.says).toBe('Could not forget the seed inbox: seed_inboxes: broken');
     expect(forget.sent.length).toBeGreaterThan(5);
