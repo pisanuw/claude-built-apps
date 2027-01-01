@@ -52,6 +52,15 @@ describe('the photo', () => {
     ).rejects.toThrow(/2D canvas/);
   });
 
+  it('R1.2-2: refuses a picture that taints the canvas (an SVG with a foreignObject), so saving keeps working', async () => {
+    const d = deps();
+    d.ctx.tainted = true;
+    await expect(decodePhoto(file, d)).rejects.toThrow(/cannot be drawn/);
+    const ok = deps();
+    await expect(decodePhoto(file, ok)).resolves.toBeTruthy();
+    expect(ok.ctx.calls.some((c) => c.op == 'getImageData')).toBe(true);
+  });
+
   it('in a browser, the Image way revokes its blob: address whether it loads or not', async () => {
     const revoke = vi.fn();
     URL.createObjectURL = vi.fn(() => 'blob:photo');

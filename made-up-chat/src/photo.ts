@@ -41,6 +41,13 @@ export async function decodePhoto(file: File, deps: PhotoDeps): Promise<Photo> {
     if (!x) throw new Error('This browser gives no 2D canvas.');
     x.imageSmoothingQuality = 'high';
     x.drawImage(src, 0, 0, size.width, size.height);
+    // A source that taints the canvas (an SVG holding a foreignObject, say) would make every later save fail: refuse
+    // it here, so the person sees "not a picture" instead (R1.2-2).
+    try {
+      x.getImageData(0, 0, 1, 1);
+    } catch {
+      throw new Error('The picture cannot be drawn into a picture that can be saved.');
+    }
     return c;
   } finally {
     src.close?.();

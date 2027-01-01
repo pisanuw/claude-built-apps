@@ -364,3 +364,22 @@ test('R1.1-6: a browser without the canvas\'s roundRect gets a plain sentence, n
   await expect(page.getByText('This browser is too old to draw the picture.')).toBeVisible();
   await expect(page.locator('canvas')).toHaveCount(0);
 });
+
+test('R1.2-2: an SVG with a foreignObject is refused as not a picture, and saving keeps working; a plain SVG is drawn', async ({ page }) => {
+  await open(page);
+  await page.getByRole('button', { name: 'Mum' }).click();
+  const silhouette = await pixels(page);
+  const taints = `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><foreignObject width="100" height="100"><div xmlns="http://www.w3.org/1999/xhtml" style="background:red;width:100px;height:100px">x</div></foreignObject></svg>`;
+  await page.getByLabel('Photo').setInputFiles({ name: 'odd.svg', mimeType: 'image/svg+xml', buffer: Buffer.from(taints) });
+  await expect(page.getByRole('alert')).toHaveText('That file is not a picture this browser can read.');
+  expect(await pixels(page)).toBe(silhouette);
+  const [first] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Save picture' }).click()]);
+  expect(pngInfo(readFileSync((await first.path())!)).width).toBe(1179);
+  await expect(page.getByText('The picture could not be made. Try again.')).toBeHidden();
+  const plain = `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><circle cx="50" cy="50" r="40" fill="#0a7"/></svg>`;
+  await page.getByLabel('Photo').setInputFiles({ name: 'circle.svg', mimeType: 'image/svg+xml', buffer: Buffer.from(plain) });
+  await expect.poll(() => pixels(page)).not.toBe(silhouette);
+  await expect(page.locator('.photo .error')).toHaveText('');
+  const [second] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Save picture' }).click()]);
+  expect(await differsFromPreview(page, readFileSync((await second.path())!).toString('base64'))).toBe(0);
+});

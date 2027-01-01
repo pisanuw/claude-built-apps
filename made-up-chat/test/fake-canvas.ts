@@ -69,6 +69,14 @@ export class FakeContext {
   scale(...a: unknown[]): void { this.rec('scale', a); }
   rotate(...a: unknown[]): void { this.rec('rotate', a); }
   drawImage(...a: unknown[]): void { this.rec('drawImage', a); }
+  imageSmoothingQuality = 'low';
+  /** Set to make getImageData throw, as a tainted canvas does. */
+  tainted = false;
+  getImageData(...a: unknown[]): { data: Uint8ClampedArray } {
+    this.rec('getImageData', a);
+    if (this.tainted) throw new DOMException('The canvas has been tainted by cross-origin data.', 'SecurityError');
+    return { data: new Uint8ClampedArray(4) };
+  }
 
   /** The strings drawn with fillText, in order. */
   texts(): string[] {
