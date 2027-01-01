@@ -259,8 +259,9 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { refresh: () => Pro
     try {
       rows = shop ? await at.checks.summaries(shop.id) : [];
     } catch (e) {
+      if (stores !== at) return;
       if (!isMoved(e)) throw e;
-      if (stores === at) history.append(h('p', { class: 'empty' }, `Could not load your history. ${SESSION_MOVED}`));
+      history.append(h('p', { class: 'empty' }, `Could not load your history. ${SESSION_MOVED}`));
       return;
     }
     if (stores !== at) return;

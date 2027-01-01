@@ -57,6 +57,8 @@ export class FakeHost {
   open = 0;
   /** Runs after the answer to request number `n` (from 0) is made, before the page has it. */
   after: ((n: number, request: string) => void | Promise<void>) | null = null;
+  /** The request number whose answer is a failure of the server. */
+  breaks = -1;
   /** The session a refresh is answered with. */
   refresh: (() => unknown) | null = null;
   /** The next seed inbox check finds the email. */
@@ -113,7 +115,7 @@ export class FakeHost {
     this.open += 1;
     try {
       const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : {};
-      const res = who === null ? json({ message: 'no person' }, 401) : data ? this.table(u, method, headers, body, who) : this.api(u.pathname.slice('/api/'.length), body, who);
+      const res = who === null ? json({ message: 'no person' }, 401) : n === this.breaks ? json({ message: 'broken', error: 'broken' }, 500) : data ? this.table(u, method, headers, body, who) : this.api(u.pathname.slice('/api/'.length), body, who);
       // The page never has an answer in the same turn as its request.
       await Promise.resolve();
       await this.after?.(n, this.sent[n]);

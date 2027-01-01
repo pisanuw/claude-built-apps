@@ -26,7 +26,7 @@ const flow = (name: string) => {
 };
 
 describe.each(FLOWS)('$name', (f) => {
-  it('ends when the page hears of Bob after any of its requests: his page, his rows and nothing more', async () => {
+  it.each(['answered', 'refused by the server'])('ends when the page hears of Bob after any of its requests (%s): his page, his rows and nothing more', async (how) => {
     const n = await ready(f);
     f.press();
     await quiet();
@@ -36,6 +36,7 @@ describe.each(FLOWS)('$name', (f) => {
       const m = await ready(f);
       const bobs = host.kept(BOB);
       let heard = 0;
+      if (how !== 'answered') host.breaks = m + k;
       host.after = async (i) => {
         if (i !== m + k) return;
         heard = host.sent.length;
