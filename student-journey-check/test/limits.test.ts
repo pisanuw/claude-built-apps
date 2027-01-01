@@ -1,10 +1,10 @@
 import { parse } from 'node-html-parser';
 import { describe, expect, it } from 'vitest';
-import { priceText, readPage } from '../src/core/html';
+import { isWordPress, priceText, readPage } from '../src/core/html';
 import { cutPage, MAX_DEPTH, MAX_DEPTH_SUM, MAX_TAGS, readWithout } from '../src/core/limits';
 import { PARTIAL_NOTE } from '../src/core/steps';
 import type { StepId } from '../src/core/types';
-import { LOGIN_FORM, ok, site, step, wp } from './helpers';
+import { LOGIN_FORM, ok, site, SITE, step, wp } from './helpers';
 
 /** A page of n courses, as a course archive has them. */
 const archive = (n: number) =>
@@ -174,5 +174,62 @@ describe('what is not found on a page read only in part', () => {
 describe('old prices', () => {
   it('reads an old price once when one crossed-out element sits in another', () => {
     expect(priceText(readPage('<p><del><span class="regular-price">$90</span></del> $79</p>'))).toEqual({ current: '$79', old: '$90' });
+  });
+});
+
+describe('a page the transport stopped inside a tag', () => {
+  const paths = { lessonPath: '/l/', dashboardPath: '/d/', loginPath: '/in/' };
+  // The parser treats an open tag at the end differently inside an open <body>, so both are tried.
+  const STARTS = ['<html><head><title>Academy</title></head><body><p>Hello</p>', '<p>Hello</p>'];
+  const run = async (id: StepId, path: string, body: string, capped = true) => step(id, site({ [path]: { ...ok(body), capped } }), paths);
+  /** The answer at every length of `tag`, from its "<" up to the character before its ">". */
+  const atEachCut = async (id: StepId, path: string, before: string, tag: string) => {
+    const answers = new Set<string>();
+    for (const start of STARTS) {
+      for (let n = 0; n < tag.length; n++) {
+        const { result, state } = await run(id, path, start + before + tag.slice(0, n));
+        answers.add(JSON.stringify([result.status, result.headline, result.detail, state.lessonUrl]));
+      }
+    }
+    return [...answers].map((a) => JSON.parse(a) as unknown[]);
+  };
+  const noVideo = ['warn', 'The lesson’s video could not be checked: only the first part of this page was read.', PARTIAL_NOTE, null];
+
+  it.each([
+    '<iframe class="video" width="560" src="https://www.youtube.com/embed/dQw4w9WgXcQ" title="A < B, <b" allowfullscreen>',
+    '<IFRAME class=player data-src=https://www.youtube.com/embed/dQw4w9WgXcQ>',
+    '<div class="tutor-video" data-plyr-provider="vimeo" data-plyr-embed-id="76979871">',
+  ])('gives no failing video step, wherever in the tag it stopped: %s', async (tag) => {
+    expect(await atEachCut('lesson', '/l/', '', tag)).toEqual([noVideo]);
+    // The same start of a tag on a page that was read whole is the site's own mistake.
+    expect((await run('lesson', '/l/', STARTS[1] + tag.slice(0, tag.search(/dQw4| data-plyr-embed/)), false)).result.status).toBe('fail');
+  });
+
+  it('keeps the videos before that tag, and a broken one still fails', async () => {
+    const tag = '<iframe src="https://www.youtube.com/embed/dQw4w9WgXcQ">';
+    expect((await atEachCut('lesson', '/l/', `${tag}</iframe>`, tag)).map((a) => a[0])).toEqual(['pass']);
+    expect((await atEachCut('lesson', '/l/', '<iframe src="https://www.youtube.com/embed/"></iframe>', tag)).map((a) => a[0])).toEqual(['fail']);
+  });
+
+  it('follows no lesson link with half an address', async () => {
+    const before = '<a href="/lessons/one">1</a> You enrolled in this course';
+    const answers = await atEachCut('course', '/courses/c/', before, '<a href="/lessons/second-lesson">');
+    expect(answers.map((a) => a[3])).toEqual([`${SITE}/lessons/one`]);
+    expect((await atEachCut('course', '/courses/c/', 'You enrolled in this course', '<a href="/lessons/second-lesson">')).map((a) => a[3])).toEqual([null]);
+  });
+
+  it('keeps text with a "<" that starts no tag, and what the raw HTML shows', () => {
+    expect(readPage('<p>1 < 2 <3', true).text).toBe('1 < 2 <3');
+    expect(readPage('1 < 2', true)).toMatchObject({ text: '1 < 2', cut: true });
+    expect(readPage('<p>a</p></p', true).text).toBe('a');
+    expect(readPage('<p>a</p><!-- b', true).text).toBe('a');
+    expect(readPage('<p>a</p><!', true).text).toBe('a');
+    expect(readPage('<iframe src="x', true).root.querySelector('iframe')).toBeNull();
+    expect(readPage('<p>a</p><', true).text).toBe('a');
+    const doc = readPage('<p>a</p><link href="/wp-content/x', true);
+    expect(doc).toMatchObject({ text: 'a', html: '<p>a</p><link href="/wp-content/x', cut: true });
+    expect(isWordPress(doc)).toBe(true);
+    expect(readPage('<p>a</p>', true).cut).toBe(true);
+    expect(readPage('<p>a</p>').cut).toBe(false);
   });
 });

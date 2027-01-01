@@ -17,13 +17,30 @@ export interface Doc {
 /** Elements whose text a student does not see. */
 const UNSEEN = 'head, script, style, noscript, template, svg';
 
-export function readPage(page: string): Doc {
+/**
+ * The page without a tag it breaks off in: nothing from the first "<" of a tag
+ * that has no ">" after it. The parser would read such a tag as whole, with
+ * half an address or without the attributes that were still to come.
+ */
+function withoutCutTag(html: string): string {
+  const end = html.lastIndexOf('>') + 1;
+  const at = html.slice(end).search(/<(?:[a-z/!]|$)/i);
+  return at === -1 ? html : html.slice(0, end + at);
+}
+
+/**
+ * Read a page. `capped`: the transport stopped before the end of it, at any
+ * character. The elements and the text are then read without a tag it stopped
+ * in; `html` still has that tag, because what is searched there only shows that
+ * something is on the page.
+ */
+export function readPage(page: string, capped = false): Doc {
   const { html, cut } = cutPage(page);
-  const root = parse(html, { comment: false });
+  const root = parse(capped ? withoutCutTag(html) : html, { comment: false });
   // structuredText puts a line break between block elements, so "Academy" in
   // the title and "Warning:" in the body do not run together.
   const text = readWithout(root, UNSEEN, () => decodeEntities(root.structuredText).replace(/\s+/g, ' ').trim());
-  return { root, text, html, cut };
+  return { root, text, html, cut: cut || capped };
 }
 
 const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', rsquo: '’', lsquo: '‘', hellip: '…', ndash: '–', mdash: '—', euro: '€', pound: '£', yen: '¥' };
