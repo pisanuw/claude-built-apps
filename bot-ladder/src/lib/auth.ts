@@ -628,8 +628,8 @@ export function formatRetryAt(iso: string, now: Date = new Date()): string {
 }
 
 export interface SignInOptions {
-  /** Fakes for the "Delete my account" control (tests); its client is the panel's. */
-  deleteOptions?: Omit<DeleteOptions, 'client'>;
+  /** Fakes for the "Delete my account" control (tests); its client and its person are the panel's. */
+  deleteOptions?: Omit<DeleteOptions, 'client' | 'expectedUserId'>;
   client?: AuthClient;
   redirectTo?: string;
   /** Called right before the page leaves for Google's sign-in (Bot Ladder keeps the route there: R6b.1-2). */
@@ -1019,7 +1019,7 @@ export function mountSignIn(el: HTMLElement, opts: SignInOptions = {}): () => vo
         sw.classList.add('hw-signin-switch');
         panel.append(sw);
       }
-      panel.append(status, deleteAccountControl({ ...opts.deleteOptions, client, onDone: farewellFor }));
+      panel.append(status, deleteAccountControl({ ...opts.deleteOptions, client, expectedUserId: user.id, onDone: farewellFor }));
       el.append(toggle, out, panel);
     } else {
       pendingSwitch = null;
