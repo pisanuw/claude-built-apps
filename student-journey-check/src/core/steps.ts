@@ -60,8 +60,7 @@ export const PARTIAL_NOTE =
   'Only the first part of the page was checked, because it is very large or deeply nested. Something in the rest of it, such as a button, a video or a price, would be missed.';
 
 function read(ctx: Ctx, page: Page): Doc {
-  const doc = readPage(page.html);
-  if (page.capped) doc.cut = true;
+  const doc = readPage(page.html, page.capped);
   if (doc.cut) ctx.cut = true;
   return doc;
 }
