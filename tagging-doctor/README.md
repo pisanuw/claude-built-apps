@@ -123,8 +123,10 @@ one; nothing changes until you download the copy.
   it is kept in HintWise's database at Supabase (US East) until you delete it.
 - **Export my data** (on My courses) downloads all of it as one file.
   Delete a project or a course from its page. **Delete my account**, in the
-  panel under your name, deletes your sign-in and what every HintWise app keeps
-  for you.
+  panel under your name, deletes your sign-in and your data in every HintWise app
+  but UpvoteMe, PasteMD, YPai, Chess TD and MeetMe. It does not reach those
+  five: if you used any of them, delete what you made there, or email
+  support@hintwise.org.
 - **Compile and check**, when you are signed in, sends the project's files
   (only the types the checker uses, never a student record) to the HintWise
   checker on Render in the US (region oregon), which compiles them with
