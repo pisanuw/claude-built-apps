@@ -22,9 +22,10 @@ export type AccountClient = Pick<SupabaseClient, 'auth'>;
 /** The word the visitor types; the function checks the same word. */
 export const CONFIRM_WORD = 'DELETE';
 
+/** `otherSession`: someone else had signed in in this browser by then, so it was not signed out; the message says so. */
 export type DeleteResult =
-  | { status: 'deleted'; message: string }
-  | { status: 'data-deleted'; message: string }
+  | { status: 'deleted'; message: string; otherSession?: true }
+  | { status: 'data-deleted'; message: string; otherSession?: true }
   | { status: 'reauth'; message: string }
   | { status: 'error'; message: string };
 
@@ -33,6 +34,8 @@ export const DELETED_MESSAGE =
   'Your account is deleted, and so is your data in every HintWise app but UpvoteMe, PasteMD, YPai, Chess TD and MeetMe. If you used any of them, delete what you made there, or email support@hintwise.org.';
 /** The session is not the shown person's; the same as the function's SIGN_IN_CHANGED. */
 export const SIGN_IN_CHANGED = 'The sign-in in this browser changed. Nothing was deleted.';
+/** Added to the words for a deletion when the browser's session is someone else's by the time it is done. */
+export const OTHER_SIGNED_IN = 'Meanwhile, this browser was signed in to a different account. That account was not deleted, and it stays signed in.';
 /** Shown on the signed-out panel after "Sign in again". */
 export const SIGN_IN_AGAIN = 'Sign in again, then open "Delete my account" within 15 minutes.';
 
@@ -70,6 +73,9 @@ export interface DeleteOptions {
  * After deleted, this browser's session is ended (the sign-in is gone, so
  * every other session is too). After data-deleted, every session of the
  * sign-in is ended (scope global), so a forgotten or stolen one stops too.
+ * Someone else may have signed in in this browser while the request was out:
+ * then their session stays, and after data-deleted the deleted person's own
+ * sessions are ended with the token that was sent, which names only them.
  */
 export async function deleteAccount(confirm: string, opts: DeleteOptions): Promise<DeleteResult> {
   const env = opts.env ?? import.meta.env;
@@ -94,6 +100,11 @@ export async function deleteAccount(confirm: string, opts: DeleteOptions): Promi
   }
   const result = toDeleteResult(res.status, await res.json().catch(() => null));
   if (result.status === 'deleted' || result.status === 'data-deleted') {
+    const stored = (await client.auth.getSession().catch(() => null))?.data.session;
+    if (stored && stored.user?.id !== opts.expectedUserId) {
+      if (result.status === 'data-deleted') await client.auth.admin.signOut(token, 'global').catch(() => undefined);
+      return { ...result, message: `${result.message} ${OTHER_SIGNED_IN}`, otherSession: true };
+    }
     await client.auth.signOut({ scope: result.status === 'deleted' ? 'local' : 'global' }).catch(() => undefined);
   }
   return result;
@@ -103,7 +114,9 @@ export async function deleteAccount(confirm: string, opts: DeleteOptions): Promi
  * The control: a closed "Delete my account" section with what it does, a
  * box for the word DELETE and the button. `onDone` gets the message to show
  * on the signed-out panel: after the account is gone, or after "Sign in
- * again" when the sign-in was too old.
+ * again" when the sign-in was too old. Not when someone else has signed in
+ * in this browser since: the message then stays in this control, so it is
+ * never kept for that person's own sign-out.
  *
  * Order matters to a panel that re-renders on sign-in changes: after a
  * deletion, onDone runs once deleteAccount has returned, and its sign-out's
@@ -150,7 +163,7 @@ export function deleteAccountControl(opts: DeleteOptions & { onDone?: (message: 
     go.disabled = true;
     status.textContent = 'Deleting...';
     void deleteAccount(CONFIRM_WORD, opts).then((r) => {
-      if (r.status === 'deleted' || r.status === 'data-deleted') opts.onDone?.(r.message);
+      if ((r.status === 'deleted' || r.status === 'data-deleted') && !r.otherSession) opts.onDone?.(r.message);
       status.textContent = r.message;
       go.disabled = r.status === 'deleted' || r.status === 'data-deleted';
       if (r.status === 'reauth' && !again.isConnected) box.append(again);
