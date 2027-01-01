@@ -2642,6 +2642,45 @@ jobs:
       - name: Playwright walkthrough
         run: npm run e2e
 
+  made-up-chat:
+    name: made-up-chat
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: made-up-chat
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: made-up-chat/package-lock.json
+
+      - name: Install
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      # The renderer with a recording canvas, the page under jsdom, the font hashes and the theme copy.
+      - name: Test with coverage
+        run: npm run coverage
+
+      - name: Build
+        run: npm run build
+
+      - name: Install Playwright's Chromium
+        run: npx playwright install --with-deps chromium
+
+      # AC-1 compares the pixels with the sketch's own render.js; the rest walks the page on a computer and a phone.
+      - name: Playwright walkthrough
+        run: npm run e2e
+
   platform:
     name: platform
     runs-on: ubuntu-latest
