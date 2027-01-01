@@ -39,7 +39,8 @@ export function keepCode(store: KeyStore | null, code: string, now: number): voi
   try {
     store?.setItem(INVITE_KEY, JSON.stringify({ code, at: now }));
   } catch {
-    // a blocked store keeps nothing; the page still holds the code until it is reloaded
+    // a blocked store (like a missing one) keeps nothing; the page itself holds the code (App.setPerson) until it is
+    // reloaded, someone signs out, or another person signs in
   }
 }
 

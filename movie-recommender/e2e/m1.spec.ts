@@ -4,7 +4,7 @@
  * 4: A starts the pair and invites, B opens the link, signs in and accepts, each taps and rates, and both open Both
  * liked), requesting nothing but the page's own origin and the stand-ins; then AC-24: no sideways scrolling at 320,
  * 360 and 375 px for the sign-in panels, and at 375 px for the main flow, in light and dark; the theme switch in the
- * header; Google's dark values and the dark panel.
+ * header; Google's dark values and the dark panel; the stub's perforation clear of the title line.
  */
 import { expect, test, type Page } from '@playwright/test';
 import { person, serve, signIn, world, type World } from './stand-in';
@@ -146,6 +146,13 @@ for (const theme of ['light', 'dark'] as const) {
       const page = await ctx.newPage();
       await page.goto(`/#invite=${inv.code}`);
       await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+      // the stub's perforation sits below the title line, never on its text (Manager's m1 observation 1)
+      const clear = await page.locator('.sample li.stub').first().evaluate((li) => {
+        const title = li.querySelector('.stub-title')!.getBoundingClientRect();
+        const mine = li.querySelector('.stub-half.mine')!;
+        return mine.getBoundingClientRect().top + parseFloat(getComputedStyle(mine, '::before').top) - title.bottom;
+      });
+      expect(clear).toBeGreaterThanOrEqual(0);
       const g = page.locator('.hw-signin-google');
       const style = await g.evaluate((el) => {
         const s = getComputedStyle(el);

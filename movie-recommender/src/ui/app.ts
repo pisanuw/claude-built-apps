@@ -24,8 +24,14 @@ const ROUTES: Route[] = ['rate', 'card', 'lists', 'pair', 'about'];
 export const POSTER_BASE = 'https://image.tmdb.org/t/p/w342';
 /** Titles per grid screen (AC-9). */
 export const GRID_SIZE = 20;
-/** The most list pages one grid screen reads looking for unmarked titles. */
+/** The most list pages one grid screen reads to fill itself once it has found a title with no mark. */
 export const GRID_PAGE_TRIES = 10;
+/**
+ * The most list pages one grid screen reads while it has found nothing (every title on them marked, as after 10
+ * screens and a reload, R1.1-2). Past it the screen says so and offers "Look further", which goes on from the next
+ * page; "No more titles" is said only when TMDB's list has ended.
+ */
+export const GRID_RUN_PAGES = 30;
 
 export interface Person {
   id: string;
@@ -61,7 +67,8 @@ interface GridState {
   shown: Set<string>;
   nextPage: number;
   exhausted: boolean;
-  state: 'idle' | 'loading' | 'ok' | 'down';
+  /** 'down': TMDB's list could not be read; 'error': the database refused or could not be reached. */
+  state: 'idle' | 'loading' | 'ok' | 'down' | 'error';
   busy: boolean;
   message: string;
 }
@@ -82,11 +89,24 @@ interface LikedItem extends Card {
   theirs: number;
 }
 
+interface LikedState {
+  filter: Media | null;
+  items: LikedItem[];
+  more: boolean;
+  state: 'idle' | 'loading' | 'ok' | 'error';
+  busy: boolean;
+  /** The partner's name when the items were read: items read for another partner are never drawn under this one. */
+  partner: string | null;
+}
+
 const keyOf = (t: { media: Media; id: number }) => `${t.media}:${t.id}`;
 const kindWord = (k: Media) => (k === 'movie' ? 'Films' : 'Series');
 
 function freshGrid(): GridState {
   return { items: [], taps: new Set(), buffer: [], shown: new Set(), nextPage: 1, exhausted: false, state: 'idle', busy: false, message: '' };
+}
+function freshLiked(filter: Media | null = null): LikedState {
+  return { filter, items: [], more: false, state: 'idle', busy: false, partner: null };
 }
 function freshCard(): CardState {
   return { queue: [], waiting: 0, state: 'idle', busy: false, message: '', undo: [], version: 0 };
@@ -107,7 +127,7 @@ export class App {
   kind: Media = 'movie';
   private grid: Record<Media, GridState> = { movie: freshGrid(), tv: freshGrid() };
   private card: Record<Media, CardState> = { movie: freshCard(), tv: freshCard() };
-  private liked = { filter: null as Media | null, items: [] as LikedItem[], more: false, state: 'idle' as 'idle' | 'loading' | 'ok' | 'error', busy: false };
+  private liked: LikedState = freshLiked();
   private invite: { code: string | null; state: 'idle' | 'loading' | 'ok' | 'invalid' | 'error'; name: string; busy: boolean; message: string } = { code: null, state: 'idle', name: '', busy: false, message: '' };
   private made: { code: string; link: string; copied: boolean } | null = null;
   private pair = { busy: false, message: '', confirm: null as null | 'leave' | 'remove' };
@@ -180,16 +200,19 @@ export class App {
     const before = this.person;
     if (before !== undefined && (before?.id ?? null) === (p?.id ?? null)) return;
     this.authFailed = false;
+    // The code this page holds stays across the first sign-in answer and a sign-in from nobody, so a browser that
+    // keeps nothing (storage blocked) still shows the invitation; a sign-out or another person drops it (R1.1-5).
+    const held = before ? null : this.invite.code;
     this.reset();
     this.person = p;
     if (!p) {
       // a sign-out (not the first answer of a page that was never signed in) clears the invitation code held
       if (before) forgetCode(this.d.storage);
-      this.invite = { code: keptCode(this.d.storage, this.d.now()), state: 'idle', name: '', busy: false, message: '' };
+      this.invite = { code: keptCode(this.d.storage, this.d.now()) ?? held, state: 'idle', name: '', busy: false, message: '' };
       this.render();
       return;
     }
-    this.invite.code = keptCode(this.d.storage, this.d.now());
+    this.invite.code = keptCode(this.d.storage, this.d.now()) ?? held;
     void this.touch();
     void this.loadStatus();
   }
@@ -201,7 +224,7 @@ export class App {
     this.statusState = 'idle';
     this.grid = { movie: freshGrid(), tv: freshGrid() };
     this.card = { movie: freshCard(), tv: freshCard() };
-    this.liked = { filter: null, items: [], more: false, state: 'idle', busy: false };
+    this.liked = freshLiked();
     this.invite = { code: null, state: 'idle', name: '', busy: false, message: '' };
     this.made = null;
     this.pair = { busy: false, message: '', confirm: null };
@@ -248,6 +271,9 @@ export class App {
       if (!this.still(t)) return;
       if (!r.ok || r.me !== t.me) throw new BackendError('server');
       const first = !this.status;
+      const old = this.status;
+      // the pair changed (elsewhere, or here): nothing read for the last pair stays, and an answer in flight is dropped
+      if (old && (old.member !== r.member || (old.partner?.name ?? null) !== (r.partner?.name ?? null))) this.clearShared();
       this.status = r;
       this.statusState = 'ok';
       if (first) {
@@ -319,12 +345,12 @@ export class App {
     if (this.route === 'lists') void this.loadLiked(false);
   }
 
-  /** Loads what the route shows, when it has not been loaded yet. */
+  /** Loads what the route shows, when it has not been loaded yet; Both liked is read again every time (R1.1-1). */
   private loadRoute(): void {
     if (!this.status?.member) return;
     if (this.route === 'rate' && this.grid[this.kind].state === 'idle') void this.loadGrid(this.kind);
     if ((this.route === 'card' || this.route === 'rate') && this.card[this.kind].state === 'idle') void this.loadCard(this.kind);
-    if (this.route === 'lists' && this.liked.state === 'idle') void this.loadLiked(false);
+    if (this.route === 'lists') void this.loadLiked(false);
   }
 
   // ---- invitations -------------------------------------------------------------------------------------------------
@@ -447,7 +473,7 @@ export class App {
 
   /** After leaving or removing: nothing of the pair stays on the page. */
   private clearShared(): void {
-    this.liked = { filter: this.liked.filter, items: [], more: false, state: 'idle', busy: false };
+    this.liked = freshLiked(this.liked.filter);
     this.made = null;
   }
 
@@ -468,31 +494,42 @@ export class App {
     g.state = 'loading';
     g.message = '';
     this.render();
+    // worked on copies and kept only when the screen has loaded: a failed load skips nothing (R1.1-4)
+    const got: TitleItem[] = g.buffer.slice(0, GRID_SIZE);
+    const buffer = g.buffer.slice(GRID_SIZE);
+    const shown = new Set(g.shown);
+    let nextPage = g.nextPage;
+    let exhausted = g.exhausted;
+    let step: 'titles' | 'marks' = 'titles';
     try {
-      const got: TitleItem[] = g.buffer.splice(0, GRID_SIZE);
       let tries = 0;
-      while (got.length < GRID_SIZE && !g.exhausted && tries < GRID_PAGE_TRIES) {
+      while (got.length < GRID_SIZE && !exhausted && tries < (got.length ? GRID_PAGE_TRIES : GRID_RUN_PAGES)) {
         tries += 1;
-        const page: TitlePage = await this.d.backend.titles(kind, g.nextPage);
+        step = 'titles';
+        const page: TitlePage = await this.d.backend.titles(kind, nextPage);
         if (!this.still(t)) return;
-        g.nextPage += 1;
-        if (!page.more) g.exhausted = true;
-        const fresh = page.items.filter((x) => x.media === kind && !g.shown.has(keyOf(x)));
+        nextPage += 1;
+        if (!page.more) exhausted = true;
+        // a title listed twice (on one page, or on two as the list moves) is asked about and shown once
+        const fresh: TitleItem[] = [];
+        for (const x of page.items) {
+          if (x.media !== kind || shown.has(keyOf(x))) continue;
+          shown.add(keyOf(x));
+          fresh.push(x);
+        }
+        step = 'marks';
         const marked = await this.marked(fresh, t);
         if (!this.still(t)) return;
         for (const x of fresh) {
           if (marked.has(keyOf(x))) continue;
-          g.shown.add(keyOf(x));
           if (got.length < GRID_SIZE) got.push(x);
-          else g.buffer.push(x);
+          else buffer.push(x);
         }
       }
-      g.items = got;
-      g.taps = new Set();
-      g.state = 'ok';
+      Object.assign(g, { items: got, buffer, shown, nextPage, exhausted, taps: new Set(), state: 'ok' });
     } catch {
       if (!this.still(t)) return;
-      g.state = 'down';
+      g.state = step === 'titles' ? 'down' : 'error';
     }
     this.render();
   }
@@ -646,6 +683,7 @@ export class App {
     const l = this.liked;
     if (!t || !this.d.backend || l.busy) return;
     const filter = l.filter;
+    const partner = this.status?.partner?.name ?? null;
     l.busy = true;
     if (!more && l.state !== 'ok') l.state = 'loading';
     this.render();
@@ -655,6 +693,7 @@ export class App {
       if (!r.ok || r.me !== t.me) throw new BackendError('server');
       l.items = more ? [...l.items, ...r.items] : r.items;
       l.more = r.more;
+      l.partner = partner;
       l.state = 'ok';
     } catch {
       if (!this.still(t) || this.liked !== l) return;
@@ -665,7 +704,7 @@ export class App {
   }
 
   private setFilter(f: Media | null): void {
-    this.liked = { filter: f, items: [], more: false, state: 'idle', busy: false };
+    this.liked = freshLiked(f);
     void this.loadLiked(false);
   }
 
@@ -834,11 +873,13 @@ export class App {
 
   private gridView(kind: Media): Child[] {
     const g = this.grid[kind];
-    if (g.state === 'down')
-      return [h('p', { class: 'error', role: 'alert' }, T.filmInfoDown), h('button', { type: 'button', class: 'button', 'data-key': 'retry-grid', onclick: () => { g.state = 'idle'; void this.loadGrid(kind); } }, T.tryAgain)];
+    if (g.state === 'down' || g.state === 'error')
+      return [h('p', { class: 'error', role: 'alert' }, g.state === 'down' ? T.filmInfoDown : T.listError), h('button', { type: 'button', class: 'button', 'data-key': 'retry-grid', onclick: () => { g.state = 'idle'; void this.loadGrid(kind); } }, T.tryAgain)];
     if (g.state === 'loading' || g.state === 'idle')
       return [h('p', { class: 'muted', role: 'status' }, `Loading ${kind === 'movie' ? 'films' : 'series'} from the 1990s`), h('ul', { class: 'grid', 'aria-hidden': 'true' }, ...Array.from({ length: 8 }, () => h('li', { class: 'poster placeholder' })))];
-    if (!g.items.length) return [h('p', {}, T.noMoreTitles)];
+    if (!g.items.length && g.exhausted) return [h('p', {}, T.noMoreTitles)];
+    if (!g.items.length)
+      return [h('p', { role: 'status' }, T.allMarkedSoFar), h('button', { type: 'button', class: 'button primary', 'data-key': 'look-further', onclick: () => { g.state = 'idle'; void this.loadGrid(kind); } }, T.lookFurther)];
     const seen = g.items.filter((x) => g.taps.has(keyOf(x))).length;
     return [
       h('p', { class: 'muted' }, `${kindWord(kind)} from the 1990s, most voted first. Tap each one you have seen, then press Next.`),
@@ -893,7 +934,7 @@ export class App {
       return out;
     }
     if (l.state === 'error') return [...out, h('p', { class: 'error', role: 'alert' }, T.listError), h('button', { type: 'button', class: 'button', 'data-key': 'retry-liked', onclick: () => { l.state = 'idle'; void this.loadLiked(false); } }, T.tryAgain)];
-    if (l.state !== 'ok') return [...out, h('ul', { class: 'stubs', 'aria-hidden': 'true' }, ...Array.from({ length: 3 }, () => h('li', { class: 'stub placeholder' })))];
+    if (l.state !== 'ok' || l.partner !== s.partner.name) return [...out, h('ul', { class: 'stubs', 'aria-hidden': 'true' }, ...Array.from({ length: 3 }, () => h('li', { class: 'stub placeholder' })))];
     if (!l.items.length) return [...out, h('p', {}, T.nothingYet)];
     out.push(h('ul', { class: 'stubs' }, ...l.items.map((x) => stub(x.name ?? 'A title whose name is not stored yet', x.year, x.mine, name, x.theirs))));
     if (l.more) out.push(h('button', { type: 'button', class: 'button', 'data-key': 'more', 'aria-disabled': l.busy ? 'true' : null, onclick: () => void this.loadLiked(true) }, 'Show more'));

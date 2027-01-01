@@ -250,9 +250,11 @@ li.poster.placeholder { aspect-ratio: 2 / 3; background: var(--pressed); border-
 .stub-halves { display: grid; grid-template-columns: 1fr 1fr; margin-top: 0.4rem; }
 .stub-halves .stub-half { display: flex; flex-direction: column; padding: 0.25rem 0.75rem; min-width: 0; }
 .stub-halves .mine { border-right: 2px dashed var(--stub-edge); padding-left: 0; }
-.stub-halves .mine::after, .stub-halves .mine::before { content: ""; position: absolute; right: -7px; width: 12px; height: 6px; background: var(--bg); }
-.stub-halves .mine::before { top: -0.9rem; border-radius: 0 0 6px 6px; border: 1px solid var(--stub-edge); border-top: 0; }
-.stub-halves .mine::after { bottom: -0.9rem; border-radius: 6px 6px 0 0; border: 1px solid var(--stub-edge); border-bottom: 0; }
+/* The perforation: a punched hole at the top of the dashed line, in the gap below the title (never on its text), and
+   a notch cut into the stub's bottom edge. */
+.stub-halves .mine::after, .stub-halves .mine::before { content: ""; position: absolute; box-sizing: border-box; background: var(--bg); border: 1px solid var(--stub-edge); }
+.stub-halves .mine::before { top: -5px; right: -4px; width: 10px; height: 10px; border-radius: 50%; }
+.stub-halves .mine::after { bottom: calc(-0.5rem - 1px); right: -5px; width: 12px; height: 7px; border-radius: 6px 6px 0 0; border-bottom: 0; }
 .who { font-size: 0.8rem; color: var(--muted); overflow-wrap: anywhere; }
 .what { font-weight: 700; min-height: 1.5em; }
 .sample { margin: 1.25rem 0; }

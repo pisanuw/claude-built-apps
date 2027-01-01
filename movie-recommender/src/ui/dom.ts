@@ -17,10 +17,3 @@ export function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Attrs = 
   for (const c of children) if (c !== null && c !== undefined && c !== false) el.append(typeof c === 'string' ? document.createTextNode(c) : c);
   return el;
 }
-
-/** The tag's markup as a text fragment: only for the fixed SVG icons below, never for data. */
-export function svg(markup: string): SVGElement {
-  const t = document.createElement('template');
-  t.innerHTML = markup;
-  return t.content.firstElementChild as SVGElement;
-}

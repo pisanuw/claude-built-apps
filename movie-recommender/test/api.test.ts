@@ -203,6 +203,15 @@ describe('S3-1: the mapping brings every TMDB value inside the title bounds', ()
     const tv = await discover('tv', 1990, 1, GOOD_TOKEN, tmdb.fetch);
     expect(tv.items[0]).toMatchObject({ media: 'tv', name: 'Invented Series 0001', year: 1991 });
   });
+
+  it('R1.1-4: gives a title TMDB lists twice on one page once, so the page\'s batch names each key once', async () => {
+    tmdb.override = (media, page) => (page === 1 ? [fakeResult(media, 1), fakeResult(media, 2), fakeResult(media, 1), fakeResult(media, 3)] : undefined);
+    const got = await discover('movie', 1990, 1, GOOD_TOKEN, tmdb.fetch);
+    expect(got.items.map((i) => i.id)).toEqual([100001, 100002, 100003]);
+    const rest = await PgRest.start();
+    await rest.pair(A, B);
+    expect(await rest.rpc(A, 'my_marks', { p_keys: got.items.map((t) => ({ media: t.media, id: t.id })) })).toMatchObject({ ok: true });
+  });
 });
 
 describe('AC-18: /api/health', () => {

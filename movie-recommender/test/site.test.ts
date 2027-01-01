@@ -36,6 +36,9 @@ describe('AC-22: the About page', () => {
     const rows = [...page.querySelectorAll('tbody tr')].map((tr) => tr.querySelector('th')!.textContent);
     expect(rows).toEqual(DATA_ROWS.map((r) => r[0]));
     expect(rows).toHaveLength(8);
+    // R1.1-3: the function gets the sign-in token (email address and name) with every grid request
+    const processors = [...page.querySelectorAll('tbody tr')][0].querySelectorAll('td');
+    expect(processors[processors.length - 1].textContent).toBe('Supabase; Resend, which sends the sign-in code email; Google, if you sign in with Google; Netlify, which runs this app\'s server function, sees them in passing when the page asks it for film information; it keeps none');
     for (const must of ['email address', 'first and last used', 'pair', 'invitation', 'ratings', 'Poster', 'invitation code being used', 'Visits']) expect(rows.join(' ')).toContain(must);
     expect(text).toContain('until you press "Sign out"');
     expect(text).toContain('random browser id');
@@ -67,10 +70,13 @@ describe('AC-22: the About page', () => {
 });
 
 describe('AC-23: search engines are told not to index, and the deploy files', () => {
-  it('has the robots meta, the X-Robots-Tag header for every path and a robots.txt that disallows all', () => {
+  it('has the robots meta, the X-Robots-Tag header for every path and a robots.txt that blocks no path (CR-7)', () => {
     expect(read('index.html')).toContain('<meta name="robots" content="noindex, nofollow" />');
     expect(read('public/_headers')).toBe('/*\n  X-Robots-Tag: noindex, nofollow\n');
-    expect(read('public/robots.txt')).toBe('User-agent: *\nDisallow: /\n');
+    // crawling allowed, so a crawler reads the noindex; no path blocked and no sitemap named (AC-23 as CR-7 words it)
+    const robots = read('public/robots.txt').split('\n').filter((l) => l.trim() && !l.trim().startsWith('#'));
+    expect(robots).toEqual(['User-agent: *', 'Disallow:']);
+    expect(read('public/robots.txt')).not.toMatch(/sitemap/i);
   });
 
   it('target.yml: sitemap off, the functions folder, the token by name only, Netlify and the pisan.me name', () => {

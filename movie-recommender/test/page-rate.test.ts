@@ -7,6 +7,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { button, click, makeWorld, until, type PersonInfo, type World } from './page-world';
+import { fakeResult } from './fake-tmdb';
 import { T } from '../src/core/words';
 import { S, uid } from './db';
 
@@ -109,6 +110,73 @@ describe('AC-9: the grid', () => {
   });
 });
 
+describe('R1.1-2, R1.1-4: the grid past marked pages, and a load that fails', () => {
+  const filmsMarked = (to: number) => w.rest.su(`insert into ${S}.marks (user_id, media, tmdb_id, seen) select $1, 'movie', 100000 + g, g % 3 = 0 from generate_series(1, ${to}) g`, [A.id]);
+
+  it('after 10 screens (200 marks) and a reload, goes on to film 201; "No more titles" is never said while the list goes on', async () => {
+    w.tmdb.total = 1000;
+    await filmsMarked(200);
+    await open(A);
+    await gridReady();
+    expect(names()[0]).toBe('Invented Film 0201');
+    expect(posters()).toHaveLength(20);
+    expect(w.text()).not.toContain(T.noMoreTitles);
+    expect(w.apiCalls.map((c) => c.path).at(-1)).toBe('/api/titles?kind=movie&decade=1990&page=11');
+  });
+
+  it('past 30 pages of marked titles, says so and offers "Look further", which goes on from the next page', async () => {
+    w.tmdb.total = 1000;
+    await filmsMarked(700);
+    await open(A);
+    await until(() => !!button(main(), T.lookFurther), 'Look further');
+    expect(w.text()).toContain(T.allMarkedSoFar);
+    expect(w.text()).not.toContain(T.noMoreTitles);
+    expect(w.apiCalls).toHaveLength(30);
+    click(button(main(), T.lookFurther));
+    await gridReady();
+    expect(names()[0]).toBe('Invented Film 0701');
+    expect(w.apiCalls[30].path).toBe('/api/titles?kind=movie&decade=1990&page=31');
+  });
+
+  it('a failed page skips nothing: "Try again" shows the titles the failed load had found', async () => {
+    await filmsMarked(8);
+    w.tmdb.override = (_m, page) => {
+      if (page === 2) throw new TypeError('fetch failed');
+      return undefined;
+    };
+    await open(A);
+    await until(() => w.text().includes(T.filmInfoDown));
+    w.tmdb.override = undefined;
+    click(button(main(), T.tryAgain));
+    await gridReady();
+    expect(names()[0]).toBe('Invented Film 0009');
+    expect(names()[19]).toBe('Invented Film 0028');
+  });
+
+  it('a title TMDB lists twice on one page shows once, and the grid loads', async () => {
+    w.tmdb.override = (media, page) => (page === 1 ? [1, 1, ...Array.from({ length: 18 }, (_, i) => i + 2)].map((n) => fakeResult(media, n)) : undefined);
+    await open(A);
+    await gridReady();
+    expect(w.text()).not.toContain(T.filmInfoDown);
+    expect(names().filter((n) => n === 'Invented Film 0001')).toHaveLength(1);
+    expect(names()).toHaveLength(20);
+    expect(names()[19]).toBe('Invented Film 0021');
+  });
+
+  it('says "Could not load this list" when the database cannot answer, and TMDB\'s sentence only for TMDB', async () => {
+    w.rest.hold = (fn) => {
+      if (fn === 'my_marks') throw new TypeError('fetch failed');
+    };
+    await open(A);
+    await until(() => w.text().includes(T.listError));
+    expect(w.text()).not.toContain(T.filmInfoDown);
+    w.rest.hold = undefined;
+    click(button(main(), T.tryAgain));
+    await gridReady();
+    expect(names()[0]).toBe('Invented Film 0001');
+  });
+});
+
 describe('AC-10, AC-11: the rating card and Undo', () => {
   it('shows one title at a time with poster, name and year and the five buttons; one press saves and shows the next', async () => {
     await w.rest.rpc(A.id, 'tap_marks', { p_me: A.id, p_items: [1, 2, 3].map((n) => ({ media: 'movie', id: n, seen: true, title: title(n, { poster: n === 1 ? '/one.jpg' : null }) })).concat([{ media: 'tv', id: 9, seen: true, title: title(9) }]) });
@@ -196,6 +264,19 @@ describe('AC-13, AC-15: Both liked', () => {
     await w.signIn(B);
     await until(() => rows().length === 2 && rows()[1][1] === 'Liked');
     expect(rows()[1]).toEqual(['Title X', 'Liked', 'Person A', 'Loved']);
+  });
+
+  it('R1.1-1: reads the list again on entering Lists, so a rating the partner changed elsewhere is not shown', async () => {
+    await rate(A, 'movie', 1, 4, title(1, { name: 'Title X' }));
+    await rate(B, 'movie', 1, 3);
+    await open(A, '#/lists');
+    await until(() => w.root.querySelector('.theirs .who')?.textContent === 'Person B' && w.root.querySelector('.theirs .what')?.textContent === 'Liked', 'B\'s Liked');
+    location.hash = '#/rate';
+    await gridReady();
+    await rate(B, 'movie', 1, 2);
+    location.hash = '#/lists';
+    await until(() => w.text().includes(T.nothingYet), 'the list read again');
+    expect(w.text()).not.toContain('Title X');
   });
 
   it('shows 60, then "Show more"', async () => {

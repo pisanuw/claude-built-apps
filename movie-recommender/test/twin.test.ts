@@ -90,7 +90,7 @@ async function script(d: Db): Promise<[string, unknown][]> {
   await call('set_marks rated', 'set_marks', [A, [{ media: 'movie', id: 1, seen: true, rating: 3, skipped: false, title: null }]]);
   await call('set_marks not seen', 'set_marks', [A, [{ media: 'movie', id: 4, seen: false, rating: null, skipped: false, title: null }]]);
   await call('tap_marks', 'tap_marks', [A, [{ media: 'movie', id: 7, seen: true, title: titleItem(7) }, { media: 'tv', id: 8, seen: false, title: null }, { media: 'movie', id: 9, seen: true, title: null }]]);
-  await call('too_many', 'tap_marks', [A, Array.from({ length: 101 }, (_, i) => ({ media: 'movie', id: 100 + i, seen: true, title: null }))]);
+  await call('tap_marks of 101 items (bad_input)', 'tap_marks', [A, Array.from({ length: 101 }, (_, i) => ({ media: 'movie', id: 100 + i, seen: true, title: null }))]);
   await call('my_status again', 'my_status');
   await call('my_marks again', 'my_marks', [KEYS]);
   for (const m of ['movie', 'tv']) await call(`next_to_rate ${m} again`, 'next_to_rate', [m, 20]);

@@ -30,6 +30,8 @@ export const T = {
   filmInfoDown: 'Film information is not available right now',
   tryAgain: 'Try again',
   noMoreTitles: 'No more titles in this decade. Pick another.',
+  allMarkedSoFar: 'Every title looked at so far has a mark. There are more further down the list.',
+  lookFurther: 'Look further',
   nothingWaiting: 'Nothing waiting. Tap more titles you have seen.',
   notSaved: 'Not saved. Try again.',
   tooMany: 'You have 10,000 marks, the most one person can keep.',

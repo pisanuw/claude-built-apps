@@ -155,7 +155,7 @@ begin
 end $$;
 
 -- The person's lock: held to the end of the transaction. Every function that creates or removes a person's marks,
--- or changes their membership, takes it first.
+-- or changes their own membership, takes it first; a change to the pair also locks the group row.
 create or replace function app_movie_recommender._lock_person(p_user uuid) returns void
 language sql volatile set search_path = '' as $$
   select pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('app_movie_recommender:person:' || p_user::text, 0))
@@ -164,11 +164,6 @@ $$;
 create or replace function app_movie_recommender._lock_catalog() returns void
 language sql volatile set search_path = '' as $$
   select pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('app_movie_recommender:catalog', 0))
-$$;
-
-create or replace function app_movie_recommender._group_of(p_user uuid) returns uuid
-language sql stable security definer set search_path = '' as $$
-  select m.group_id from app_movie_recommender.members m where m.user_id = p_user
 $$;
 
 -- The other member of the caller's pair, or null.

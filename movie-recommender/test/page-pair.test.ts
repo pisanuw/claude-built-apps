@@ -247,6 +247,99 @@ describe('a pair that changed since the status was read', () => {
   });
 });
 
+describe('R1.1-1: Both liked after the pair changed elsewhere', () => {
+  it('never shows the last partner\'s ratings under the next partner\'s name', async () => {
+    await w.add(A, true);
+    await w.add(B);
+    await w.add(C);
+    await w.rest.rpc(A.id, 'start_group', { p_me: A.id });
+    const inv = await w.rest.rpc<{ code: string }>(A.id, 'create_invite', { p_me: A.id });
+    await w.rest.rpc(B.id, 'accept_invite', { p_me: B.id, p_code: inv.code });
+    await w.rest.su(`insert into ${S}.marks (user_id, media, tmdb_id, seen, rating) values ($1, 'movie', 100001, true, 4), ($2, 'movie', 100001, true, 3)`, [A.id, B.id]);
+    history.replaceState(null, '', '/#/lists');
+    w.app.start();
+    await w.signIn(A);
+    await until(() => w.text().includes('Person B') && w.text().includes('Liked'), 'B on the list');
+    location.hash = '#/pair';
+    await until(() => w.text().includes('You and Person B.'));
+    // elsewhere: B leaves, A makes a new invitation on another device, and C (who rated nothing) accepts
+    await w.rest.rpc(B.id, 'leave_group', { p_me: B.id });
+    const inv2 = await w.rest.rpc<{ code: string }>(A.id, 'create_invite', { p_me: A.id });
+    await w.rest.rpc(C.id, 'accept_invite', { p_me: C.id, p_code: inv2.code });
+    window.dispatchEvent(new Event('focus'));
+    await until(() => w.text().includes('You and Person C.'));
+    location.hash = '#/lists';
+    // not for one drawing: no stub of B's, and none under C's name, while the list is read again
+    await until(() => w.text().includes(T.nothingYet), 'the new pair\'s list');
+    expect(w.root.querySelector('.theirs')).toBeNull();
+    expect(w.root.querySelectorAll('ul.stubs li.stub:not(.placeholder)')).toHaveLength(0);
+  });
+
+  it('drops the list drawn for the last partner at once when the status shows another', async () => {
+    await w.add(A, true);
+    await w.add(B);
+    await w.add(C);
+    await w.rest.rpc(A.id, 'start_group', { p_me: A.id });
+    const inv = await w.rest.rpc<{ code: string }>(A.id, 'create_invite', { p_me: A.id });
+    await w.rest.rpc(B.id, 'accept_invite', { p_me: B.id, p_code: inv.code });
+    await w.rest.su(`insert into ${S}.marks (user_id, media, tmdb_id, seen, rating) values ($1, 'movie', 100001, true, 4), ($2, 'movie', 100001, true, 3), ($3, 'movie', 100001, true, 4)`, [A.id, B.id, C.id]);
+    history.replaceState(null, '', '/#/lists');
+    w.app.start();
+    await w.signIn(A);
+    await until(() => w.root.querySelector('.theirs .who')?.textContent === 'Person B' && w.root.querySelector('.theirs .what')?.textContent === 'Liked', 'B\'s Liked');
+    await w.rest.rpc(B.id, 'leave_group', { p_me: B.id });
+    const inv2 = await w.rest.rpc<{ code: string }>(A.id, 'create_invite', { p_me: A.id });
+    await w.rest.rpc(C.id, 'accept_invite', { p_me: C.id, p_code: inv2.code });
+    // the list's read is held, so only the status answers: B's Liked must not be drawn beside C's name
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    w.rest.hold = (fn) => (fn === 'both_liked' ? held : undefined);
+    window.dispatchEvent(new Event('focus'));
+    await until(() => !w.text().includes('Person B'), 'the status read');
+    expect(w.root.querySelector('.theirs .what')).toBeNull();
+    release();
+    await until(() => w.root.querySelector('.theirs .who')?.textContent === 'Person C', 'C on the list');
+    expect(w.root.querySelector('.theirs .what')!.textContent).toBe('Loved');
+  });
+});
+
+describe('R1.1-5: an invitation in a browser that keeps nothing', () => {
+  it('keeps the code the page holds across the first sign-in answer and a sign-in; drops it at a sign-out or another person', async () => {
+    w.app.stop();
+    w = await makeWorld({ storage: null });
+    await w.add(A, true);
+    await w.add(B);
+    await w.add(C);
+    await w.rest.rpc(A.id, 'start_group', { p_me: A.id });
+    const inv = await w.rest.rpc<{ code: string }>(A.id, 'create_invite', { p_me: A.id });
+    history.replaceState(null, '', `/#invite=${inv.code}`);
+    w.app.start();
+    await until(() => w.text().includes(T.haveInvitation), 'the invitation, signed out');
+    expect(location.href).not.toContain(inv.code);
+    await w.signIn(B);
+    await until(() => w.text().includes('Person A invites you'));
+    await w.signIn(C);
+    await until(() => w.text().includes(T.privateHeading), 'C, with no invitation');
+    expect(w.text()).not.toContain('Person A invites you');
+  });
+
+  it('drops the code at a sign-out', async () => {
+    w.app.stop();
+    w = await makeWorld({ storage: null });
+    await w.add(A, true);
+    await w.add(B);
+    await w.rest.rpc(A.id, 'start_group', { p_me: A.id });
+    const inv = await w.rest.rpc<{ code: string }>(A.id, 'create_invite', { p_me: A.id });
+    history.replaceState(null, '', `/#invite=${inv.code}`);
+    w.app.start();
+    await w.signIn(B);
+    await until(() => w.text().includes('Person A invites you'));
+    await w.signOut();
+    await until(() => w.text().includes('What have you both liked?'));
+    expect(w.text()).not.toContain(T.haveInvitation);
+  });
+});
+
 describe('AC-26: touch_person', () => {
   it('runs on a page load with a session and on the sign-in of a new person, not again for the same person', async () => {
     await w.add(A);

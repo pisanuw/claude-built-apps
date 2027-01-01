@@ -136,11 +136,16 @@ export async function discover(media: Media, decade: number, page: number, token
   const body = (await get(`/discover/${media}`, params, token, fetchImpl)) as { results?: unknown; total_pages?: unknown } | null;
   const results = Array.isArray(body?.results) ? body.results : [];
   const total = typeof body?.total_pages === 'number' ? body.total_pages : 0;
-  return {
-    page,
-    more: page < Math.min(total, MAX_PAGE),
-    items: results.map((r) => mapResult(media, r)).filter((t): t is TitleItem => t !== null),
-  };
+  // a title TMDB lists twice on one page is given once (a batch names each key once, section 5's Rules)
+  const ids = new Set<number>();
+  const items: TitleItem[] = [];
+  for (const r of results) {
+    const t = mapResult(media, r);
+    if (!t || ids.has(t.id)) continue;
+    ids.add(t.id);
+    items.push(t);
+  }
+  return { page, more: page < Math.min(total, MAX_PAGE), items };
 }
 
 /** Whether TMDB accepts the token (AC-18), as one word. */
