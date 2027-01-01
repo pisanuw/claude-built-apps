@@ -28,6 +28,15 @@ describe('AC-20: when replies can be asked for', () => {
   });
 });
 
+describe('D-45: what is sent is what the function accepts', () => {
+  it('each text is trimmed before it is cut, so a long run of spaces cannot leave a blank message', () => {
+    const input = replyInput({ skin: 'web', m: [m('me', `${' '.repeat(600)}hi  `)] }, '');
+    expect(input.messages).toEqual([{ who: 'me', text: 'hi' }]);
+    // The nearest case: text inside is kept as typed, and the cut still counts code points.
+    expect(replyInput({ skin: 'web', m: [m('me', ` a  b ${'😂'.repeat(600)}`)] }, '').messages[0].text).toBe(`a  b ${'😂'.repeat(495)}`);
+  });
+});
+
 describe('AC-22: what is sent', () => {
   it('the last 20 You and Them messages that have text, blank ones left out first, who and text only', () => {
     const chat = Array.from({ length: 25 }, (_, i) => m(i % 2 ? 'them' : 'me', i == 12 ? '  ' : `m${i + 1}`, { time: 'T', reaction: 'R' }));

@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
-import { FOOTER_STYLE_CSP, contentSecurityPolicy, emitHeaders, hash, headersFile, inlineScriptHashes, type BuiltFiles } from '../scripts/csp';
+import { FOOTER_STYLE_CSP, TURNSTILE_HOSTS, contentSecurityPolicy, emitHeaders, hash, headersFile, inlineScriptHashes, type BuiltFiles } from '../scripts/csp';
 
 const html = readFileSync('index.html', 'utf8');
 const MONOREPO = existsSync('../scripts/site-footer.mjs') && existsSync('../CLAUDE.md');
@@ -25,6 +25,32 @@ describe('AC-25: the content security policy', () => {
     expect(d['frame-ancestors']).toEqual(["'none'"]);
     const all = Object.values(d).flat();
     for (const bad of ["'unsafe-inline'", "'unsafe-eval'", "'wasm-unsafe-eval'", '*', 'http:', 'https:']) expect(all).not.toContain(bad);
+  });
+
+  it('AC-26: without free replies the policy names no Cloudflare host and no frame-src', () => {
+    const csp = contentSecurityPolicy(html);
+    expect(csp).not.toContain('cloudflare');
+    expect(csp).not.toContain('frame-src');
+    expect(contentSecurityPolicy(html, { free: false })).toBe(csp);
+  });
+
+  it('AC-26, S2-4 and D-44: with free replies the two Turnstile hosts join script-src, frame-src and connect-src, and nothing else changes', () => {
+    const off = directives(contentSecurityPolicy(html));
+    const on = directives(contentSecurityPolicy(html, { free: true }));
+    expect(TURNSTILE_HOSTS).toEqual(['https://challenges.cloudflare.com', 'https://*.challenges.cloudflare.com']);
+    expect(on['script-src']).toEqual([...off['script-src'], ...TURNSTILE_HOSTS]);
+    expect(on['connect-src']).toEqual([...off['connect-src'], ...TURNSTILE_HOSTS]);
+    expect(on['frame-src']).toEqual(TURNSTILE_HOSTS);
+    const others = Object.keys(on).filter((k) => !['script-src', 'connect-src', 'frame-src'].includes(k));
+    for (const k of others) expect(on[k]).toEqual(off[k]);
+    expect(Object.keys(on)).toEqual([...Object.keys(off).slice(0, 6), 'frame-src', ...Object.keys(off).slice(6)]);
+    const all = Object.values(on).flat();
+    for (const bad of ["'unsafe-inline'", "'unsafe-eval'", '*', 'https:']) expect(all).not.toContain(bad);
+    // The build writes the switched-on policy when asked.
+    const emitFile = vi.fn();
+    emitHeaders({ emitFile }, { 'index.html': { type: 'asset', fileName: 'index.html', source: html } } as BuiltFiles, { free: true });
+    expect(emitFile.mock.calls[0][0].source).toBe(headersFile(html, { free: true }));
+    expect(emitFile.mock.calls[0][0].source).toContain('frame-src https://challenges.cloudflare.com');
   });
 
   it('allows the one inline script, the theme snippet, by the platform\'s THEME_INIT_CSP', () => {

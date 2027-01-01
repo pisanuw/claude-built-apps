@@ -284,11 +284,105 @@ test.describe('AI replies with your own key', () => {
     await expect(page.getByLabel('Reply 1', { exact: true })).toBeFocused();
     expect(calls).toHaveLength(1);
     await expect(page.getByText('Your Anthropic key is kept in this browser.')).toBeVisible();
-    // The nearest right case: "Keep my key" puts the focus on "Forget my key".
+    // The nearest right case: "Keep my key" moves the focus next to "Forget my key" (R2.3-2: onto the kept sentence).
     await page.getByRole('button', { name: 'Forget my key' }).click();
     await page.getByLabel('Your Anthropic API key').fill(TEST_KEY);
     await page.getByRole('button', { name: 'Keep my key' }).click();
+    await expect(page.getByText('Your Anthropic key is kept in this browser.')).toBeFocused();
+  });
+
+  test('R2.3-1: after a failed first use by keyboard, the focus is back on the press, and the next Tab stays in the panel', async ({ page }) => {
+    const calls = await standIn(page, (n) => (n == 1 ? apiError(401, 'authentication_error', 'invalid x-api-key') : apiError(529, 'overloaded_error', 'Overloaded')));
+    await open(page);
+    await yourTurn(page);
+    await page.getByLabel('Your Anthropic API key').fill(TEST_KEY);
+    await suggest(page).focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByText('Anthropic did not accept this key. Check it, or forget it and paste another.')).toBeVisible();
+    await expect(suggest(page)).toBeFocused();
+    // With the key kept first, a 529: the same.
+    await page.keyboard.press('Enter');
+    await expect(page.getByText('Anthropic could not answer just now. Try again in a moment.')).toBeVisible();
+    await expect(suggest(page)).toBeFocused();
+    expect(calls).toHaveLength(2);
+    // The next Tab does not start again from the top of the page.
+    await page.keyboard.press('Shift+Tab');
     await expect(page.getByRole('button', { name: 'Forget my key' })).toBeFocused();
+  });
+
+  test('R2.3-1: the nearest right case: typing in a message while waiting, a failure leaves the focus and the words there', async ({ page }) => {
+    let release: () => void = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    await standIn(page, async () => {
+      await held;
+      return apiError(529, 'overloaded_error', 'Overloaded');
+    });
+    await open(page);
+    await keepKey(page);
+    await yourTurn(page, 'Mine');
+    await suggest(page).click();
+    const mine = page.getByLabel('Message 7', { exact: true });
+    await mine.click();
+    await page.keyboard.press('End');
+    await page.keyboard.type(' more');
+    release();
+    await expect(page.getByText('Anthropic could not answer just now. Try again in a moment.')).toBeVisible();
+    await page.keyboard.type(' words');
+    await expect(mine).toHaveValue('Mine more words');
+    await expect(mine).toBeFocused();
+  });
+
+  test('R2.3-2: Enter twice, or Enter held, on "Keep my key" keeps the key; "Forget my key" is the next Tab stop and still forgets', async ({ page }) => {
+    await open(page);
+    const field = page.getByLabel('Your Anthropic API key');
+    const keep = page.getByRole('button', { name: 'Keep my key' });
+    const stored = () => page.evaluate(() => localStorage.getItem('hintwise.anthropicKey'));
+    // Enter twice.
+    await field.fill(TEST_KEY);
+    await keep.focus();
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Enter');
+    expect(await stored()).toBe(TEST_KEY);
+    await expect(page.getByText('Your Anthropic key is kept in this browser.')).toBeFocused();
+    // The nearest right case: the next Tab reaches "Forget my key", which forgets.
+    await page.keyboard.press('Tab');
+    await expect(page.getByRole('button', { name: 'Forget my key' })).toBeFocused();
+    await page.keyboard.press('Enter');
+    expect(await stored()).toBeNull();
+    await expect(field).toBeFocused();
+    // Enter held: a keydown, then two repeats.
+    await field.fill(TEST_KEY);
+    await keep.focus();
+    await page.keyboard.down('Enter');
+    await page.keyboard.down('Enter');
+    await page.keyboard.down('Enter');
+    await page.keyboard.up('Enter');
+    expect(await stored()).toBe(TEST_KEY);
+    // Space twice, the other key that presses a button.
+    await page.getByRole('button', { name: 'Forget my key' }).click();
+    await field.fill(TEST_KEY);
+    await keep.focus();
+    await page.keyboard.press('Space');
+    await page.keyboard.press('Space');
+    expect(await stored()).toBe(TEST_KEY);
+  });
+
+  test('AC-26: a build without VITE_FREE_REPLIES=on offers no free replies and asks neither /api/replies nor Cloudflare', async ({ page }) => {
+    const requests: string[] = [];
+    page.on('request', (r) => requests.push(r.url()));
+    await standIn(page, () => ({ json: replies('Fine.') }));
+    await open(page);
+    await expect(page.getByText('Free replies')).toHaveCount(0);
+    await expect(page.locator('.ai input[type="radio"]')).toHaveCount(0);
+    await expect(page.locator('#ai-sends')).toHaveText(SENDS);
+    await keepKey(page);
+    await yourTurn(page);
+    await suggest(page).click();
+    await expect(page.getByLabel('Reply 1', { exact: true })).toHaveValue('Fine.');
+    expect(requests.filter((u) => /\/api\/replies|challenges\.cloudflare\.com/.test(u))).toEqual([]);
+    const csp = (await page.request.get('/')).headers()['content-security-policy'];
+    expect(csp).not.toContain('cloudflare');
+    expect(csp).not.toContain('frame-src');
   });
 
   test('R2.1-6: an example loaded while waiting drops the request: no replies for the old chat', async ({ page }) => {
@@ -338,6 +432,13 @@ test.describe('AI replies with your own key', () => {
     ['an answer that cannot be read', { json: message('Sure! Here are three replies: one, two, three.') }, 'The answer could not be read. Try again.'],
     ['a declined request', { json: message('', 'refusal', []) }, 'Anthropic declined to write replies for this chat. Change the chat or the note and try again.'],
     ['any other failure', apiError(529, 'overloaded_error', 'Overloaded'), 'Anthropic could not answer just now. Try again in a moment.'],
+    // CR-6: failures that come back the same on every try do not promise a retry.
+    [
+      'a 404 (CR-6)',
+      apiError(404, 'not_found_error', 'model: claude-haiku-5-5'),
+      "This key cannot use the model Made-Up Chat asks for. The key's workspace may not allow it, or the model may have been retired.",
+    ],
+    ['a 400 that is not about credit (CR-6)', apiError(400, 'invalid_request_error', 'messages: too long'), 'Anthropic refused this request. Try a shorter chat or note, or check your key.'],
   ];
   for (const [name, answer, sentence] of failures) {
     test(`AC-24: ${name} has its own sentence, and the chat is unchanged`, async ({ page }) => {

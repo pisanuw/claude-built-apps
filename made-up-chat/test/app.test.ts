@@ -7,7 +7,7 @@ import type { Photo } from '../src/chat';
 import { pngChunks } from '../src/export';
 import { replyInput, type ReplyInput } from '../src/replies';
 import { SHARE_GRACE_MS, TEXT, defaultDeps, mount, type App, type AppDeps } from '../src/ui/app';
-import { AI_TEXT, WHY_TEXT } from '../src/ui/replies';
+import { AI_TEXT, WHY_TEXT, capText } from '../src/ui/replies';
 import { FakeContext, dataUrlOf, installPath2D, pngBytes } from './fake-canvas';
 
 const contexts = new WeakMap<HTMLCanvasElement, FakeContext>();
@@ -824,7 +824,8 @@ describe('AI replies (milestone 2)', () => {
     expect(keyField().value).toBe('');
     expect(shown(keyField())).toBe(false);
     expect(ai().textContent).toContain(AI_TEXT.keyKept);
-    expect(document.activeElement).toBe(h.button(AI_TEXT.forget));
+    // R2.3-2: the focus is on the kept line's sentence, not on "Forget my key".
+    expect(document.activeElement?.textContent).toBe(AI_TEXT.keyKept);
     h.button(AI_TEXT.forget).click();
     expect(localStorage.getItem('hintwise.anthropicKey')).toBeNull();
     expect(shown(keyField())).toBe(true);
@@ -903,7 +904,7 @@ describe('AI replies (milestone 2)', () => {
     yourTurn();
     const before = h.boxes().map((b) => b.value);
     const sentences = new Set<string>();
-    for (const why of ['key', 'limit', 'connection', 'unreadable', 'declined', 'other'] as const) {
+    for (const why of ['key', 'limit', 'model', 'refused', 'connection', 'unreadable', 'declined', 'other'] as const) {
       suggest().click();
       calls.at(-1)!.answer({ kind: 'failed', why });
       await settle();
@@ -912,7 +913,11 @@ describe('AI replies (milestone 2)', () => {
       expect(h.boxes().map((b) => b.value)).toEqual(before);
       expect(suggest().disabled).toBe(false);
     }
-    expect(sentences.size).toBe(6);
+    expect(sentences.size).toBe(8);
+    // CR-6: neither of the two new sentences promises a retry.
+    expect(WHY_TEXT.model).toBe("This key cannot use the model Made-Up Chat asks for. The key's workspace may not allow it, or the model may have been retired.");
+    expect(WHY_TEXT.refused).toBe('Anthropic refused this request. Try a shorter chat or note, or check your key.');
+    for (const s of [WHY_TEXT.model, WHY_TEXT.refused]) expect(s).not.toMatch(/in a moment/);
     suggest().click();
     calls.at(-1)!.answer({ kind: 'failed', why: 'cancelled' });
     await settle();
@@ -1230,12 +1235,21 @@ describe('AI replies (milestone 2)', () => {
     expect(document.activeElement).toBe(replyBoxes()[0]);
   });
 
-  it('R2.2-2: the nearest right case: "Keep my key" still puts the focus on "Forget my key"', async () => {
+  it('R2.3-2: "Keep my key" puts the focus on the kept sentence, which does nothing on Enter; "Forget my key" comes next and still forgets', async () => {
     withAsk();
     await h.app.fontsReady;
     type(keyField(), KEY);
     h.button(AI_TEXT.keepKey).click();
-    expect(document.activeElement).toBe(h.button(AI_TEXT.forget));
+    const line = document.activeElement as HTMLElement;
+    expect(line.tagName).toBe('P');
+    expect(line.textContent).toBe(AI_TEXT.keyKept);
+    expect(line.getAttribute('tabindex')).toBe('-1');
+    // The next control in the kept row is "Forget my key".
+    expect(line.nextElementSibling).toBe(h.button(AI_TEXT.forget));
+    key(line, 'Enter');
+    expect(localStorage.getItem('hintwise.anthropicKey')).toBe(KEY);
+    h.button(AI_TEXT.forget).click();
+    expect(localStorage.getItem('hintwise.anthropicKey')).toBeNull();
   });
 
   it('R2.2-3: the focus on "Cancel" or on "Try again" when the answer lands moves to Reply 1', async () => {
@@ -1254,6 +1268,177 @@ describe('AI replies (milestone 2)', () => {
     await settle();
     expect(document.activeElement).toBe(replyBoxes()[0]);
     expect(replyBoxes()[0].value).toBe('B');
+  });
+
+  it('R2.3-1: after a failure the focus goes back to the press, with or without a key kept first', async () => {
+    const { calls } = withAsk();
+    await h.app.fontsReady;
+    yourTurn();
+    // First use: the key typed, the press by keyboard; the disabled press gives the focus up (to body in a browser).
+    type(keyField(), KEY);
+    suggest().focus();
+    suggest().click();
+    (document.activeElement as HTMLElement).blur();
+    calls[0].answer({ kind: 'failed', why: 'key' });
+    await settle();
+    expect(aiStatus()).toBe(WHY_TEXT.key);
+    expect(document.activeElement).toBe(suggest());
+    // With the key kept first, and another failure.
+    suggest().click();
+    (document.activeElement as HTMLElement).blur();
+    calls[1].answer({ kind: 'failed', why: 'other' });
+    await settle();
+    expect(document.activeElement).toBe(suggest());
+  });
+
+  it('R2.3-1: the nearest right case: typing in a message while waiting, the failure leaves the focus and the words there', async () => {
+    const { calls } = withAsk();
+    await h.app.fontsReady;
+    localStorage.setItem('hintwise.anthropicKey', KEY);
+    yourTurn();
+    suggest().click();
+    const box = h.boxes()[2];
+    box.focus();
+    calls[0].answer({ kind: 'failed', why: 'connection' });
+    await settle();
+    expect(document.activeElement).toBe(box);
+    expect(aiStatus()).toBe(WHY_TEXT.connection);
+  });
+
+  it('R2.3-1: another form: when the chat no longer allows a press, the focus goes to the sentence', async () => {
+    const { calls } = withAsk();
+    await h.app.fontsReady;
+    localStorage.setItem('hintwise.anthropicKey', KEY);
+    yourTurn();
+    suggest().click();
+    // The last message becomes the other side's while waiting (its kind is changed in the state, as the editor does).
+    h.app.state.m.at(-1)!.kind = 'them';
+    (document.activeElement as HTMLElement).blur();
+    calls[0].answer({ kind: 'failed', why: 'other' });
+    await settle();
+    expect(suggest().disabled).toBe(true);
+    expect(document.activeElement).toBe(ai().querySelector('.ai-status'));
+    // A cancel is not a failure: the focus rule of "Cancel" stays (on the press).
+  });
+
+  it("Manager's observation 1: a key of quotes or spaces only asks for a key, not for a cleaner one", async () => {
+    const { calls } = withAsk();
+    await h.app.fontsReady;
+    yourTurn();
+    for (const typed of ["''", '“ ”', ' \u200b ']) {
+      type(keyField(), typed);
+      suggest().click();
+      expect(aiStatus()).toBe(AI_TEXT.needKey);
+    }
+    // The nearest case the old code got right: a character no key has, with quotes around it, is still refused as such.
+    type(keyField(), '"sk-ant-\u00e9"');
+    suggest().click();
+    expect(aiStatus()).toBe(AI_TEXT.badKey);
+    expect(calls).toHaveLength(0);
+  });
+
+  describe('free replies (milestone 3)', () => {
+    function withFree() {
+      const calls: { input: ReplyInput; signal: AbortSignal; box: HTMLElement; answer: (o: Outcome) => void }[] = [];
+      const askFree = vi.fn((input: ReplyInput, signal: AbortSignal, box: HTMLElement) => new Promise<Outcome>((answer) => calls.push({ input, signal, box, answer })));
+      const own: { key: string; answer: (o: Outcome) => void }[] = [];
+      const askReplies = vi.fn((key: string) => new Promise<Outcome>((answer) => own.push({ key, answer })));
+      h = setup({ askFree, askReplies, now: undefined } as Partial<AppDeps>);
+      return { calls, askFree, own, askReplies };
+    }
+    const radio = (label: string) => [...ai().querySelectorAll<HTMLInputElement>('input[type="radio"]')].find((r) => r.parentElement?.textContent == label)!;
+
+    it('AC-26: without the build switch, no free option, no check box and the AC-25 sentence alone', () => {
+      expect(ai().querySelector('input[type="radio"]')).toBeNull();
+      expect(ai().querySelector('.check')).toBeNull();
+      expect(ai().textContent).not.toContain(AI_TEXT.free);
+      expect(document.getElementById('ai-sends')!.textContent).toBe(AI_TEXT.sends);
+    });
+
+    it('AC-26: "Free replies" is offered and is the choice when no key is kept; a press asks for free replies with the chat as replyInput makes it', async () => {
+      const { calls, askReplies } = withFree();
+      await h.app.fontsReady;
+      expect(radio(AI_TEXT.free).checked).toBe(true);
+      expect(radio(AI_TEXT.ownKey).checked).toBe(false);
+      expect(ai().querySelector('fieldset legend')!.textContent).toBe(AI_TEXT.choice);
+      // The key's controls are not shown while free replies are chosen.
+      expect(shown(keyField())).toBe(false);
+      type(h.field(AI_TEXT.note) as HTMLInputElement, 'dry');
+      yourTurn();
+      suggest().focus();
+      suggest().click();
+      expect(calls).toHaveLength(1);
+      expect(calls[0].input).toEqual(replyInput(h.app.state, 'dry'));
+      expect(calls[0].box).toBe(ai().querySelector('.check'));
+      expect(askReplies).not.toHaveBeenCalled();
+      expect(aiStatus()).toBe(AI_TEXT.waiting);
+      calls[0].answer({ kind: 'replies', replies: ['Free one', 'Free two'] });
+      await settle();
+      expect(replyBoxes().map((b) => b.value)).toEqual(['Free one', 'Free two']);
+      expect(document.activeElement).toBe(replyBoxes()[0]);
+      // "Try again" asks again (the bot check gives it a token of its own: test/free.test.ts).
+      again().click();
+      expect(calls).toHaveLength(2);
+    });
+
+    it('AC-26: with a key kept, the own key is the choice; either can be chosen, and the own key path is as before', async () => {
+      localStorage.setItem('hintwise.anthropicKey', KEY);
+      const { calls, own } = withFree();
+      await h.app.fontsReady;
+      expect(radio(AI_TEXT.ownKey).checked).toBe(true);
+      expect(ai().textContent).toContain(AI_TEXT.keyKept);
+      yourTurn();
+      suggest().click();
+      expect(own.map((c) => c.key)).toEqual([KEY]);
+      own[0].answer({ kind: 'failed', why: 'other' });
+      await settle();
+      radio(AI_TEXT.free).checked = true;
+      radio(AI_TEXT.free).dispatchEvent(new Event('change'));
+      expect(shown(h.button(AI_TEXT.forget))).toBe(false);
+      expect(aiStatus()).toBe('');
+      suggest().click();
+      expect(calls).toHaveLength(1);
+      expect(own).toHaveLength(1);
+      // Back to the own key: its controls show again.
+      radio(AI_TEXT.ownKey).checked = true;
+      radio(AI_TEXT.ownKey).dispatchEvent(new Event('change'));
+      expect(shown(h.button(AI_TEXT.forget))).toBe(true);
+    });
+
+    it('AC-26 to AC-29 and S2-3: each free failure has its sentence, never the own key\'s, and the chat is unchanged', async () => {
+      const { calls } = withFree();
+      await h.app.fontsReady;
+      yourTurn();
+      const before = h.boxes().map((b) => b.value);
+      const cases: [Outcome & { kind: 'failed' }, string][] = [
+        [{ kind: 'failed', why: 'check' }, 'The check did not go through. Try again.'],
+        [{ kind: 'failed', why: 'off' }, 'Free replies are not switched on. You can use your own key.'],
+        [{ kind: 'failed', why: 'other' }, 'Anthropic could not answer just now. Try again in a moment.'],
+        [{ kind: 'failed', why: 'cap' }, 'The free replies are used up for now. You can use your own key.'],
+        [{ kind: 'failed', why: 'cap', resetsAt: '2030-01-01T00:00:00Z' }, capText('2030-01-01T00:00:00Z', new Date())],
+      ];
+      for (const [out, sentence] of cases) {
+        suggest().click();
+        calls.at(-1)!.answer(out);
+        await settle();
+        expect(aiStatus()).toBe(sentence);
+        expect(h.boxes().map((b) => b.value)).toEqual(before);
+        expect(suggest().disabled).toBe(false);
+      }
+      expect(capText('2030-01-01T00:00:00Z', new Date())).toMatch(/^The free replies are used up for now\. They start again on \w+day, 1 January at .+\. You can use your own key\.$/);
+    });
+
+    it('AC-30: with free replies offered, the note beside the press says where a free reply goes, what runs first and what is kept', async () => {
+      withFree();
+      await h.app.fontsReady;
+      const note = document.getElementById('ai-sends')!.textContent!;
+      expect(note.startsWith(AI_TEXT.sends)).toBe(true);
+      expect(note).toContain("through this app's server and the HintWise gateway to Anthropic");
+      expect(note).toContain('a Cloudflare check runs first');
+      expect(note).toContain('Neither this app nor the gateway stores the words');
+      expect(note).toContain('the gateway keeps the number of calls and what they cost');
+      expect(suggest().getAttribute('aria-describedby')).toBe('ai-sends');
+    });
   });
 
   it('the default dependencies keep the key in localStorage, ask with the own key and listen for other tabs', () => {

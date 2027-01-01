@@ -46,13 +46,20 @@ describe('the page', () => {
     expect(css).not.toMatch(/(^|\n)body\s*\{[^}]*display:\s*flex/);
   });
 
-  it('deploys to Netlify as made-up-chat, with no Supabase schema and no functions', () => {
+  it('deploys to Netlify as made-up-chat, with no Supabase schema and one function (milestone 3), switched off', () => {
     const y = readFileSync('deploy/target.yml', 'utf8');
+    const settings = y.replace(/#[^\n]*/g, '');
     expect(y).toMatch(/^provider: netlify$/m);
     expect(y).toMatch(/^\s+siteName: made-up-chat$/m);
     expect(y).toMatch(/^\s+customDomain: made-up-chat\.pisan\.me$/m);
     expect(y).not.toMatch(/^supabase:/m);
-    expect(y).toMatch(/^\s+functionsDir: ''$/m);
+    expect(y).toMatch(/^\s+functionsDir: netlify\/functions$/m);
+    // The app key only; the bot check's secret waits for the owner's answer to Q3 (D-48).
+    expect(settings).toMatch(/^envPassthrough:\n {2}- MADE_UP_CHAT_APP_KEY\n\n/m);
+    expect(settings).not.toContain('TURNSTILE_SECRET_KEY');
+    // AC-26: shipped switched off: no build switch in the file's settings.
+    expect(settings).not.toMatch(/VITE_FREE_REPLIES/);
+    expect(settings).not.toMatch(/^env:/m);
   });
 });
 
@@ -140,5 +147,19 @@ describe('R2.1-1: every promise that words stay on the device carries the condit
     }
     expect(meta('name', 'description')).toBe('Write both sides of a made-up chat and save it as a phone-screen picture. Free, no account; what you type stays on your device unless you ask for AI replies.');
     expect(meta('property', 'og:description')).toBe(meta('name', 'description'));
+  });
+});
+
+describe('the README on free replies (milestone 3)', () => {
+  const readme = readFileSync('README.md', 'utf8').replace(/\s+/g, ' ');
+  const server = readFileSync('src/server/replies.ts', 'utf8');
+
+  it('says they are not switched on, what runs first, where the words go and that they are not stored, as the code does it', () => {
+    expect(readme).toContain('are built but not switched on yet');
+    expect(readme).toContain('a Cloudflare check runs first');
+    expect(readme).toContain("through the HintWise gateway to Anthropic. Neither this app's server nor the gateway stores the words.");
+    // The function writes nothing to a log (test/server.test.ts checks it by running it too).
+    expect(server).not.toMatch(/console\./);
+    expect(readFileSync('netlify/functions/api.ts', 'utf8')).not.toMatch(/console\./);
   });
 });

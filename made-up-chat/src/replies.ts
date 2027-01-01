@@ -1,5 +1,6 @@
 // The prompt, its limits and the reader of the answer (SPEC section 6): one module, so that the own-key path
-// (milestone 2) and the free path's function (milestone 3) send the same words and read answers the same way. It
+// (milestone 2) and the free path's function (milestone 3, src/server/replies.ts) send the same words and read answers
+// the same way. It
 // counts and cuts by code points, so no emoji is split, and it leaves out the messages that have no text before it takes
 // the last 20.
 import type Anthropic from '@anthropic-ai/sdk';
@@ -66,7 +67,8 @@ export function replyInput(chat: Pick<Chat, 'skin' | 'm'>, note: string): ReplyI
   const messages = chat.m
     .filter((m) => spoken(m) && hasText(m))
     .slice(-LAST_MESSAGES)
-    .map((m) => ({ who: m.kind as Who, text: cutCodePoints(m.text, TEXT_MAX) }));
+    // Trimmed before the cut, so a long run of spaces cannot leave a blank message, which the function refuses (D-45).
+    .map((m) => ({ who: m.kind as Who, text: cutCodePoints(m.text.trim(), TEXT_MAX) }));
   return { look: chat.skin, note: cutCodePoints(note, NOTE_MAX), messages };
 }
 

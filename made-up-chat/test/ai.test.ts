@@ -85,7 +85,14 @@ describe('AC-24: each failure has its own kind, and a cancel is quiet', () => {
     ['429', () => apiError(429, 'rate_limit_error', 'slow down'), 'limit'],
     ['402', () => apiError(402, 'billing_error', 'pay'), 'limit'],
     ['400 credit', () => apiError(400, 'invalid_request_error', 'Your credit balance is too low to access the Anthropic API.'), 'limit'],
-    ['400 other', () => apiError(400, 'invalid_request_error', 'messages: field required'), 'other'],
+    // CR-6: a 404 and any other 4xx but 408 and 409 come back the same on every try.
+    ['404', () => apiError(404, 'not_found_error', 'model: claude-haiku-5-5'), 'model'],
+    ['400 other', () => apiError(400, 'invalid_request_error', 'messages: field required'), 'refused'],
+    ['413', () => apiError(413, 'request_too_large', 'Request exceeds the maximum allowed number of bytes.'), 'refused'],
+    ['422', () => apiError(422, 'invalid_request_error', 'unprocessable'), 'refused'],
+    // The nearest cases the old code got right: a retry may pass these.
+    ['408', () => apiError(408, 'timeout_error', 'timed out'), 'other'],
+    ['409', () => apiError(409, 'conflict_error', 'conflict'), 'other'],
     ['500', () => apiError(500, 'api_error', 'oops'), 'other'],
     ['529', () => apiError(529, 'overloaded_error', 'Overloaded'), 'other'],
     ['unreadable', () => json(200, message('Sure!')), 'unreadable'],
@@ -139,6 +146,10 @@ describe('AC-24: each failure has its own kind, and a cancel is quiet', () => {
     expect(classify(new Sdk.APIUserAbortError(), Sdk)).toBe('cancelled');
     expect(classify(new Sdk.APIConnectionTimeoutError(), Sdk)).toBe('connection');
     expect(classify(new Error('x'), Sdk)).toBe('other');
+    // CR-6 by status, for a class the library has no name for (another form of the same input).
+    expect(classify(new Sdk.APIError(418, undefined, 'teapot', undefined), Sdk)).toBe('refused');
+    expect(classify(new Sdk.APIError(404, undefined, 'gone', undefined), Sdk)).toBe('model');
+    expect(classify(new Sdk.APIError(599, undefined, 'odd', undefined), Sdk)).toBe('other');
     const aborted = new AbortController();
     aborted.abort();
     expect(classify(new Error('x'), Sdk, aborted.signal)).toBe('cancelled');

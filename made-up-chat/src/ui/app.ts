@@ -24,6 +24,7 @@ import {
   type Photo,
 } from '../chat';
 import { askOwnKey, browserStorage, isMemoryStorage, type Outcome } from '../ai';
+import { BotCheck, FREE_REPLIES_ON, askFree, turnstileLoader } from '../free';
 import { FILE_NAME, bufferOf, makePng, saveWay, type Device, type SaveWay } from '../export';
 import { browserPhotoDeps, decodePhoto } from '../photo';
 import { isApple } from '../render/common';
@@ -73,6 +74,18 @@ export interface AppDeps {
   askReplies(key: string, input: ReplyInput, signal: AbortSignal): Promise<Outcome>;
   /** Calls back when another tab changes localStorage. */
   onStorage(listener: () => void): void;
+  /** One free request (AC-26); only in a build with `VITE_FREE_REPLIES=on`. */
+  askFree?(input: ReplyInput, signal: AbortSignal, box: HTMLElement): Promise<Outcome>;
+}
+
+/** The free path for this page: one bot check, made in the panel's box on the first free press (AC-26). */
+export function freeReplies(doc: Document, doFetch?: typeof fetch): NonNullable<AppDeps['askFree']> {
+  const load = turnstileLoader(doc);
+  let check: BotCheck | null = null;
+  return (input, signal, box) => {
+    check ??= new BotCheck(box, load);
+    return askFree(input, signal, { check, ...(doFetch ? { fetch: doFetch } : {}) });
+  };
 }
 
 export interface App {
@@ -104,6 +117,8 @@ export function defaultDeps(win: Window): AppDeps {
     storage: browserStorage(win),
     askReplies: (key, input, signal) => askOwnKey(key, input, signal),
     onStorage: (listener) => win.addEventListener('storage', listener),
+    // AC-26: without the build switch there is no free path at all.
+    ...(FREE_REPLIES_ON ? { askFree: freeReplies(win.document) } : {}),
   };
 }
 
@@ -199,7 +214,7 @@ export function mount(root: HTMLElement, given: Partial<AppDeps> = {}): App {
         return true;
       },
     },
-    { storage: deps.storage, askReplies: deps.askReplies, onStorage: deps.onStorage, keyForVisitOnly: isMemoryStorage(deps.storage) },
+    { storage: deps.storage, askReplies: deps.askReplies, onStorage: deps.onStorage, keyForVisitOnly: isMemoryStorage(deps.storage), askFree: deps.askFree },
   );
   const editor = el(
     'section',
