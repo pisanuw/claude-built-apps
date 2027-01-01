@@ -4,7 +4,9 @@
  * data outside the shared project to forget the visitor, then deletes their
  * data in every app on it, then their sign-in, unless another app on the
  * shared sign-in service still uses it. It needs a sign-in from the last 15
- * minutes and the word DELETE typed out. A few apps it does not reach yet
+ * minutes and the word DELETE typed out. The page's one client follows
+ * whoever is signed in in this browser, another tab's sign-in too, so the
+ * request is only for the person the panel shows (expectedUserId). A few apps it does not reach yet
  * (UpvoteMe, PasteMD, YPai, Chess TD, MeetMe); the description says so
  * before deleting, and the messages name them after.
  *
@@ -29,6 +31,8 @@ export type DeleteResult =
 /** The function's own words for a deletion, the same as its DELETED (platform/src/account/delete-service.ts); used when it sends none. */
 export const DELETED_MESSAGE =
   'Your account is deleted, and so is your data in every HintWise app but UpvoteMe, PasteMD, YPai, Chess TD and MeetMe. If you used any of them, delete what you made there, or email support@hintwise.org.';
+/** The session is not the shown person's; the same as the function's SIGN_IN_CHANGED. */
+export const SIGN_IN_CHANGED = 'The sign-in in this browser changed. Nothing was deleted.';
 /** Shown on the signed-out panel after "Sign in again". */
 export const SIGN_IN_AGAIN = 'Sign in again, then open "Delete my account" within 15 minutes.';
 
@@ -45,22 +49,29 @@ export function toDeleteResult(httpStatus: number, data: unknown): DeleteResult 
   if (d.status === 'deleted') return { status: 'deleted', message: message || DELETED_MESSAGE };
   if (d.status === 'data-deleted') return { status: 'data-deleted', message: message || DELETED_MESSAGE };
   if (d.status === 'reauth') return { status: 'reauth', message: message || 'Sign in again, then delete your account.' };
+  if (d.status === 'session-changed') return { status: 'error', message: SIGN_IN_CHANGED };
   return { status: 'error', message: message || `The account service answered ${httpStatus}.` };
 }
 
 export interface DeleteOptions {
+  /** The id of the person the panel shows, as it was drawn: never looked up again at the press. */
+  expectedUserId: string;
   client?: AccountClient;
   env?: Record<string, unknown>;
   fetch?: typeof fetch;
 }
 
 /**
- * Asks the platform to delete the signed-in visitor's account. Never throws.
+ * Asks the platform to delete the account of `expectedUserId`, the person the
+ * panel shows. Never throws. Any other session deletes nothing: the check is
+ * on the session getSession() answered with, whose token is the one sent,
+ * because that call may refresh the token first and answer with the session
+ * of someone who signed in meanwhile. The function checks the id again.
  * After deleted, this browser's session is ended (the sign-in is gone, so
  * every other session is too). After data-deleted, every session of the
  * sign-in is ended (scope global), so a forgotten or stolen one stops too.
  */
-export async function deleteAccount(confirm: string, opts: DeleteOptions = {}): Promise<DeleteResult> {
+export async function deleteAccount(confirm: string, opts: DeleteOptions): Promise<DeleteResult> {
   const env = opts.env ?? import.meta.env;
   const e = supabaseEnv(env);
   const url = deleteAccountUrl(env);
@@ -69,12 +80,14 @@ export async function deleteAccount(confirm: string, opts: DeleteOptions = {}): 
   const { data } = await client.auth.getSession();
   const token = data.session?.access_token;
   if (!token) return { status: 'error', message: 'Sign in first.' };
+  // No id (a caller that is not type checked) deletes nothing either.
+  if (!opts.expectedUserId || data.session?.user?.id !== opts.expectedUserId) return { status: 'error', message: SIGN_IN_CHANGED };
   let res: Response;
   try {
     res = await (opts.fetch ?? fetch)(url, {
       method: 'POST',
       headers: { 'content-type': 'application/json', apikey: e.anonKey, authorization: `Bearer ${token}` },
-      body: JSON.stringify({ confirm }),
+      body: JSON.stringify({ confirm, expectedUserId: opts.expectedUserId }),
     });
   } catch {
     return { status: 'error', message: 'Could not reach the account service. Check your connection and try again.' };
@@ -98,7 +111,7 @@ export async function deleteAccount(confirm: string, opts: DeleteOptions = {}): 
  * is then off the page). After "Sign in again", onDone runs before the
  * sign-out. mountSignIn handles both (auth.ts, farewellFor).
  */
-export function deleteAccountControl(opts: DeleteOptions & { onDone?: (message: string) => void } = {}): HTMLElement {
+export function deleteAccountControl(opts: DeleteOptions & { onDone?: (message: string) => void }): HTMLElement {
   const box = document.createElement('details');
   box.className = 'hw-account-delete';
   const summary = document.createElement('summary');

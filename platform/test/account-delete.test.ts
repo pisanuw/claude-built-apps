@@ -8,6 +8,7 @@ import {
   MAX_BODY_BYTES,
   REAUTH,
   RECENT_SIGN_IN_MS,
+  SIGN_IN_CHANGED,
   SIGN_IN_KEPT,
   SIGN_IN_NOT_REMOVED,
   NOT_REACHED_NOTE,
@@ -299,6 +300,36 @@ describe('delete-account', () => {
     }
   });
 
+  it('refuses a token that is not the expected person\'s, and deletes and asks nothing', async () => {
+    const other = '1d9c6d0e-3a4b-4c5d-8e9f-0a1b2c3d4e5f';
+    // Only a body without the field is an older app copy's: null and '' are not.
+    for (const expectedUserId of [other, UID.slice(0, -1), '', null, 7, [UID]]) {
+      const { f, calls } = fakeFetch();
+      const logs: string[] = [];
+      const a = await answer(await handleDeleteAccount(req({ confirm: CONFIRM_WORD, expectedUserId }), deps(f, logs)));
+      expect(a).toEqual({ status: 409, body: { status: 'session-changed', message: SIGN_IN_CHANGED }, cors: APP });
+      expect(calls.map((c) => c.url)).toEqual([`${URL_}/auth/v1/user`]);
+      expect(logs).toEqual(['delete-account: session changed']);
+    }
+    // Said before "sign in again", which would be advice to the wrong person.
+    const old = jwt([{ method: 'otp', timestamp: Math.floor((NOW - RECENT_SIGN_IN_MS - 1000) / 1000) }]);
+    const a = await answer(await handleDeleteAccount(req({ confirm: CONFIRM_WORD, expectedUserId: other }, { token: old }), deps(fakeFetch().f)));
+    expect(a.body.status).toBe('session-changed');
+  });
+
+  it('deletes the expected person, with the same requests and answer as for a body without the field', async () => {
+    const run = async (body: unknown) => {
+      const { f, calls } = fakeFetch();
+      const logs: string[] = [];
+      const a = await answer(await handleDeleteAccount(req(body), deps(f, logs)));
+      return { a, logs, calls: calls.map((c) => ({ ...c, signal: null })) };
+    };
+    const named = await run({ confirm: CONFIRM_WORD, expectedUserId: UID });
+    expect(named.a.body).toEqual({ status: 'deleted', message: DELETED });
+    expect(named.calls).toHaveLength(4);
+    expect(named).toEqual(await run({ confirm: CONFIRM_WORD }));
+  });
+
   it('refuses a missing or dead session', async () => {
     let r = await answer(await handleDeleteAccount(req(undefined, { token: null }), deps(fakeFetch().f)));
     expect(r.status).toBe(401);
@@ -416,6 +447,7 @@ describe('the messages say no more than is done', () => {
     const here = path.dirname(fileURLToPath(import.meta.url));
     const template = fs.readFileSync(path.join(here, '..', 'templates', 'app', 'src', 'lib', 'account.ts'), 'utf8');
     expect(template).toContain(`export const DELETED_MESSAGE =\n  '${DELETED}';`);
+    expect(template).toContain(`export const SIGN_IN_CHANGED = '${SIGN_IN_CHANGED}';`);
     // Said before deleting, in the control's description, while the advice can still be followed.
     expect(template).toContain(`    '${NOT_REACHED_NOTE} ' +\n`);
   });

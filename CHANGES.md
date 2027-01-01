@@ -924,3 +924,5 @@ Format: `YYYY-MM-DD [type] description` (max 200 chars). Types: decision, plan, 
 2026-12-31 [code] cron-cartographer: a comment after a plain cron never replaces it, and several plain crons are refused; live only after a deploy/target.yml change
 
 2027-01-01 [code] link previews (og and twitter tags, og.png) for sorting-network-golf (#179), share-a-deck (#180) and nobody-said-that (#181, with the DELETE box kept inside the panel at 320 px)
+2026-12-31 [code] platform: "Delete my account" names the person the panel shows (`expectedUserId`): the template sends nothing when the session getSession() answers with is someone else's, and delete-account refuses a token that is not that person's (409 `session-changed`); a request without the field is answered as before. Needs `deploy-function delete-account`, then the apps' copies of account.ts and auth.ts.
+2026-12-31 [code] share-a-deck, term-puzzle-season: account.ts and auth.ts follow the platform template, so "Delete my account" only deletes the person the panel shows; share-a-deck's My data page passes that person's id too. Not deployed by this change (no target.yml changed).

@@ -78,9 +78,10 @@ export interface AppDeps {
   decksFor?: (p: Person) => DeckRepository | null;
   /**
    * "Delete my account" for the My data page (AC-70); the sign-in panel's control on the live site. `onDone` gets the
-   * farewell, which My data shows after the sign-out has drawn it again (R5a.1-5).
+   * farewell, which My data shows after the sign-out has drawn it again (R5a.1-5). `personId` is the person the page was
+   * drawn for: nobody else is deleted, whoever is signed in by then.
    */
-  accountControl?: ((onDone: (message: string) => void) => HTMLElement | null) | null;
+  accountControl?: ((onDone: (message: string) => void, personId: string) => HTMLElement | null) | null;
   /** Saves a file (My data's download, AC-70). */
   download?: (name: string, text: string) => void;
   /** The clipboard for "Copy link". */
@@ -535,6 +536,7 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
       node = screen.node;
     } else if (r.name === 'data') {
       const control = deps.accountControl;
+      const shown = person;
       // The farewell is for the signed-out page (R5a.1-5). "Sign in again" says it before its sign-out, so it waits for
       // the sign-out's draw (R5a.2-3); after a deletion the sign-out has come first, so it is drawn at once.
       const onDone = (message: string) => {
@@ -542,7 +544,7 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
         handOver = { hash: here, person: null, note: message };
         if (!person) draw(false);
       };
-      screen = dataScreen({ doc, repo: decks, signIn: focusSignIn, download: deps.download ?? ((name, text) => downloadText(win, name, text)), accountControl: control ? () => control(onDone) : null, note: take(here)?.note ?? null });
+      screen = dataScreen({ doc, repo: decks, signIn: focusSignIn, download: deps.download ?? ((name, text) => downloadText(win, name, text)), accountControl: control && shown ? () => control(onDone, shown.id) : null, note: take(here)?.note ?? null });
       node = screen.node;
     } else if (r.name === 'edit' && r.id === 'new') {
       screen = editorScreen({ doc, go, drafts, note: take(here)?.note ?? null, notice: noticeHere(), actions: deps.deckActions ?? editorActions(null), resume: person ? drafts.pending() : null, clipboard: clipboard() });

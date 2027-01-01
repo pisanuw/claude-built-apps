@@ -7,7 +7,7 @@
  * e2e/m5.spec.ts runs the same flows in Chromium against a real Postgres.
  */
 import fs from 'node:fs';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DRAFT_KEY, type Draft } from '../src/core/deck';
 import { DECK_LIMIT_SENTENCE } from '../src/core/limits';
 import { HIDDEN_WORDS } from '../src/core/messages';
@@ -17,7 +17,7 @@ import { DRAFT_BY_KEY, PENDING_KEY } from '../src/lib/draft-store';
 import { memoryStorage, type Allowance } from '../src/lib/llm';
 import type { MakeMode, MakerCalls } from '../src/lib/maker';
 import { DeckRefusal, MemoryWorld, type DeckInput, type DeckRepository } from '../src/lib/repository';
-import { DELETED_MESSAGE } from '../src/lib/account';
+import { DELETED_MESSAGE, SIGN_IN_CHANGED, deleteAccountControl, type AccountClient } from '../src/lib/account';
 import { mountApp, type App, type AppDeps, type Person } from '../src/ui/app';
 
 const HTML = fs.readFileSync('index.html', 'utf8');
@@ -1150,6 +1150,34 @@ describe('round 1 fixes: the smaller ones', () => {
     expect(text()).not.toContain('are deleted');
   });
 
+  it('"Delete my account" on My data deletes nobody when the session is no longer the shown person\'s', async () => {
+    world.addPerson(A, true);
+    let session = A;
+    const sent: unknown[] = [];
+    const client = { auth: { getSession: async () => ({ data: { session: { access_token: `${session}-token`, user: { id: session } } }, error: null }), signOut: async () => ({ error: null }) } } as unknown as AccountClient;
+    const env = { VITE_SUPABASE_URL: 'https://auth.hintwise.org', VITE_SUPABASE_ANON_KEY: 'anon' };
+    const send = (async (_url: string, init: RequestInit) => (sent.push(JSON.parse(String(init.body))), new Response(JSON.stringify({ status: 'error', message: 'Not now.' }), { status: 500 }))) as unknown as typeof fetch;
+    start({ accountControl: (onDone, personId) => deleteAccountControl({ client, env, fetch: send, expectedUserId: personId, onDone }) });
+    signIn(A);
+    visit('#/data');
+    const box = main().querySelector('.hw-account-delete')!;
+    const word = box.querySelector('input')!;
+    word.value = 'DELETE';
+    word.dispatchEvent(new Event('input'));
+    const pressDelete = () => box.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    const said = () => box.querySelector('[role="status"]')!.textContent;
+    // Another tab signed B in; this page was not told.
+    session = B;
+    pressDelete();
+    await vi.waitFor(() => expect(said()).toBe(SIGN_IN_CHANGED));
+    expect(sent).toEqual([]);
+    // The same press with A's own session goes out, for A.
+    session = A;
+    pressDelete();
+    await vi.waitFor(() => expect(said()).toBe('Not now.'));
+    expect(sent).toEqual([{ confirm: 'DELETE', expectedUserId: A }]);
+  });
+
   it('R5a.1-6: until the library says who is signed in, the person’s screens say they are checking, not "Sign in"', async () => {
     world.addPerson(A, true);
     await world.repository(A).create(input({ title: 'Mine', topic: '', cards: words(6), source: 'typed' }));
@@ -1613,9 +1641,9 @@ describe('round 2 fixes: the smaller ones (R5a.2-3 to R5a.2-5)', () => {
     expect(world.decks.get(d.id)!.topic).toBe('The solar system');
   });
 
-  it('R5a.2-5 (d): main.ts hands "Delete my account" its onDone', () => {
+  it('R5a.2-5 (d): main.ts hands "Delete my account" its onDone and the shown person', () => {
     const src = fs.readFileSync('src/main.ts', 'utf8').replace(/\s+/g, ' ');
-    expect(src).toMatch(/accountControl: live \? \(onDone\) => deleteAccountControl\(\{ client: getSupabase\(\), onDone \}\)/);
+    expect(src).toMatch(/accountControl: live \? \(onDone, personId\) => deleteAccountControl\(\{ client: getSupabase\(\), expectedUserId: personId, onDone \}\)/);
   });
 
   it('R5a.2-5 (e): deck_shared is counted once for each share that worked, and never for a refused one', async () => {

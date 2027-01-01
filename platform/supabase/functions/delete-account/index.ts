@@ -1,7 +1,8 @@
 /**
  * HintWise self-service account deletion ("Delete my account"). A signed-in
- * person on a deployed app page sends POST { confirm: "DELETE" } with their
- * session token; the function asks every outside app (src/account/
+ * person on a deployed app page sends POST { confirm: "DELETE",
+ * expectedUserId } with their session token (a token of anyone but
+ * expectedUserId is refused, when it is sent); the function asks every outside app (src/account/
  * outside-apps.ts) to forget them with that token, and only when all are
  * done deletes their rows in platform and every app_% schema and then their
  * sign-in, unless another app on the shared project still uses it
