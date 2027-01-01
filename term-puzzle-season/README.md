@@ -104,8 +104,10 @@ so that leaving never resets the limit on guessing; the page says until when.
 
 ## Delete your account
 
-Signed in, open your name at the top right and choose "Delete my account". That deletes your account and your data
-in every HintWise app. If you run a group, the group and every player's progress in it are deleted too.
+Signed in, open your name at the top right and choose "Delete my account". That deletes your account, and your data
+in every HintWise app but UpvoteMe, PasteMD, YPai, Chess TD and MeetMe. It does not reach those five: if you used any
+of them, delete what you made there, or email support@hintwise.org. If you run a group, the group and every player's
+progress in it are deleted too.
 
 ## One honest limit
 

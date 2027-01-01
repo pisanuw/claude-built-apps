@@ -199,6 +199,26 @@ describe('AC-57: the built site, the source and the README', () => {
     for (const f of ['google-g-light.svg', 'auth.ts', 'signin-styles.ts']) expect(fs.readFileSync(`src/lib/${f}`, 'utf8'), f).toBe(fs.readFileSync(`../platform/templates/app/src/lib/${f}`, 'utf8'));
   });
 
+  it.skipIf(!MONOREPO)("src/lib/account.ts is the template's, byte for byte (the platform's words for what a deletion does not reach)", () => {
+    expect(fs.readFileSync('src/lib/account.ts', 'utf8')).toBe(fs.readFileSync('../platform/templates/app/src/lib/account.ts', 'utf8'));
+  });
+
+  it('no sentence of the app or its README says a deletion reaches every HintWise app without naming the five it does not reach', () => {
+    const texts = [...sourceFiles('src').filter((f) => /\.(ts|md|txt|json)$/.test(f)), 'README.md'];
+    const claimed: string[] = [];
+    for (const f of texts) {
+      for (const m of fs.readFileSync(f, 'utf8').replace(/\s+/g, ' ').matchAll(/every HintWise app(.{0,60})/g)) {
+        claimed.push(f);
+        expect(m[1], f).toMatch(/^,? but UpvoteMe, PasteMD, YPai, Chess TD and MeetMe/);
+      }
+    }
+    // The scan reads the three places that make the claim: the panel's words, the privacy page and the README.
+    expect(claimed).toEqual(expect.arrayContaining(['src/lib/account.ts', 'src/core/messages.ts', 'README.md']));
+    const rest = 'It does not reach those five: if you used any of them, delete what you made there, or email support@hintwise.org.';
+    expect(PRIVACY.flatMap((s) => s.lines).join(' ')).toContain(rest);
+    expect(readme.replace(/\s+/g, ' ')).toContain(rest);
+  });
+
   it('the dark theme gives the Google button Google\'s Dark values, the light theme its Light values, in the token blocks', () => {
     const css = fs.readFileSync('src/styles.css', 'utf8');
     const block = (re: RegExp) => Object.fromEntries([...(css.match(re)?.[1] ?? '').matchAll(/--(g-[a-z]+):\s*([^;]+);/g)].map((m) => [m[1], m[2].trim().toLowerCase()]));
