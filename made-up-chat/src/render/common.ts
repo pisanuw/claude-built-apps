@@ -179,8 +179,20 @@ export const words = (s: string): string[] => s.match(/\S*\s|\S+$/g) ?? [];
  * graphemes as fit on a line, not the whole rest of the word, and a long word costs time in proportion to its length
  * (R1.3-1: re-segmenting the rest at every cut made the largest chat four times slower).
  */
+let segmenter: Intl.Segmenter | null = null;
+let segmenterOf: typeof Intl.Segmenter | null = null;
+/** One segmenter for every cut (it keeps no state between texts), made on first use: src/support.ts checks that the
+ * browser has one before the app starts, so none is made at load. A new one is made if `Intl.Segmenter` is replaced. */
+function sharedSegmenter(): Intl.Segmenter {
+  if (!segmenter || segmenterOf !== Intl.Segmenter) {
+    segmenterOf = Intl.Segmenter;
+    segmenter = new Intl.Segmenter();
+  }
+  return segmenter;
+}
+
 export function cutPoint(gr: readonly string[], fits: (n: number) => boolean): number {
-  const it = new Intl.Segmenter().segment(gr.join(''))[Symbol.iterator]();
+  const it = sharedSegmenter().segment(gr.join(''))[Symbol.iterator]();
   const bounds = [0];
   let at = 0;
   let done = false;

@@ -2,7 +2,8 @@
  * The page's Content-Security-Policy (AC-25), built from the file it must allow so it cannot drift from it. The build
  * writes it to `dist/_headers` (vite.config.ts, `headersPlugin`), which Netlify serves on every path; the deploy adds
  * its baseline headers after the app's own (scripts/site-headers.mjs in the monorepo), and keeps this policy.
- * test/csp.test.ts checks every directive, and e2e/csp.spec.ts serves `dist` with the built file applied. It allows:
+ * test/csp.test.ts checks every directive, and the steps of e2e/replies.spec.ts ("AC-25: the content security policy") run
+ * `dist` served with the built file applied (scripts/serve.mjs). It allows:
  * - the theme's inline head script in index.html, by hash (the platform's THEME_INIT_CSP);
  * - the deploy's footer style (FOOTER_STYLE_CSP of the monorepo's scripts/site-footer.mjs, kept here as a constant so
  *   the app builds without the monorepo; the test compares them inside it);

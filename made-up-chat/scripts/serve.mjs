@@ -52,7 +52,14 @@ export function serve(dir, port) {
   const blocks = existsSync(headersPath) ? parseHeaders(readFileSync(headersPath, 'utf8')) : [];
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://localhost');
-    let pathname = decodeURIComponent(url.pathname);
+    let pathname;
+    try {
+      pathname = decodeURIComponent(url.pathname);
+    } catch {
+      res.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' });
+      res.end('Bad path');
+      return;
+    }
     if (pathname.endsWith('/')) pathname += 'index.html';
     const file = path.join(root, pathname);
     const ok = (req.method === 'GET' || req.method === 'HEAD') && file.startsWith(root + path.sep) && pathname !== '/_headers' && existsSync(file) && statSync(file).isFile();
