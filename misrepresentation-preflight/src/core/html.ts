@@ -150,13 +150,14 @@ export function firstInside(root: HTMLElement, elements: HTMLElement[], selector
   return found;
 }
 
-/** More text than any label, price or name on a page has. */
-const MAX_LABEL = 5_000;
-
 /**
- * An element's text (its .text), or the start of it when it is longer than a
- * label can be.
+ * How much of an element's text is read for a label, price or name. White space
+ * and inline scripts in the element count, so a real price can have thousands
+ * of characters before or after it (we measured up to 8,565 in all).
  */
+const MAX_LABEL = 50_000;
+
+/** An element's text (its .text), or the start of it when it is longer than MAX_LABEL. */
 export function labelText(el: HTMLElement): string {
   let text = '';
   const todo: Node[] = [el];

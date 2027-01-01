@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { TextNode } from 'node-html-parser';
+import { describe, expect, it, vi } from 'vitest';
 import { blockedReason, extractFacts } from '../src/core/extract';
 import { firstInside, inOneTag, labelText, readPage } from '../src/core/html';
 import { addressesIn, cleanEmail, findAddresses, findEmails, findNames, nameFromCopyright } from '../src/core/identity';
@@ -35,12 +36,35 @@ describe('what the readers find', () => {
   });
 
   it('the text of a label, or its start when it is longer than a label can be', () => {
-    const { root } = readPage('<a>One &amp; two<br><b>three</b><script>4 &amp; 5</script></a><button>' + 'word '.repeat(5000) + '</button>');
+    const { root } = readPage('<a>One &amp; two<br><b>three</b><script>4 &amp; 5</script></a><button>' + 'word '.repeat(20_000) + '</button>');
     const [a] = root.querySelectorAll('a');
     expect(labelText(a)).toBe('One & two\nthree4 &amp; 5');
     expect(labelText(a)).toBe(a.text);
     const [button] = root.querySelectorAll('button');
-    expect(labelText(button)).toBe(button.text.slice(0, 5000));
+    expect(labelText(button)).toBe(button.text.slice(0, 50_000));
+  });
+
+  it.each([
+    ['white space', ' '.repeat(45_000)],
+    ['an inline script', `<script>${'a = b; '.repeat(6_000)}</script>`],
+  ])('a price after %s, and a button and a link after white space', (_name, before) => {
+    const space = ' '.repeat(45_000);
+    const f = extractFacts(
+      `<p class="price">${before}$79.00</p><div class="related"><span class="price">$5.00</span></div><button>${space}Add to cart</button><a href="/returns">${space}Returns policy</a>`,
+      'https://shop.com/products/oak',
+      200,
+    );
+    expect(f.offers).toEqual([{ source: 'page text', price: 79, currency: 'USD', availability: 'in stock' }]);
+    expect(f.links).toEqual([{ url: 'https://shop.com/returns', text: 'Returns policy' }]);
+  });
+
+  it('the text of an element that several price selectors match once', () => {
+    const text = vi.spyOn(TextNode.prototype, 'text', 'get');
+    const { root } = readPage('<div class="price product-price product__price">Ask us</div><div class="price">$5</div>');
+    text.mockClear();
+    expect(readProducts(root, []).offers).toMatchObject([{ price: 5 }]);
+    expect(text).toHaveBeenCalledTimes(2);
+    text.mockRestore();
   });
 
   it('an address with a percent sign that starts no escape', () => {

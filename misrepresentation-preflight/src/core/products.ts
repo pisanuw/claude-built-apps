@@ -139,15 +139,19 @@ const PRICE_SELECTORS = [
 /** What a shopper sees: the first price on the page and the cart button's wording. */
 function visibleOffer(root: HTMLElement): Offer | null {
   let price: { amount: number; currency?: string } | null = null;
+  // One element can match several selectors: its text is read once.
+  const noPrice = new Set<HTMLElement>();
   for (const sel of PRICE_SELECTORS) {
     for (const el of root.querySelectorAll(sel)) {
       if (el.closest('[itemtype*="schema.org/Product"]') && sel === '.price') continue;
+      if (noPrice.has(el)) continue;
       const text = labelText(el);
       const p = /\d/.test(text) ? parsePrice(text) : null;
       if (p && /[$€£¥]|\b[A-Z]{3}\b/.test(text)) {
         price = p;
         break;
       }
+      noPrice.add(el);
     }
     if (price) break;
   }
