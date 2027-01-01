@@ -10,6 +10,7 @@ import { APP_NAMES, downloadCandidates } from '../core/links';
 import { sampleEmail, sampleFileUrl } from '../core/sample';
 import type { SeedOrigin } from '../core/seedwhere';
 import type { DeliveryAppId, EmailAnalysis, FoundLink, LinkResult, Placement } from '../core/types';
+import { isMoved, SESSION_MOVED, SessionMoved, shopMade } from '../lib/person-client';
 import { newId } from '../lib/repository';
 import { byNewest, HISTORY_LIMIT, type CheckRow, type ShopRow, type Stores } from '../store/stores';
 import { clear, h, when } from './dom';
@@ -25,7 +26,8 @@ import { mountShopify } from './shopify';
 export interface AppDeps {
   /** Stores for the current sign-in state. */
   stores: Stores;
-  checkLink: (url: string) => Promise<LinkResult>;
+  /** Tests a link; `token` is the session token of the person the check is for, or null signed out. */
+  checkLink: (url: string, token: () => Promise<string | null>) => Promise<LinkResult>;
   /** Hashes an orders export (tests pass a fake; the page uses Web Crypto). */
   digest?: (data: ArrayBuffer) => Promise<ArrayBuffer>;
   /** Offers a file to the visitor (tests capture it). */
@@ -37,7 +39,8 @@ export interface AppDeps {
   now?: () => Date;
   /** The seed inbox check (absent in previews: the card then offers the sample only). */
   seed?: {
-    token: () => Promise<string | null>;
+    /** The token when the stores bring none of their own (tests). */
+    token?: () => Promise<string | null>;
     check: (req: SeedRequest, token: string) => Promise<SeedResponse>;
     keepAvailable: () => Promise<boolean>;
   };
@@ -68,6 +71,12 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { refresh: () => Pro
   let shop: ShopRow | null = null;
   let current: Current | null = null;
   let busy = false;
+  /** The shop's own loading: a new shop is made only once it is known that there is none. */
+  let shopLoaded: Promise<void> = Promise.resolve();
+  /** The person has chosen in the delivery app list since the shop was last shown there. */
+  let appPicked = false;
+  /** The token of the person `at` is for. */
+  const tokenOf = async (at: Stores): Promise<string | null> => (at.token ?? deps.seed?.token)?.() ?? null;
 
   const status = h('p', { class: 'status', role: 'status', 'aria-live': 'polite', id: 'check-status' });
   const say = (text: string) => {
@@ -116,39 +125,33 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { refresh: () => Pro
   const seedCard = mountSeed({
     stores: () => stores,
     shop: () => shop,
-    ensureShop: () => ensureShop(),
-    token: deps.seed?.token ?? (async () => null),
+    ensureShop,
+    token: tokenOf,
     check: deps.seed?.check ?? (async () => ({ found: false, kept: false, saved: false })),
     keepAvailable: deps.seed?.keepAvailable ?? (async () => false),
-    runEmail: async (raw, placement, seed) => {
-      // A check already running (its link test) would make run() drop this one: wait for it (code review).
-      while (busy) await new Promise((r) => setTimeout(r, 50));
-      return run(raw, { placement, seed });
-    },
+    runEmail: runWhenFree,
     runSample: () => runSampleEmail({ placement: 'promotions', seed: { where: 'promotions', receivedAt: '' } }),
     suggestSender: () => current?.analysis.from.address ?? '',
     onChange: async () => {
+      const at = stores;
       await shopifyCard.refresh();
-      await scheduleCard.refresh();
+      if (stores === at) await scheduleCard.refresh();
     },
   });
-  const orders = mountOrders({ stores: () => stores, ensureShop: () => ensureShop(), shop: () => shop, now, digest: deps.digest, download: deps.download });
+  const orders = mountOrders({ stores: () => stores, ensureShop, shop: () => shop, now, digest: deps.digest, download: deps.download });
   const shopifyCard = mountShopify({
     stores: () => stores,
     shop: () => shop,
-    ensureShop: () => ensureShop(),
-    token: deps.seed?.token ?? (async () => null),
+    ensureShop,
+    token: tokenOf,
     client: deps.shopify ?? null,
     seedCheck: deps.seed?.check ?? (async () => ({ found: false, kept: false, saved: false })),
-    runEmail: async (raw, placement, seed) => {
-      while (busy) await new Promise((r) => setTimeout(r, 50));
-      return run(raw, { placement, seed });
+    runEmail: runWhenFree,
+    runSample: async (at) => {
+      while (busy && stores === at) await new Promise((r) => setTimeout(r, 50));
+      return stores === at ? runSampleEmail({ placement: 'promotions', seed: { where: 'promotions', receivedAt: '' } }) : null;
     },
-    runSample: async () => {
-      while (busy) await new Promise((r) => setTimeout(r, 50));
-      return runSampleEmail({ placement: 'promotions', seed: { where: 'promotions', receivedAt: '' } });
-    },
-    scanOrders: (imp, label) => orders.runImport(imp, label),
+    scanOrders: (imp, label, at) => orders.runImport(imp, label, at),
     seedChanged: () => seedCard.refresh(),
     chosenChanged: () => scheduleCard.refresh(),
     now,
@@ -157,7 +160,7 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { refresh: () => Pro
   const scheduleCard = mountSchedule({
     stores: () => stores,
     shop: () => shop,
-    token: deps.seed?.token ?? (async () => null),
+    token: tokenOf,
     client: deps.shopify ?? null,
     chosen: () => shopifyCard.chosen(),
     now,
@@ -226,6 +229,7 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { refresh: () => Pro
 
   function renderShop(): void {
     shopName.value = shop?.name ?? '';
+    appPicked = false;
     appSelect.value = shop?.delivery_app && APP_IDS.includes(shop.delivery_app as DeliveryAppId) ? shop.delivery_app : 'unknown';
     const b = shop?.baseline;
     baselineLine.textContent = b
@@ -234,19 +238,38 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { refresh: () => Pro
     saveNote.textContent = stores.saved ? 'Saved to your account.' : 'Sign in to keep your shop and its history. Signed out, nothing leaves this page.';
   }
 
-  async function ensureShop(): Promise<ShopRow> {
+  /**
+   * The shop of the person `at` is for, made now when there is none (`onMade` then gets it). Refused once the page
+   * shows someone else: `shop` is then theirs.
+   */
+  async function ensureShop(at: Stores, onMade?: (s: ShopRow) => void): Promise<ShopRow> {
+    if (stores === at && shop) return shop;
+    const typed = { name: shopName.value.trim() || 'My shop', delivery_app: appSelect.value };
+    if (stores === at) await shopLoaded;
+    if (stores !== at) throw new SessionMoved();
     if (shop) return shop;
-    const row: ShopRow = { id: newId(), name: shopName.value.trim() || 'My shop', delivery_app: appSelect.value, baseline: null, created_at: now().toISOString() };
-    shop = await stores.shops.put(row);
+    const made = await at.shops.put({ id: newId(), ...typed, baseline: null, created_at: now().toISOString() });
+    if (stores !== at) throw new SessionMoved();
+    shop = made;
     renderShop();
-    return shop;
+    onMade?.(made);
+    return made;
   }
 
-  async function renderHistory(): Promise<void> {
+  async function renderHistory(at: Stores): Promise<void> {
     clear(history);
-    const rows = shop ? await stores.checks.summaries(shop.id) : [];
+    let rows: Awaited<ReturnType<Stores['checks']['summaries']>>;
+    try {
+      rows = shop ? await at.checks.summaries(shop.id) : [];
+    } catch (e) {
+      if (stores !== at) return;
+      if (!isMoved(e)) throw e;
+      history.append(h('p', { class: 'empty' }, `Could not load your history. ${SESSION_MOVED}`));
+      return;
+    }
+    if (stores !== at) return;
     if (!rows.length) {
-      history.append(h('p', { class: 'empty' }, stores.saved ? 'No checks yet. Your checks will be listed here.' : 'Checks made while signed out are listed here until you leave the page.'));
+      history.append(h('p', { class: 'empty' }, at.saved ? 'No checks yet. Your checks will be listed here.' : 'Checks made while signed out are listed here until you leave the page.'));
       return;
     }
     const list = h('ul', { class: 'history-list' });
@@ -257,11 +280,12 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { refresh: () => Pro
         void (async () => {
           let full: CheckRow | undefined;
           try {
-            full = await stores.checks.get(c.id);
+            full = await at.checks.get(c.id);
           } catch (e) {
-            say(`Could not open the check: ${(e as Error).message}`);
+            if (stores === at) say(`Could not open the check: ${(e as Error).message}`);
             return;
           }
+          if (stores !== at) return;
           if (!full) {
             say('That check is no longer saved.');
             return;
@@ -275,13 +299,16 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { refresh: () => Pro
       del.addEventListener('click', () => {
         void (async () => {
           try {
-            await stores.checks.remove(c.id);
+            await at.checks.remove(c.id);
+            if (stores !== at) return;
             if (current?.savedId === c.id) current.savedId = null;
             say('Check deleted.');
           } catch (e) {
+            if (stores !== at) return;
             say(`Could not delete: ${(e as Error).message}`);
+            if (isMoved(e)) return;
           }
-          await renderHistory();
+          await renderHistory(at);
         })();
       });
       list.append(
@@ -300,68 +327,86 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { refresh: () => Pro
     if (rows.length >= HISTORY_LIMIT) history.append(h('p', { class: 'hint' }, `Showing the latest ${HISTORY_LIMIT} checks.`));
   }
 
-  async function load(): Promise<void> {
-    sayShop('');
+  async function loadShop(at: Stores): Promise<void> {
     try {
-      const shops = byNewest(await stores.shops.list());
+      const shops = byNewest(await at.shops.list());
+      if (stores !== at) return;
       shop = shops[shops.length - 1] ?? null; // the oldest: the first shop made
     } catch (e) {
+      if (stores !== at) return;
       shop = null;
       sayShop(`Could not load your shop: ${(e as Error).message}`);
     }
     renderShop();
-    try {
-      await renderHistory();
-    } catch (e) {
-      say(`Could not load your history: ${(e as Error).message}`);
-    }
-    await seedCard.refresh();
-    await shopifyCard.refresh();
-    await scheduleCard.refresh();
-    await orders.refresh();
   }
 
-  /** Re-evaluates the current check (after a new link test or a new baseline) and shows it. */
-  async function show(save: boolean): Promise<void> {
-    if (!current) return;
-    const input = { analysis: current.analysis, placement: current.placement, link: current.link, linkSkipped: current.linkSkipped, baseline: shop?.baseline ?? null, seed: current.seed };
+  async function load(): Promise<void> {
+    const at = stores;
+    sayShop('');
+    shopLoaded = loadShop(at);
+    await shopLoaded;
+    if (stores !== at) return;
+    try {
+      await renderHistory(at);
+    } catch (e) {
+      if (stores === at) say(`Could not load your history: ${(e as Error).message}`);
+    }
+    for (const card of [seedCard, shopifyCard, scheduleCard, orders]) {
+      if (stores !== at) return;
+      await card.refresh();
+    }
+  }
+
+  /**
+   * Re-evaluates the check `mine` (after a new link test or a new baseline), shows it, and saves it when `save`.
+   * `unsaved` opens the sentence that tells why it was not saved.
+   */
+  async function show(at: Stores, mine: Current, save: boolean, unsaved = 'Checked, but not saved'): Promise<void> {
+    // The shop's baseline is part of the answer.
+    await shopLoaded;
+    if (stores !== at || current !== mine) return;
+    const input = { analysis: mine.analysis, placement: mine.placement, link: mine.link, linkSkipped: mine.linkSkipped, baseline: shop?.baseline ?? null, seed: mine.seed };
     const findings = evaluate(input);
     const verdict = verdictOf(findings);
     const report = toReport(input, findings);
     clear(result);
     result.append(renderReport(report, { verdict }));
     const extra = h('div', { class: 'after' });
-    const good = current.link ? baselineFrom(current.link, now()) : null;
+    const good = mine.link ? baselineFrom(mine.link, now()) : null;
     if (good && (!shop?.baseline || shop.baseline.sha256 !== good.sha256)) {
       const b = h('button', { type: 'button', id: 'set-baseline' }, shop?.baseline ? 'Save this file as the new baseline' : 'Save this file as the baseline');
-      b.addEventListener('click', () => void setBaseline());
+      b.addEventListener('click', () => void setBaseline(at, mine));
       extra.append(b);
     }
-    const others = downloadCandidates(current.analysis.links).filter((l) => l.url !== current?.linkUrl);
+    const others = downloadCandidates(mine.analysis.links).filter((l) => l.url !== mine.linkUrl);
     if (others.length) {
       extra.append(h('p', {}, 'Other links that may be the download:'));
       const ul = h('ul', { class: 'others' });
-      for (const l of others.slice(0, 5)) ul.append(h('li', {}, otherLinkButton(l)));
+      for (const l of others.slice(0, 5)) ul.append(h('li', {}, otherLinkButton(l, at, mine)));
       extra.append(ul);
     }
     if (extra.childNodes.length) result.append(extra);
-    if (save) {
-      const saving = current;
-      try {
-        const s = await ensureShop();
-        const row: CheckRow = { id: saving.savedId ?? newId(), shop_id: s.id, created_at: now().toISOString(), verdict, placement: saving.placement, subject: saving.analysis.subject, report };
-        await stores.checks.put(row);
-        saving.savedId = row.id;
-        say(stores.saved ? 'Checked and saved to your history.' : 'Checked. Sign in to keep this check.');
-      } catch (e) {
-        say(`Checked, but not saved: ${(e as Error).message}`);
-      }
+    if (!save) {
+      result.focus();
+      return;
     }
-    await renderHistory();
-    result.focus();
+    let made = '';
+    try {
+      const s = await ensureShop(at, (row) => (made = shopMade(row)));
+      const row: CheckRow = { id: mine.savedId ?? newId(), shop_id: s.id, created_at: now().toISOString(), verdict, placement: mine.placement, subject: mine.analysis.subject, report };
+      await at.checks.put(row);
+      mine.savedId = row.id;
+      if (stores !== at) return;
+      say(at.saved ? 'Checked and saved to your history.' : 'Checked. Sign in to keep this check.');
+    } catch (e) {
+      if (stores !== at) return;
+      say(`${unsaved}: ${(e as Error).message}${isMoved(e) ? made : ''}`);
+    }
+    await renderHistory(at);
+    if (stores === at) result.focus();
   }
 
-  function otherLinkButton(l: FoundLink): HTMLButtonElement {
+  function otherLinkButton(l: FoundLink, at: Stores, mine: Current): HTMLButtonElement {
     let host = '';
     try {
       host = new URL(l.url).hostname;
@@ -369,53 +414,58 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { refresh: () => Pro
       /* found links are valid URLs */
     }
     const b = h('button', { type: 'button', class: 'link' }, `Test the link "${l.text || host}" (${host})`);
-    b.addEventListener('click', () => void retest(l.url));
+    b.addEventListener('click', () => void retest(l.url, at, mine));
     return b;
   }
 
-  async function testLink(url: string): Promise<void> {
-    if (!current) return;
-    current.linkUrl = url;
-    current.link = null;
-    current.linkSkipped = '';
+  /** Tests the link and shows the check. When the test was refused for the person, nothing more is sent: the check is shown, not saved. */
+  async function testAndShow(url: string, at: Stores, mine: Current): Promise<void> {
+    mine.linkUrl = url;
+    mine.link = null;
+    mine.linkSkipped = '';
+    let refused = false;
     try {
       say('Testing the download link…');
-      current.link = await deps.checkLink(url);
+      mine.link = await deps.checkLink(url, () => tokenOf(at));
     } catch (e) {
-      current.linkSkipped = e instanceof LinkTestSkipped ? e.message : 'The link test could not run.';
+      refused = isMoved(e);
+      mine.linkSkipped = refused ? 'The sign-in for this account could not be confirmed.' : e instanceof LinkTestSkipped ? e.message : 'The link test could not run.';
     }
+    await show(at, mine, !refused);
+    if (refused && stores === at) say(`The email was read, but its download link was not tested and the check was not saved. ${SESSION_MOVED}`);
   }
 
-  async function retest(url: string): Promise<void> {
-    if (busy) return;
+  async function retest(url: string, at: Stores, mine: Current): Promise<void> {
+    if (busy || stores !== at || current !== mine) return;
     busy = true;
     try {
-      await testLink(url);
-      await show(true);
+      await testAndShow(url, at, mine);
     } finally {
-      busy = false;
+      if (stores === at) busy = false;
     }
   }
 
-  async function setBaseline(): Promise<void> {
-    if (!current?.link) return;
-    const b = baselineFrom(current.link, now());
-    if (!b) return;
+  async function setBaseline(at: Stores, mine: Current): Promise<void> {
+    const b = mine.link && baselineFrom(mine.link, now());
+    if (!b || stores !== at || current !== mine) return;
+    const saved = `Saved ${b.fileName || 'this file'} as the baseline.`;
     try {
-      const s = await ensureShop();
-      shop = await stores.shops.put({ ...s, baseline: b, updated_at: now().toISOString() });
+      const s = await ensureShop(at);
+      const kept = await at.shops.put({ ...s, baseline: b, updated_at: now().toISOString() });
+      if (stores !== at) return;
+      shop = kept;
       renderShop();
-      say(`Saved ${b.fileName || 'this file'} as the baseline.`);
+      say(saved);
     } catch (e) {
-      say(`Could not save the baseline: ${(e as Error).message}`);
+      if (stores === at) say(`Could not save the baseline: ${(e as Error).message}`);
       return;
     }
-    await show(true);
+    await show(at, mine, true, `${saved} The check against it was not saved`);
   }
 
   /** Checks one email; `from` gives Gmail's placement when the seed inbox found it. The saved check's id, or null. */
-  async function run(raw: string | ArrayBuffer, from?: { placement: Placement; seed: SeedOrigin }): Promise<string | null> {
-    if (busy) return null;
+  async function run(raw: string | ArrayBuffer, at: Stores, from?: { placement: Placement; seed: SeedOrigin }): Promise<string | null> {
+    if (busy || stores !== at) return null;
     busy = true;
     checkBtn.disabled = true;
     sampleBtn.disabled = true;
@@ -425,10 +475,12 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { refresh: () => Pro
       try {
         analysis = await analyseEmail(raw);
       } catch (e) {
+        if (stores !== at) return null;
         clear(result);
         say(e instanceof EmailError ? e.message : 'This file could not be read as an email.');
         return null;
       }
+      if (stores !== at) return null;
       let placement = from?.placement ?? placementChosen();
       if (placement === 'unknown' && analysis.labelPlacement) placement = analysis.labelPlacement;
       if (!from) setPlacement(placement); // the seed inbox's placement is not a choice in this form
@@ -438,26 +490,41 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { refresh: () => Pro
       const mine: Current = { analysis, placement, link: null, linkSkipped: '', linkUrl: '', savedId: null, seed: from?.seed ?? null };
       current = mine;
       const best = downloadCandidates(analysis.links)[0];
-      if (best) await testLink(best.url);
-      await show(true);
+      if (best) await testAndShow(best.url, at, mine);
+      else await show(at, mine, true);
       // Signing out meanwhile clears `current`; this check's own record still says what was saved (code review).
       return mine.savedId;
     } finally {
-      busy = false;
-      checkBtn.disabled = false;
-      sampleBtn.disabled = false;
+      if (stores === at) free();
     }
+  }
+
+  function free(): void {
+    busy = false;
+    checkBtn.disabled = false;
+    sampleBtn.disabled = false;
+  }
+
+  /** Checks an email found in the seed inbox of the person `at` is for; nothing once the page shows someone else. */
+  async function runWhenFree(raw: string | ArrayBuffer, placement: Placement, seed: SeedOrigin, at: Stores): Promise<string | null> {
+    // A check already running (its link test) would make run() drop this one: wait for it (code review).
+    while (busy && stores === at) await new Promise((r) => setTimeout(r, 50));
+    return run(raw, at, { placement, seed });
   }
 
   form.addEventListener('submit', (ev) => {
     ev.preventDefault();
+    const at = stores;
     const file = fileInput.files?.[0];
     if (file) {
-      void file.arrayBuffer().then(run, () => say('The file could not be opened.'));
+      void file.arrayBuffer().then(
+        (raw) => run(raw, at),
+        () => stores === at && say('The file could not be opened.'),
+      );
       return;
     }
     if (paste.value.trim()) {
-      void run(paste.value);
+      void run(paste.value, at);
       return;
     }
     say('Choose the .eml file of a delivery email, or paste its source, or try the sample.');
@@ -468,15 +535,20 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { refresh: () => Pro
     fileInput.value = '';
     paste.value = raw;
     setPlacement('unknown');
-    return run(raw, from);
+    return run(raw, stores, from);
   }
 
   sampleBtn.addEventListener('click', () => {
     void runSampleEmail();
   });
 
+  appSelect.addEventListener('change', () => (appPicked = true));
   saveShop.addEventListener('click', () => {
     void (async () => {
+      const at = stores;
+      const app = appSelect.value;
+      // Before the shop is loaded the list shows its default, which is the person's choice only if they made one.
+      const chosen = appPicked || shop !== null;
       const name = shopName.value.trim();
       if (!name) {
         sayShop('Give the shop a name first.');
@@ -484,21 +556,38 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { refresh: () => Pro
         return;
       }
       try {
-        const base: ShopRow = shop ?? { id: newId(), name, delivery_app: appSelect.value, baseline: null, created_at: now().toISOString() };
-        shop = await stores.shops.put({ ...base, name, delivery_app: appSelect.value, updated_at: now().toISOString() });
+        await shopLoaded;
+        if (stores !== at) return;
+        const base: ShopRow = shop ?? { id: newId(), name, delivery_app: app, baseline: null, created_at: now().toISOString() };
+        const kept = await at.shops.put({ ...base, name, delivery_app: chosen ? app : base.delivery_app, updated_at: now().toISOString() });
+        if (stores !== at) return;
+        shop = kept;
         renderShop();
-        sayShop(stores.saved ? 'Shop saved.' : 'Shop saved on this page. Sign in to keep it.');
+        sayShop(at.saved ? 'Shop saved.' : 'Shop saved on this page. Sign in to keep it.');
       } catch (e) {
-        sayShop(`Could not save the shop: ${(e as Error).message}`);
+        if (stores === at) sayShop(`Could not save the shop: ${(e as Error).message}`);
       }
     })();
   });
 
   if (deps.mountAuth) {
     deps.mountAuth(authEl, (next) => {
+      const was = stores;
       stores = next;
+      // Nothing of the earlier person stays on the page or is used for the next one; a check still running stops by itself.
+      shop = null;
       current = null;
+      free();
+      say('');
       clear(result);
+      clear(history);
+      if (was.saved) {
+        // A visitor who signs in keeps the email they pasted; the next person does not get the last one's.
+        paste.value = '';
+        fileInput.value = '';
+        setPlacement('unknown');
+      }
+      renderShop();
       seedCard.reset();
       shopifyCard.reset();
       scheduleCard.reset();

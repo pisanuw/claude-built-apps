@@ -22,14 +22,18 @@ import {
 } from '../core/orders';
 import { sampleOrdersCsv } from '../core/orders-sample';
 import type { DeliveryAppId } from '../core/types';
+import { isMoved, shopMade } from '../lib/person-client';
 import { newId } from '../lib/repository';
 import type { ScanRow, ShopRow, Stores } from '../store/stores';
 import { clear, h, when } from './dom';
 
+/** What became of orders handed to the card: 'not-scanned' and 'not-saved' are explained in the card itself. */
+export type ImportEnd = 'busy' | 'not-scanned' | 'not-saved' | 'saved';
+
 export interface OrdersDeps {
   stores: () => Stores;
-  /** The shop to save under, created on first use. */
-  ensureShop: () => Promise<ShopRow>;
+  /** The shop of the person `at` is for, made on first use; refused once the page shows someone else. */
+  ensureShop: (at: Stores, onMade?: (shop: ShopRow) => void) => Promise<ShopRow>;
   /** The shop as loaded, or null before one exists (nothing is listed then). */
   shop: () => ShopRow | null;
   now: () => Date;
@@ -162,7 +166,7 @@ function defaultDownload(name: string, text: string): void {
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
-export function mountOrders(deps: OrdersDeps): { el: HTMLElement; refresh: () => Promise<void>; reset: () => void; runImport: (imp: ImportResult, label: string) => Promise<boolean> } {
+export function mountOrders(deps: OrdersDeps): { el: HTMLElement; refresh: () => Promise<void>; reset: () => void; runImport: (imp: ImportResult, label: string, at: Stores) => Promise<ImportEnd> } {
   const digest = deps.digest ?? ((d: ArrayBuffer) => crypto.subtle.digest('SHA-256', d));
   const download = deps.download ?? defaultDownload;
   let busy = false;
@@ -173,6 +177,8 @@ export function mountOrders(deps: OrdersDeps): { el: HTMLElement; refresh: () =>
   const say = (t: string) => {
     status.textContent = t;
   };
+  /** Whether the page still shows the person `at` is for. Once it does not, a scan that is still running ends quietly. */
+  const here = (at: Stores) => deps.stores() === at;
   const fileInput = h('input', { id: 'orders-file', type: 'file', accept: '.csv,text/csv' });
   const grace = h(
     'select',
@@ -262,24 +268,28 @@ export function mountOrders(deps: OrdersDeps): { el: HTMLElement; refresh: () =>
       view.addEventListener('click', () => {
         void (async () => {
           try {
-            const full = await deps.stores().scans.get(r.id);
+            const full = await stores.scans.get(r.id);
+            if (!here(stores)) return;
             if (!full) {
               say('That scan is no longer saved.');
               return;
             }
             show(full);
           } catch (e) {
-            say(`Could not open the scan: ${(e as Error).message}`);
+            if (here(stores)) say(`Could not open the scan: ${(e as Error).message}`);
           }
         })();
       });
       del.addEventListener('click', () => {
         void (async () => {
           try {
-            await deps.stores().scans.remove(r.id);
+            await stores.scans.remove(r.id);
+            if (!here(stores)) return;
             say('Scan deleted.');
           } catch (e) {
+            if (!here(stores)) return;
             say(`Could not delete: ${(e as Error).message}`);
+            if (isMoved(e)) return;
           }
           await refresh();
         })();
@@ -302,14 +312,21 @@ export function mountOrders(deps: OrdersDeps): { el: HTMLElement; refresh: () =>
   /** Forgets what is on screen (sign-in changes): another account's scan must not stay visible. */
   function reset(): void {
     generation++;
+    free();
     clear(result);
     clear(list);
     say('');
     fileInput.value = '';
   }
 
-  async function run(bytes: ArrayBuffer, fileName: string, asOf: Date | null): Promise<void> {
-    if (busy) return;
+  function free(): void {
+    busy = false;
+    scanBtn.disabled = false;
+    sampleBtn.disabled = false;
+  }
+
+  async function run(bytes: ArrayBuffer, fileName: string, asOf: Date | null, at: Stores): Promise<void> {
+    if (busy || !here(at)) return;
     busy = true;
     scanBtn.disabled = true;
     sampleBtn.disabled = true;
@@ -332,37 +349,38 @@ export function mountOrders(deps: OrdersDeps): { el: HTMLElement; refresh: () =>
       try {
         sha = hex(await digest(bytes));
       } catch {
+        if (!here(at)) return;
         say('This browser could not fingerprint the file (it needs a secure https page). Reload the page and try again.');
         return;
       }
-      await scan(imp, sha, fileName, asOf);
+      await scan(imp, sha, fileName, asOf, at);
     } finally {
-      busy = false;
-      scanBtn.disabled = false;
-      sampleBtn.disabled = false;
+      if (here(at)) free();
     }
   }
 
   /** Scans an import (from a file, or read from Shopify), saves it under `sha` and lists it. */
-  async function scan(imp: ImportResult, sha: string, fileName: string, asOf: Date | null): Promise<void> {
-    const stores = deps.stores();
+  async function scan(imp: ImportResult, sha: string, fileName: string, asOf: Date | null, stores: Stores): Promise<ImportEnd> {
+    if (!here(stores)) return 'not-scanned';
+    let made = '';
     const now = deps.now();
     let shop: ShopRow;
     let same: ScanRow | undefined;
     let previous: ScanRow | undefined;
     try {
-      shop = await deps.ensureShop();
+      shop = await deps.ensureShop(stores, (s) => (made = shopMade(s)));
     } catch (e) {
-      say(`Could not save your shop: ${(e as Error).message}`);
-      return;
+      if (here(stores)) say(`Could not save your shop: ${(e as Error).message}`);
+      return 'not-scanned';
     }
     try {
       same = await stores.scans.byFile(shop.id, sha);
       previous = await stores.scans.latest(shop.id, same?.id);
     } catch (e) {
-      say(`Could not read your earlier scans: ${(e as Error).message}`);
-      return;
+      if (here(stores)) say(`Could not read your earlier scans: ${(e as Error).message}${isMoved(e) ? made : ''}`);
+      return 'not-scanned';
     }
+    if (!here(stores)) return 'not-scanned';
     // Compare with the shop's latest other file, never with this file's own earlier scan.
     // Ages run to the file's own time (when Shopify made the export), so a file scanned again later gives the same answer.
     const at = asOf && asOf.getTime() <= now.getTime() ? asOf : now;
@@ -380,20 +398,26 @@ export function mountOrders(deps: OrdersDeps): { el: HTMLElement; refresh: () =>
       summary,
     };
     show(row);
+    let end: ImportEnd = 'saved';
     try {
       await stores.scans.put(row);
+      if (!here(stores)) return end;
       const again = same ? ' This file was scanned before, so that scan was updated instead of adding another.' : '';
       say(stores.saved ? `Scanned and saved.${again}` : `Scanned. Sign in to keep this scan.${again}`);
     } catch (e) {
-      say(`Scanned, but not saved: ${(e as Error).message}`);
+      end = 'not-saved';
+      if (!here(stores)) return end;
+      say(`Scanned, but not saved: ${(e as Error).message}${isMoved(e) ? made : ''}`);
+      if (isMoved(e)) return end;
     }
     await refresh();
-    result.focus();
+    if (here(stores)) result.focus();
+    return end;
   }
 
-  /** Scans orders read from Shopify's Admin API (the Shopify card); the same orders again update their scan. */
-  async function runImport(imp: ImportResult, label: string): Promise<boolean> {
-    if (busy) return false;
+  /** Scans orders read from Shopify's Admin API (the Shopify card) for the person `at` is for; the same orders again update their scan. */
+  async function runImport(imp: ImportResult, label: string, at: Stores): Promise<ImportEnd> {
+    if (busy || !here(at)) return 'busy';
     busy = true;
     scanBtn.disabled = true;
     sampleBtn.disabled = true;
@@ -402,15 +426,13 @@ export function mountOrders(deps: OrdersDeps): { el: HTMLElement; refresh: () =>
       try {
         sha = hex(await digest(new TextEncoder().encode(JSON.stringify(imp.orders)).buffer as ArrayBuffer));
       } catch {
+        if (!here(at)) return 'not-scanned';
         say('This browser could not fingerprint the orders (it needs a secure https page). Reload the page and try again.');
-        return true;
+        return 'not-scanned';
       }
-      await scan(imp, sha, label, null);
-      return true;
+      return await scan(imp, sha, label, null, at);
     } finally {
-      busy = false;
-      scanBtn.disabled = false;
-      sampleBtn.disabled = false;
+      if (here(at)) free();
     }
   }
 
@@ -422,9 +444,10 @@ export function mountOrders(deps: OrdersDeps): { el: HTMLElement; refresh: () =>
       return;
     }
     const modified = typeof file.lastModified === 'number' && file.lastModified > 0 ? new Date(file.lastModified) : null;
+    const at = deps.stores();
     void file.arrayBuffer().then(
-      (b) => run(b, file.name, modified),
-      () => say('The file could not be opened.'),
+      (b) => run(b, file.name, modified, at),
+      () => here(at) && say('The file could not be opened.'),
     );
   });
 
@@ -432,7 +455,7 @@ export function mountOrders(deps: OrdersDeps): { el: HTMLElement; refresh: () =>
     fileInput.value = '';
     // The sample's times follow the clock, so each run of it is a new file.
     const text = sampleOrdersCsv(deps.now());
-    void run(new TextEncoder().encode(text).buffer as ArrayBuffer, 'sample-orders-export.csv', null);
+    void run(new TextEncoder().encode(text).buffer as ArrayBuffer, 'sample-orders-export.csv', null, deps.stores());
   });
 
   return { el, refresh, reset, runImport };

@@ -399,6 +399,12 @@ export interface Stores {
   schedules: ScheduleStore;
   /** True when rows reach the account (signed in). */
   saved: boolean;
+  /**
+   * For calls to our own functions: the token of the person these stores are for, or a refusal (SessionMoved) when the
+   * session is not theirs. Absent signed out. A flow takes the stores once, when it starts, and uses them to its end:
+   * that is how it keeps the person it started for.
+   */
+  token?: () => Promise<string>;
 }
 
 export function memoryStores(): Stores {
