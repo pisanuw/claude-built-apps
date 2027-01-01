@@ -124,7 +124,8 @@ signed in.
   versions, saved replays, entries, the class ladders you teach and your
   memberships. Your sign-in account stays.
 - **Delete my account**, in the account panel at the top of the page, removes
-  the account too.
+  all of that too, and your sign-in unless another app on the same sign-in
+  still uses it (it tells you).
 
 ## How bots are kept safe
 

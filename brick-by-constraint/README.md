@@ -95,9 +95,11 @@ empties it.
 - **Delete all my data**, on My models, removes your saved models, their
   links and the record of your visits. Your account stays. It does not clear
   this browser: press **Start over** for that.
-- **Delete my account**, in the sign-in panel, removes what every HintWise
-  app keeps for you, and your sign-in unless another app on the same sign-in
-  still uses it (it tells you).
+- **Delete my account**, in the sign-in panel, removes your data in every
+  HintWise app but UpvoteMe, PasteMD, YPai, Chess TD and MeetMe, and your
+  sign-in unless another app on the same sign-in still uses it (it tells you).
+  It does not reach those five: if you used any of them, delete what you made
+  there, or email support@hintwise.org.
 
 ## One honest limitation
 

@@ -56,8 +56,8 @@ export interface AccountLink {
   api: AccountApi;
   /** Calls back with the person now and on every change (the sign-in library's events); returns the unsubscribe. */
   subscribe(cb: (person: Person | null) => void): () => void;
-  /** The platform's "Delete my account" control, for `#/data`. */
-  deleteAccount?: (onDone: (message: string) => void) => HTMLElement;
+  /** The platform's "Delete my account" control, for `#/data`; `personId` is the person the screen shows, and nobody else is deleted. */
+  deleteAccount?: (onDone: (message: string) => void, personId: string) => HTMLElement;
 }
 
 export interface Result {
@@ -276,7 +276,7 @@ export function mountApp(root: HTMLElement, options: AppOptions = {}): App {
       if (browserAnswer === 'yes' && !addingFromBrowser) browserAnswer = 'none';
       afterEmptied();
     },
-    deleteAccount: (onDone) => account?.deleteAccount?.(onDone) ?? null,
+    deleteAccount: (onDone, personId) => account?.deleteAccount?.(onDone, personId) ?? null,
   });
   const adminScreen = createAdminScreen({ person: () => person, api: () => account?.api ?? null });
   tried.root.append(challenge.root);

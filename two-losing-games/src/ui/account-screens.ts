@@ -73,8 +73,8 @@ export interface DataScreenOptions {
   clearDevice(): void;
   /** After "Delete my data in this app": the page empties its list. */
   onDeleted(): void;
-  /** The platform's "Delete my account" control, once sign-in is there; `onDone` gets its farewell. */
-  deleteAccount?: (onDone: (message: string) => void) => HTMLElement | null;
+  /** The platform's "Delete my account" control, once sign-in is there, for `personId`, the person drawn; `onDone` gets its farewell. */
+  deleteAccount?: (onDone: (message: string) => void, personId: string) => HTMLElement | null;
   save?: (name: string, text: string) => void;
 }
 
@@ -194,7 +194,7 @@ export function createDataScreen(o: DataScreenOptions): Screen {
         o.deleteAccount?.((message) => {
           farewell = message;
           if (!o.person() && !root.hidden) draw();
-        }) ?? null,
+        }, person.id) ?? null,
       ].filter((x): x is HTMLElement => x !== null),
     );
     look();

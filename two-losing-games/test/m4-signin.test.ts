@@ -287,8 +287,18 @@ describe('AC-32 and S2-3 where the run is kept (src/signin.ts)', () => {
   it('the person handed to the page has an id and an email (or null), and the Delete my account control comes from the platform', async () => {
     const t = await start(annSession);
     expect(t.people).toContainEqual({ id: ann.id, email: 'ann@example.com' });
-    const box = t.link.deleteAccount!(() => undefined);
+    const box = t.link.deleteAccount!(() => undefined, ann.id);
     expect(box.querySelector('summary')!.textContent).toBe('Delete my account');
+    // Its request is for the person it was made for: one that names nobody deletes nothing.
+    const asked: unknown[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => (asked.push(JSON.parse(String(init.body))), new Response(JSON.stringify({ status: 'error', message: 'Not now.' }), { status: 500 }))));
+    const word = box.querySelector('input')!;
+    word.value = 'DELETE';
+    word.dispatchEvent(new Event('input'));
+    box.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    await settle();
+    vi.unstubAllGlobals();
+    expect(asked).toEqual([{ confirm: 'DELETE', expectedUserId: ann.id }]);
     t.fake.emit({ access_token: 'x', user: { id: 'u2' } as User } as Session);
     await settle();
     expect(t.people.at(-1)).toEqual({ id: 'u2', email: null });

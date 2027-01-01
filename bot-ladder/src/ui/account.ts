@@ -568,7 +568,7 @@ export function mountMyBots(root: HTMLElement, d: MyBotsDeps): void {
           return;
         }
         d.afterDeleteAll();
-        dataStatus.textContent = 'Your Bot Ladder data is deleted. Your account stays: "Delete my account" in the account panel removes it too.';
+        dataStatus.textContent = 'Your Bot Ladder data is deleted. Your account stays: "Delete my account" in the account panel removes it too, unless another app on the same sign-in still uses it (it tells you).';
         void loadBots();
         void loadReplays();
       });
