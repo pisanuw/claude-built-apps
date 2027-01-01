@@ -17,6 +17,7 @@ import { isMoved, SESSION_MOVED, shopMade } from '../lib/person-client';
 import { newId } from '../lib/repository';
 import { MemoryCanaryStore, type CanaryRow, type SeedInboxRow, type ShopConnectionRow, type ShopRow, type Stores } from '../store/stores';
 import { clear, h, when } from './dom';
+import type { ImportEnd } from './orders';
 import { SeedCheckFailed, type SeedRequest, type SeedResponse } from './seedclient';
 import { ShopifyCallFailed, type ShopClient, type Variant } from './shopclient';
 
@@ -35,7 +36,7 @@ export interface ShopifyCardDeps {
   /** The sample email as the canary would find it (signed out). */
   runSample: (at: Stores) => Promise<string | null>;
   /** Scans orders read from Shopify in the late orders card. */
-  scanOrders: (imp: ImportResult, label: string, at: Stores) => Promise<boolean>;
+  scanOrders: (imp: ImportResult, label: string, at: Stores) => Promise<ImportEnd>;
   /** The seed inbox card's state changed (a check ran from here). */
   seedChanged?: () => Promise<void>;
   /** The schedule card should redraw: the canary product picked here changed, or the shop was disconnected. */
@@ -402,9 +403,10 @@ export function mountShopify(deps: ShopifyCardDeps): { el: HTMLElement; refresh:
 
   /**
    * One look in the seed inbox, for the person `at` is for; true when the canary's email was found (and recorded).
+   * `refused` says what was not done when the session is no longer theirs.
    * 'moved' when the page shows someone else or the session is another person's: nothing more may be sent.
    */
-  async function look(r: { id: string; placed_at: string; name: string }, at: Stores): Promise<boolean | 'stop' | 'moved'> {
+  async function look(r: { id: string; placed_at: string }, refused: string, at: Stores): Promise<boolean | 'stop' | 'moved'> {
     if (!here(at)) return 'moved';
     const seed = seedRow;
     const shop = deps.shop();
@@ -414,7 +416,7 @@ export function mountShopify(deps: ShopifyCardDeps): { el: HTMLElement; refresh:
     try {
       token = await withToken(at);
     } catch {
-      if (here(at)) say(`${r.name} was placed and stays in the list, but its email was not looked for. ${SESSION_MOVED}`);
+      if (here(at)) say(`${refused} ${SESSION_MOVED}`);
       return 'moved';
     }
     if (!here(at)) return 'moved';
@@ -462,7 +464,7 @@ export function mountShopify(deps: ShopifyCardDeps): { el: HTMLElement; refresh:
     render();
     try {
       say(`Looking for the email of ${r.order_name || 'the canary'}…`);
-      got = await look({ id: r.id, placed_at: r.placed_at, name: `Canary ${r.order_name}`.trim() }, at);
+      got = await look({ id: r.id, placed_at: r.placed_at }, `The email of ${r.order_name || 'the canary'} was not looked for this time.`, at);
       if (got === false) say(`No email from ${seedRow?.sender ?? 'the sender'} since the canary was placed.`);
       if (got !== 'moved' && here(at)) await deps.seedChanged?.();
     } finally {
@@ -512,6 +514,7 @@ export function mountShopify(deps: ShopifyCardDeps): { el: HTMLElement; refresh:
       if (!here(at)) return;
       stopBtn.hidden = false;
       const start = Date.parse(placed.placedAt);
+      let refused = `Canary ${placed.orderName} was placed and is kept in your account, but its email was not looked for.`;
       for (const after of WAIT_SCHEDULE_S) {
         const wait = start + after * 1000 - deps.now().getTime();
         say(`Canary ${placed.orderName} placed for ${placed.seedAddress}. Looking for its download email (next look in ${transitText(Math.max(0, wait / 1000))}). You can leave this page open and keep working.`);
@@ -521,9 +524,10 @@ export function mountShopify(deps: ShopifyCardDeps): { el: HTMLElement; refresh:
           say(`Stopped waiting. ${placed.orderName} stays in the list: use "Look for its email now" later.`);
           return;
         }
-        const got = await look({ id: placed.canaryId, placed_at: placed.placedAt, name: `Canary ${placed.orderName}`.trim() }, at);
+        const got = await look({ id: placed.canaryId, placed_at: placed.placedAt }, refused, at);
         moved = got === 'moved';
         if (got !== false) return;
+        refused = `Canary ${placed.orderName} was placed and is kept in your account. Its email had not been found yet, and it was not looked for again.`;
       }
       say(NO_EMAIL_TEXT);
       await at.canaries.update(placed.canaryId, { status: 'no-email', error: NO_EMAIL_TEXT }).catch((e: Error) => {
@@ -556,10 +560,17 @@ export function mountShopify(deps: ShopifyCardDeps): { el: HTMLElement; refresh:
       const imp = await deps.client.orders({ shopId: shop.id, days: 30 }, token);
       if (!here(at)) return;
       busy = false;
-      const scanned = await deps.scanOrders(imp, `Shopify, last ${imp.days} days`, at);
+      const end = await deps.scanOrders(imp, `Shopify, last ${imp.days} days`, at);
       if (!here(at)) return;
       const read = `Read ${imp.orders.length} order${imp.orders.length === 1 ? '' : 's'} from Shopify${imp.partial ? ' (the newest only: the shop has more than one request can read)' : ''}`;
-      say(scanned ? `${read}. The scan is in the late orders card.` : `${read}, but the late orders card is busy with another scan. Try again when it finishes.`);
+      say(
+        {
+          saved: `${read}. The scan is in the late orders card.`,
+          'not-saved': `${read}. The scan is in the late orders card, but it was not saved: the card says why.`,
+          'not-scanned': `${read}, but did not scan ${imp.orders.length === 1 ? 'it' : 'them'}: the late orders card says why.`,
+          busy: `${read}, but the late orders card is busy with another scan. Try again when it finishes.`,
+        }[end],
+      );
     } catch (e) {
       if (here(at)) say(failText(e, 'read the orders'));
     } finally {

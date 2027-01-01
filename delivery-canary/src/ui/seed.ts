@@ -291,6 +291,7 @@ export function mountSeed(deps: SeedCardDeps): { el: HTMLElement; refresh: () =>
       // The earlier person's check may still be running; it ends by itself and holds nobody up.
       free();
       reset();
+      render();
     },
   };
 }

@@ -89,6 +89,28 @@ describe('her page while it is still loading', () => {
   }, 60_000);
 });
 
+describe('a press of hers before her shop is loaded', () => {
+  it.each(['save the shop', 'check a pasted email'])('%s: nothing of it reaches his account when the page becomes his before her shop is in', async (name) => {
+    const f = flow(name);
+    let bobs = '';
+    await openAs(ANN, [], undefined, () => {
+      bobs = host.kept(BOB);
+      host.after = async (i) => {
+        if (i !== 0) return;
+        void f.before?.();
+        f.press();
+        await new Promise((r) => setTimeout(r, 30));
+        await hears(BOB);
+        await new Promise((r) => setTimeout(r, 30));
+      };
+    });
+    await quiet(200);
+    expect(host.sent.filter((s) => s.endsWith(' as Bob')).sort()).toEqual(reads);
+    expect(host.kept(BOB)).toBe(bobs);
+    expect(screen()).toBe(fresh);
+  });
+});
+
 describe('what Ann left open', () => {
   it('everything typed and drawn is gone from his page, her pasted email and her secrets too', async () => {
     await ready(flow('connect the shop'));
@@ -107,13 +129,18 @@ describe('what Ann left open', () => {
       return set;
     });
     let atOnce = 'not seen';
+    let seedCard: unknown;
+    expect($('#seed-forget').hidden).toBe(false);
     host.after = (_i, request) => {
-      if (request === 'GET shops as Bob') atOnce = screen();
+      if (request !== 'GET shops as Bob') return;
+      atOnce = screen();
+      seedCard = { forget: $('#seed-forget').hidden, last: text('#seed-last'), hint: text('#seed-password-hint') };
     };
     await hears(BOB);
     // At once, before his rows are in.
     expect(atOnce).toContain('Canary orders from Shopify');
     expect(atOnce).not.toMatch(/Ann|shpss_|abcdefghijklmnop|Meadow Cardigan/);
+    expect(seedCard).toEqual({ forget: true, last: '', hint: 'Spaces are fine. Never your normal Google password.' });
     for (const set of emptied) expect(set).toHaveBeenCalledWith('');
     await quiet();
     expect(screen()).toBe(fresh);

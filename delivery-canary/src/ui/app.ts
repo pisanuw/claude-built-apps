@@ -73,6 +73,8 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { refresh: () => Pro
   let busy = false;
   /** The shop's own loading: a new shop is made only once it is known that there is none. */
   let shopLoaded: Promise<void> = Promise.resolve();
+  /** The person has chosen in the delivery app list since the shop was last shown there. */
+  let appPicked = false;
   /** The token of the person `at` is for. */
   const tokenOf = async (at: Stores): Promise<string | null> => (at.token ?? deps.seed?.token)?.() ?? null;
 
@@ -227,6 +229,7 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { refresh: () => Pro
 
   function renderShop(): void {
     shopName.value = shop?.name ?? '';
+    appPicked = false;
     appSelect.value = shop?.delivery_app && APP_IDS.includes(shop.delivery_app as DeliveryAppId) ? shop.delivery_app : 'unknown';
     const b = shop?.baseline;
     baselineLine.textContent = b
@@ -354,8 +357,13 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { refresh: () => Pro
     }
   }
 
-  /** Re-evaluates the check `mine` (after a new link test or a new baseline), shows it, and saves it when `save`. */
-  async function show(at: Stores, mine: Current, save: boolean): Promise<void> {
+  /**
+   * Re-evaluates the check `mine` (after a new link test or a new baseline), shows it, and saves it when `save`.
+   * `unsaved` opens the sentence that tells why it was not saved.
+   */
+  async function show(at: Stores, mine: Current, save: boolean, unsaved = 'Checked, but not saved'): Promise<void> {
+    // The shop's baseline is part of the answer.
+    await shopLoaded;
     if (stores !== at || current !== mine) return;
     const input = { analysis: mine.analysis, placement: mine.placement, link: mine.link, linkSkipped: mine.linkSkipped, baseline: shop?.baseline ?? null, seed: mine.seed };
     const findings = evaluate(input);
@@ -392,7 +400,7 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { refresh: () => Pro
       say(at.saved ? 'Checked and saved to your history.' : 'Checked. Sign in to keep this check.');
     } catch (e) {
       if (stores !== at) return;
-      say(`Checked, but not saved: ${(e as Error).message}${isMoved(e) ? made : ''}`);
+      say(`${unsaved}: ${(e as Error).message}${isMoved(e) ? made : ''}`);
     }
     await renderHistory(at);
     if (stores === at) result.focus();
@@ -440,18 +448,19 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { refresh: () => Pro
   async function setBaseline(at: Stores, mine: Current): Promise<void> {
     const b = mine.link && baselineFrom(mine.link, now());
     if (!b || stores !== at || current !== mine) return;
+    const saved = `Saved ${b.fileName || 'this file'} as the baseline.`;
     try {
       const s = await ensureShop(at);
       const kept = await at.shops.put({ ...s, baseline: b, updated_at: now().toISOString() });
       if (stores !== at) return;
       shop = kept;
       renderShop();
-      say(`Saved ${b.fileName || 'this file'} as the baseline.`);
+      say(saved);
     } catch (e) {
       if (stores === at) say(`Could not save the baseline: ${(e as Error).message}`);
       return;
     }
-    await show(at, mine, true);
+    await show(at, mine, true, `${saved} The check against it was not saved`);
   }
 
   /** Checks one email; `from` gives Gmail's placement when the seed inbox found it. The saved check's id, or null. */
@@ -533,10 +542,13 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { refresh: () => Pro
     void runSampleEmail();
   });
 
+  appSelect.addEventListener('change', () => (appPicked = true));
   saveShop.addEventListener('click', () => {
     void (async () => {
       const at = stores;
       const app = appSelect.value;
+      // Before the shop is loaded the list shows its default, which is the person's choice only if they made one.
+      const chosen = appPicked || shop !== null;
       const name = shopName.value.trim();
       if (!name) {
         sayShop('Give the shop a name first.');
@@ -547,7 +559,7 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { refresh: () => Pro
         await shopLoaded;
         if (stores !== at) return;
         const base: ShopRow = shop ?? { id: newId(), name, delivery_app: app, baseline: null, created_at: now().toISOString() };
-        const kept = await at.shops.put({ ...base, name, delivery_app: app, updated_at: now().toISOString() });
+        const kept = await at.shops.put({ ...base, name, delivery_app: chosen ? app : base.delivery_app, updated_at: now().toISOString() });
         if (stores !== at) return;
         shop = kept;
         renderShop();

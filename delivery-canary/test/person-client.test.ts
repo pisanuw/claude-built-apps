@@ -196,7 +196,7 @@ describe('personStores', () => {
 
 describe('the words', () => {
   it('never send the person to do it again on a page that may be another person\'s', () => {
-    expect(SESSION_MOVED).toBe('This browser could not confirm the sign-in for this account, so the request was not sent. Someone else may have signed in here, and this page may still show the earlier account: open Delivery Canary in a new tab to see which account is signed in before you go on.');
+    expect(SESSION_MOVED).toBe('This browser could not confirm the sign-in for this account, so the request was not sent. Someone else may have signed in here, and this page may still show the earlier account. Copy anything you typed first, then open Delivery Canary in a new tab to see which account is signed in before you go on.');
     expect(SESSION_MOVED).not.toMatch(/reload|refresh|try again|once more/i);
   });
 });

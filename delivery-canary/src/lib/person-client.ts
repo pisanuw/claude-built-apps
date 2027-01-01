@@ -13,10 +13,11 @@ import { APP_SCHEMA, type AppClient, type SupabaseEnv } from './supabase';
 /**
  * Why a call was not sent. True of the one request it is about: the page adds what was done before it. It does not say
  * to reload or to try once more (the page would then act for the other person), and it says that this page may still
- * name the earlier account, because it may not have heard of the change.
+ * name the earlier account, because it may not have heard of the change. A new tab can make it hear, which clears what
+ * was typed: hence the copy first.
  */
 export const SESSION_MOVED =
-  'This browser could not confirm the sign-in for this account, so the request was not sent. Someone else may have signed in here, and this page may still show the earlier account: open Delivery Canary in a new tab to see which account is signed in before you go on.';
+  'This browser could not confirm the sign-in for this account, so the request was not sent. Someone else may have signed in here, and this page may still show the earlier account. Copy anything you typed first, then open Delivery Canary in a new tab to see which account is signed in before you go on.';
 
 /** A call was not sent because the session is no longer this person's, or the page has moved on to someone else. */
 export class SessionMoved extends Error {
