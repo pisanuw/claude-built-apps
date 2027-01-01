@@ -12,9 +12,11 @@ const NOT_EMAIL_TLD = /\.(png|jpe?g|gif|webp|svg|avif|css|js|json|ico)$/i;
 const NOT_EMAIL_DOMAIN = /(^|\.)(example\.(com|org|net)|sentry\.io|sentry-next\.wixpress\.com|wixpress\.com|domain\.com|email\.com|yourstore\.com|yourdomain\.com)$/i;
 
 export function cleanEmail(raw: string): string | null {
-  let text = raw;
+  // Only the address is decoded, so an odd "%" in the subject after it does no
+  // harm. A "?" can also be written as an escape, so it is looked for again below.
+  let text = raw.split('?')[0];
   try {
-    text = decodeURIComponent(raw);
+    text = decodeURIComponent(text);
   } catch {
     // A "%" that starts no escape, as in "100%@shop.com": keep the raw text.
   }

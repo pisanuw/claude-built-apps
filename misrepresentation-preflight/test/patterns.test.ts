@@ -114,6 +114,9 @@ describe('what the readers find', () => {
     expect(cleanEmail('100%@shop.com')).toBe('100%@shop.com');
     expect(cleanEmail('mailto:hi@shop.com?subject=50% off')).toBe('hi@shop.com');
     expect(cleanEmail('mailto:hi%40shop.com')).toBe('hi@shop.com');
+    // An odd percent sign after the address does not keep the address from being decoded.
+    for (const link of ['mailto:hi%40shop.com?subject=50% off', 'mailto:%20hi@shop.com?subject=50% off', 'mailto:hi%40shop.com%3Fsubject=x?body=%', 'MAILTO:Hi%40Shop.com?cc=%E9', 'mailto%3Ahi@shop.com?a=%']) expect(cleanEmail(link)).toBe('hi@shop.com');
+    expect(cleanEmail('mailto:hi@shop.com%3Fsubject=Hello')).toBe('hi@shop.com');
     const { root, lines } = readPage('<a href="mailto:Hi@shop.com?body=%">Write</a><p>100%@shop.com</p>');
     expect(findEmails(root, lines)).toEqual(['hi@shop.com', '100%@shop.com']);
   });
