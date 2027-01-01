@@ -59,6 +59,14 @@ const PRINT = /@media\s+print\s*\{((?:[^{}]*\{[^{}]*\})*[^{}]*)\}/g;
 const SCREEN_ATTR = /@media\s+screen\s*\{\s*:root\[data-theme="dark"\]\s*\{[^}]*\}\s*\}/g;
 const SCREEN_DEVICE = /@media\s+screen\s+and\s+\(prefers-color-scheme:\s*dark\)\s*\{\s*:root:not\(\[data-theme="light"\]\)\s*\{[^}]*\}\s*\}/g;
 
+/** What a row on the marker draws with: each page token and the one that takes its place there. */
+const ON_MARKER: [string, string][] = [
+  ['--ink', '--on-marker'],
+  ['--muted', '--on-marker'],
+  ['--danger-text', '--m-danger'],
+  ...['sky', 'amber', 'violet', 'green', 'pink', 'rose', 'blue', 'teal', 'slate'].map((c): [string, string] => [`--c-${c}`, `--m-${c}`]),
+];
+
 describe('the palette', () => {
   const block = (re: RegExp): string | undefined => css.match(re)?.[1].replace(/\s+/g, ' ').trim();
   const tokens = (re: RegExp): Record<string, string> =>
@@ -90,7 +98,9 @@ describe('the palette', () => {
     const darkNames = names(/:root\[data-theme="dark"\]\s*\{([^}]*)\}/);
     // Each dark token is one the light theme sets too; a colour the dark set leaves out keeps its light value on purpose.
     for (const n of darkNames) expect(names(/:root\s*\{([^}]*)\}/), n).toContain(n);
-    expect(Object.keys(light)).toHaveLength(31);
+    // 31 for the page and 12 for what is drawn on the marker.
+    expect(Object.keys(light)).toHaveLength(43);
+    expect(names(/:root\[data-theme="dark"\]\s*\{([^}]*)\}/)).toEqual(expect.arrayContaining(ON_MARKER.map(([, t]) => t)));
     expect(block(/:root\s*\{([^}]*)\}/)).toContain('color-scheme: light;');
     expect(block(/:root\[data-theme="dark"\]\s*\{([^}]*)\}/)).toContain('color-scheme: dark;');
   });
@@ -263,6 +273,19 @@ describe('the switch in the header', () => {
     }
   });
 
+  it('gives each request type, and each phase, a colour no other of its key has', () => {
+    const colour = (cls: string): string => rules(`.${cls}`).match(/fill:\s*var\((--c-[a-z]+)\)/)![1];
+    const types = ['document', 'script', 'stylesheet', 'image', 'font', 'xhr', 'media', 'other'].map((t) => colour(`t-${t}`));
+    const phases = ['blocked', 'dns', 'connect', 'send', 'wait', 'receive'].map((p) => colour(`p-${p}`));
+    expect(new Set(types).size).toBe(types.length);
+    expect(new Set(phases).size).toBe(phases.length);
+  });
+
+  it('lets a long figure wrap at its unit instead of leaving its cell', () => {
+    expect(rules('.stat .value')).toMatch(/overflow-wrap:\s*break-word/);
+    expect(rules('.stat .value')).not.toMatch(/nowrap/);
+  });
+
   it('highlights a finding\'s rows with the token, and keeps the waterfall a named region in the tab order', () => {
     root().querySelector<HTMLButtonElement>('button[data-highlight="0"]')!.click();
     expect(root().querySelector('#waterfall svg .wf-hl')).not.toBeNull();
@@ -300,9 +323,31 @@ describe("the waterfall's colours on its rows", () => {
       const [c, a] = rgba(get('--wf-hl'));
       const rows = { plain: rgb(get('--panel')), alt: rgb(get('--wf-alt')), highlighted: mix(c, rgb(get('--panel')), a) };
       for (const [name, row] of Object.entries(rows)) {
-        for (const fg of ['--ink', '--muted', '--danger-text']) expect(ratio(rgb(get(fg)), row), `${fg} on ${name}`).toBeGreaterThanOrEqual(4.5);
-        for (const s of SERIES) expect(ratio(rgb(get(s)), row), `${s} on ${name}`).toBeGreaterThanOrEqual(3);
+        // On a highlighted row the colours are the marker's own (the next test checks the stylesheet swaps them).
+        const drawn = (t: string): string => (name === 'highlighted' ? new Map(ON_MARKER).get(t)! : t);
+        for (const fg of ['--ink', '--muted', '--danger-text']) expect(ratio(rgb(get(drawn(fg))), row), `${fg} on ${name}`).toBeGreaterThanOrEqual(4.5);
+        for (const s of SERIES) expect(ratio(rgb(get(drawn(s))), row), `${s} on ${name}`).toBeGreaterThanOrEqual(3);
       }
+    }
+  });
+
+  it('swaps every one of those colours on the marker, and the preview note and the strips\' ticks have theirs', () => {
+    const swapped = [...rules('.wf-marked').matchAll(/(--[\w-]+):\s*var\((--[\w-]+)\)/g)].map((m) => [m[1], m[2]]);
+    expect(swapped).toEqual(ON_MARKER);
+    expect(rules('.preview-note')).toMatch(/color:\s*var\(--on-marker\)/);
+    expect(rules('.wf-hl ~ .strip-tick')).toMatch(/fill:\s*var\(--tick\)/);
+    expect(rules('.mark-hit')).toMatch(/fill:\s*var\(--on-marker\)/);
+  });
+
+  it('keeps the marker yellow on the dark panel: bright, and 3:1 against it', () => {
+    const [c, a] = rgba(value(DARK, '--wf-hl'));
+    const panel = rgb(value(DARK, '--panel'));
+    const drawn = mix(c, panel, a);
+    expect(ratio(drawn, panel)).toBeGreaterThanOrEqual(7);
+    expect(drawn[2]).toBeLessThan(drawn[1] / 2);
+    for (const re of [LIGHT, DARK]) {
+      const [hue, share] = rgba(value(re, '--wf-hl'));
+      expect(ratio(rgb(value(re, '--tick')), mix(hue, rgb(value(re, '--panel')), share)), 'a strip\'s tick').toBeGreaterThanOrEqual(4.5);
     }
   });
 });

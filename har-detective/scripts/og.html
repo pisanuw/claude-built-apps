@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<!-- The link picture, public/og.png, drawn from the app's own sample session, rules, waterfall and stylesheet.
+     To draw it again: npm run dev, open /scripts/og.html in a window of 1200 by 630, and save a screenshot of the
+     page at that size. The build does not include this page; it only copies the picture. -->
+<html lang="en" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <title>HAR Detective: link picture</title>
+    <style>
+      html, body { margin: 0; width: 1200px; height: 630px; overflow: hidden; }
+      #pic { padding: 44px 56px; box-sizing: border-box; height: 630px; }
+      #pic .name { display: flex; align-items: center; gap: 14px; font-size: 30px; font-weight: 600; }
+      #pic .name svg { width: 46px; height: 46px; }
+      #pic h1 { font-size: 64px; font-weight: 600; line-height: 1.06; letter-spacing: -0.02em; margin: 20px 0 26px; text-wrap: balance; }
+      #pic .chart { position: relative; background: var(--panel); border: 1px solid var(--line); border-radius: 16px 16px 0 0; padding-top: 12px; overflow: hidden; }
+      #pic .chart svg { display: block; width: 1086px; height: auto; }
+      #pic .said { position: absolute; left: 24px; display: flex; flex-direction: column; justify-content: center; color: var(--on-marker); }
+      #pic .said b { font-size: 30px; font-weight: 600; line-height: 1.2; }
+      #pic .said span { font-size: 24px; }
+    </style>
+  </head>
+  <body>
+    <div id="pic"></div>
+    <script type="module">
+      import '/src/ui/styles.css';
+      import { MARK } from '/src/ui/app.ts';
+      import { parseHar } from '/src/core/har.ts';
+      import { analyze } from '/src/core/analyze.ts';
+      import { sampleHarText } from '/src/core/sample.ts';
+      import { AXIS_HEIGHT, waterfallSvg } from '/src/core/waterfall.ts';
+
+      const { entries } = parseHar(sampleHarText());
+      const f = analyze(entries).findings.find((x) => x.detector === 'repeated-calls');
+      // The rows from the long search to the end: the marked finding with what ran before and after it.
+      const from = f.entries[0] - 5;
+      const row = 15;
+      const scale = 1086 / 860;
+      const t0 = entries[from].start;
+      const rows = entries.slice(from).map((e) => ({ ...e, start: e.start - t0 }));
+      const svg = waterfallSvg(rows, { width: 860, rowHeight: row, labelWidth: 0, highlight: new Set(f.entries) });
+      const top = 12 + (AXIS_HEIGHT + 5 * row) * scale;
+      const title = f.title.replace(entries[f.entries[0]].origin, '');
+      const [what, call] = title.split(/ (?=GET )/);
+      document.querySelector('#pic').innerHTML = `
+        <div class="name">${MARK}HAR Detective</div>
+        <h1>See what slowed a page down, and how to fix it</h1>
+        <div class="chart">${svg}<div class="said" style="top:${top}px;height:${8 * row * scale}px"><b>${what}</b><b>${call}</b><span>~${Math.round(f.wastedMs)} ms avoidable</span></div></div>`;
+    </script>
+  </body>
+</html>
