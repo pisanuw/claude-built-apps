@@ -45,6 +45,19 @@ describe('what the readers find', () => {
     expect(labelText(button)).toBe(button.text.slice(0, 50_000));
   });
 
+  it('every offer of a product and its variants, in page order, however many there are', () => {
+    const node = {
+      '@type': 'ProductGroup',
+      offers: [{ price: 1 }, null, { offers: [{ price: 2 }, { price: 3 }] }],
+      hasVariant: [{ offers: { price: 4 }, hasVariant: [{ offers: [{ price: 5 }] }] }, null, 'x', { offers: [{ lowPrice: '6' }] }],
+    };
+    const { root } = readPage('');
+    expect(readProducts(root, [node, node]).structuredPrices).toEqual([1, 2, 3, 4, 5, 6, 1, 2, 3, 4, 5, 6]);
+    const many = Array.from({ length: 300_000 }, () => ({ price: 7 }));
+    expect(readProducts(root, [{ '@type': 'Product', offers: { offers: many } }]).structuredPrices).toHaveLength(300_000);
+    expect(readProducts(root, [{ '@type': 'Product', hasVariant: [{ offers: many }] }]).structuredPrices).toHaveLength(300_000);
+  });
+
   it.each([
     ['white space', ' '.repeat(45_000)],
     ['an inline script', `<script>${'a = b; '.repeat(6_000)}</script>`],
@@ -206,5 +219,15 @@ describe('time in proportion to the page', () => {
   it('a sale price', () => {
     const make = (n: number) => readPage('<ins>'.repeat(n) + '<b class="woocommerce-Price-amount">x</b>'.repeat(300) + '</ins>'.repeat(n)).root;
     expect(growth(make, (root) => readProducts(root, []), 150)).toBeLessThan(2);
+  }, 60_000);
+
+  it('product data with variants', () => {
+    const make = (n: number) => {
+      let node: Record<string, unknown> = { '@type': 'Product', offers: Array.from({ length: n * 30 }, () => ({})) };
+      for (let i = 0; i < n; i++) node = { '@type': 'Product', hasVariant: [node] };
+      return [node];
+    };
+    const { root } = readPage('');
+    expect(growth(make, (ld) => readProducts(root, ld), 200)).toBeLessThan(2);
   }, 60_000);
 });

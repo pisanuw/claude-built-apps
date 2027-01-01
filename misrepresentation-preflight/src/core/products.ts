@@ -52,19 +52,21 @@ function str(v: unknown): string | undefined {
   return typeof v === 'string' && v.trim() ? decodeEntities(v).trim() : undefined;
 }
 
-/** All the offers inside one Product node (ProductGroup variants included). */
-function offersOf(node: Record<string, unknown>): Array<Record<string, unknown>> {
+/**
+ * All the offers inside one Product node (ProductGroup variants included). Each
+ * is put in the one list `out`, by itself: a spread has a limit on its length.
+ */
+function offersOf(node: Record<string, unknown>, out: Array<Record<string, unknown>> = []): Array<Record<string, unknown>> {
   const raw = node.offers;
   const list = Array.isArray(raw) ? raw : raw ? [raw] : [];
-  const out: Array<Record<string, unknown>> = [];
   for (const o of list) {
     if (!o || typeof o !== 'object') continue;
     const offer = o as Record<string, unknown>;
-    if (Array.isArray(offer.offers)) out.push(...(offer.offers as Array<Record<string, unknown>>));
+    if (Array.isArray(offer.offers)) for (const inner of offer.offers as Array<Record<string, unknown>>) out.push(inner);
     else out.push(offer);
   }
   if (Array.isArray(node.hasVariant)) {
-    for (const v of node.hasVariant) if (v && typeof v === 'object') out.push(...offersOf(v as Record<string, unknown>));
+    for (const v of node.hasVariant) if (v && typeof v === 'object') offersOf(v as Record<string, unknown>, out);
   }
   return out;
 }
