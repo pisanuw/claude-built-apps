@@ -78,6 +78,9 @@ export interface DeleteOptions {
  * Then this browser is signed out, unless someone else has signed in in it
  * by now: their session stays. Each request leaves time for that, so the
  * stored session is read after the first and again after the sign-out's own.
+ * A sign-in in another tab at the very instant of the removal can still be
+ * lost: that tab's change to the stored session may not have reached this
+ * one yet, and the library has no "sign out only if it is still theirs".
  */
 export async function deleteAccount(confirm: string, opts: DeleteOptions): Promise<DeleteResult> {
   const env = opts.env ?? import.meta.env;
