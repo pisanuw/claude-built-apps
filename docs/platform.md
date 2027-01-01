@@ -601,7 +601,8 @@ app to forget the person (below), and only when all of them are done runs
 - A sign-in counts as recent from the session's own `amr` timestamp, not the
   user's `last_sign_in_at`. After "data-deleted" the app asks the
   sign-in service to end every session of the person (scope global, with the
-  token it sent), then signs this browser out.
+  token it sent), then signs this browser out unless someone else has signed
+  in in it by then.
 - Known small race: if another app creates a row for the person between the
   check and the sign-in's removal, that row cascades away with it. Likewise,
   an outside app that writes for the person (a game open in another tab)
