@@ -78,6 +78,7 @@ function fakeAuth(session: Session | null = null, { signOutEmits = false, signOu
       if (signOutEmits) listener?.('SIGNED_OUT', null);
       return { error: null as { message: string } | null };
     }),
+    admin: { signOut: vi.fn(async () => ({ data: null, error: null })) },
     getSession: vi.fn(async () => ({ data: { session }, error: null })),
     onAuthStateChange: vi.fn((cb: Listener) => {
       listener = cb;
