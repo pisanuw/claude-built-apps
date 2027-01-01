@@ -66,8 +66,10 @@ test('AC-25 each press of "Next comparison" makes one comparison, marks the two 
 
 test('AC-26 Play makes 4 comparisons a second and speaks only at the pause; Skip, the end, and Start again', async ({ page }) => {
   // The page's clock stands still between the step's own moves, so a slow runner adds no comparison (R3.1-3).
-  await page.clock.install();
-  await page.clock.pauseAt(new Date('2027-01-01T00:00:00Z'));
+  // Both times are fixed, so the test does not depend on the day it runs: pauseAt refuses a time the page's clock has
+  // passed. The hour between them is room for a slow runner, since the clock runs until the pause.
+  await page.clock.install({ time: new Date('2026-06-01T00:00:00Z') });
+  await page.clock.pauseAt(new Date('2026-06-01T01:00:00Z'));
   await page.goto('/#/adversary');
   await btn(page, 'Play').click();
   await expect(btn(page, 'Pause')).toBeVisible();
