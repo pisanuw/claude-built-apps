@@ -78,6 +78,10 @@ const FIXTURES: Fixture[] = [
     ],
   },
   {
+    name: 'a run of joined emoji and flags with no space, longer than a line',
+    m: [r('me', '👨‍👩‍👧‍👦'.repeat(14) + '🇳🇿🇨🇦'.repeat(8)), r('them', 'ok' + '🧑🏽‍💻'.repeat(30)), r('me', 'é'.repeat(60) + 'ﬁ'.repeat(30))],
+  },
+  {
     name: 'a link',
     m: [
       r('me', 'Look at https://example.com/a/very/long/path/that/goes/on?query=1 please'),
@@ -148,7 +152,9 @@ const FIXTURES: Fixture[] = [
   },
 ];
 
-test.describe('AC-1: the same pixels as the sketch', () => {
+declare const APPLE: boolean;
+
+test.describe('AC-4: the first state', () => {
   test.beforeEach(async ({ page }) => {
     await openHarness(page);
   });
@@ -163,58 +169,70 @@ test.describe('AC-1: the same pixels as the sketch', () => {
     expect(same.app).toBe(same.sketch);
     expect(JSON.parse(same.app)).toMatchObject({ skin: 'web', dark: true, mark: true, title: 'Laptop security' });
   });
-
-  for (const fx of FIXTURES) {
-    test(fx.name, async ({ page }) => {
-      const results = await page.evaluate(async (fx: Fixture): Promise<Result[]> => {
-        let photo: HTMLImageElement | null = null;
-        if (fx.photo) {
-          // An abstract picture the test draws itself, wider than tall.
-          const c = document.createElement('canvas');
-          c.width = 300;
-          c.height = 180;
-          const x = c.getContext('2d')!;
-          const g = x.createLinearGradient(0, 0, 300, 180);
-          g.addColorStop(0, '#f06');
-          g.addColorStop(1, '#0cf');
-          x.fillStyle = g;
-          x.fillRect(0, 0, 300, 180);
-          x.fillStyle = '#ff0';
-          x.beginPath();
-          x.arc(150, 90, 50, 0, 7);
-          x.fill();
-          photo = new Image();
-          photo.src = c.toDataURL();
-          await photo.decode();
-        }
-        const out: Result[] = [];
-        for (const look of ['web', 'code', 'whatsapp']) {
-          for (const dark of [true, false]) {
-            const base = { ...MadeUpRender.defaultChat(), ...fx.settings, skin: look, dark, photo };
-            Object.assign(st, base, { m: fx.m.map((row) => [...row]) });
-            draw();
-            const a = document.getElementById('c') as HTMLCanvasElement;
-            const b = document.getElementById('app') as HTMLCanvasElement;
-            MadeUpRender.drawPicture(b, { ...base, m: fx.m.map(([kind, text, time, reaction]) => ({ kind, text, time, reaction })) }, MadeUpRender.apple);
-            let diff = -1;
-            if (a.width === b.width && a.height === b.height) {
-              const da = a.getContext('2d')!.getImageData(0, 0, a.width, a.height).data;
-              const db = b.getContext('2d')!.getImageData(0, 0, b.width, b.height).data;
-              diff = 0;
-              for (let i = 0; i < da.length; i += 4) {
-                if (da[i] !== db[i] || da[i + 1] !== db[i + 1] || da[i + 2] !== db[i + 2] || da[i + 3] !== db[i + 3]) diff++;
-              }
-            }
-            out.push({ look, dark, sketch: [a.width, a.height], app: [b.width, b.height], diff });
-          }
-        }
-        return out;
-      }, fx);
-      expect(results).toHaveLength(6);
-      for (const res of results) {
-        expect(res.app, `${res.look} ${res.dark ? 'dark' : 'light'}: size`).toEqual(res.sketch);
-        expect(res.diff, `${res.look} ${res.dark ? 'dark' : 'light'}: pixels that differ`).toBe(0);
-      }
-    });
-  }
 });
+
+// Every iPhone and Mac takes the Apple branch (no letter-spacing correction for the system font); CI's Linux does not.
+// So the fixtures run twice: as this browser is, and with navigator.platform reporting an iPhone (R1.1-7).
+for (const apple of [false, true]) {
+  test.describe(`AC-1: the same pixels as the sketch${apple ? ', Apple branch' : ''}`, () => {
+    test.beforeEach(async ({ page }) => {
+      if (apple) await page.addInitScript(() => Object.defineProperty(Navigator.prototype, 'platform', { get: () => 'iPhone' }));
+      await openHarness(page);
+      expect(await page.evaluate(() => [MadeUpRender.apple, APPLE])).toEqual([apple, apple]);
+    });
+
+    for (const fx of FIXTURES) {
+      test(fx.name, async ({ page }) => {
+        const results = await page.evaluate(async (fx: Fixture): Promise<Result[]> => {
+          let photo: HTMLImageElement | null = null;
+          if (fx.photo) {
+            // An abstract picture the test draws itself, wider than tall.
+            const c = document.createElement('canvas');
+            c.width = 300;
+            c.height = 180;
+            const x = c.getContext('2d')!;
+            const g = x.createLinearGradient(0, 0, 300, 180);
+            g.addColorStop(0, '#f06');
+            g.addColorStop(1, '#0cf');
+            x.fillStyle = g;
+            x.fillRect(0, 0, 300, 180);
+            x.fillStyle = '#ff0';
+            x.beginPath();
+            x.arc(150, 90, 50, 0, 7);
+            x.fill();
+            photo = new Image();
+            photo.src = c.toDataURL();
+            await photo.decode();
+          }
+          const out: Result[] = [];
+          for (const look of ['web', 'code', 'whatsapp']) {
+            for (const dark of [true, false]) {
+              const base = { ...MadeUpRender.defaultChat(), ...fx.settings, skin: look, dark, photo };
+              Object.assign(st, base, { m: fx.m.map((row) => [...row]) });
+              draw();
+              const a = document.getElementById('c') as HTMLCanvasElement;
+              const b = document.getElementById('app') as HTMLCanvasElement;
+              MadeUpRender.drawPicture(b, { ...base, m: fx.m.map(([kind, text, time, reaction]) => ({ kind, text, time, reaction })) }, MadeUpRender.apple);
+              let diff = -1;
+              if (a.width === b.width && a.height === b.height) {
+                const da = a.getContext('2d')!.getImageData(0, 0, a.width, a.height).data;
+                const db = b.getContext('2d')!.getImageData(0, 0, b.width, b.height).data;
+                diff = 0;
+                for (let i = 0; i < da.length; i += 4) {
+                  if (da[i] !== db[i] || da[i + 1] !== db[i + 1] || da[i + 2] !== db[i + 2] || da[i + 3] !== db[i + 3]) diff++;
+                }
+              }
+              out.push({ look, dark, sketch: [a.width, a.height], app: [b.width, b.height], diff });
+            }
+          }
+          return out;
+        }, fx);
+        expect(results).toHaveLength(6);
+        for (const res of results) {
+          expect(res.app, `${res.look} ${res.dark ? 'dark' : 'light'}: size`).toEqual(res.sketch);
+          expect(res.diff, `${res.look} ${res.dark ? 'dark' : 'light'}: pixels that differ`).toBe(0);
+        }
+      });
+    }
+  });
+}
