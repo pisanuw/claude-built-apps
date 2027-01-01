@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   CONFIRM_WORD,
   DELETED_MESSAGE,
+  OTHER_SIGNED_IN,
   SIGN_IN_AGAIN,
   SIGN_IN_CHANGED,
   deleteAccount,
@@ -174,6 +175,8 @@ describe('only the person the panel shows', () => {
       refresh: null as Promise<void> | null,
       /** Set: the function's answer waits for this. */
       answer: null as Promise<void> | null,
+      /** What the function says once the data is gone. */
+      outcome: 'deleted' as 'deleted' | 'data-deleted',
       tell: (_s: FakeSession | null): void => undefined,
       accounts: new Set(['ann', 'bob']),
       requests: [] as { token: string; body: Record<string, unknown> }[],
@@ -183,9 +186,15 @@ describe('only the person the panel shows', () => {
         await w.refresh;
         return { data: { session: w.stored }, error: null };
       }),
-      signOut: vi.fn(async () => ({ error: null })),
+      // As supabase-js: ends the session that is stored, whoever's it is, and tells the page.
+      signOut: vi.fn(async (_o: { scope: string }) => {
+        w.stored = null;
+        w.tell(null);
+        return { error: null };
+      }),
+      admin: { signOut: vi.fn(async (_token: string, _scope: string) => ({ data: null, error: null })) },
       onAuthStateChange: (cb: (event: string, s: FakeSession | null) => void) => {
-        w.tell = (s) => cb('SIGNED_IN', s);
+        w.tell = (s) => cb(s ? 'SIGNED_IN' : 'SIGNED_OUT', s);
         return { data: { subscription: { unsubscribe: () => undefined } } };
       },
     };
@@ -197,7 +206,7 @@ describe('only the person the panel shows', () => {
       const owner = token.replace('-token', '');
       if (body.expectedUserId !== undefined && body.expectedUserId !== owner) return new Response(JSON.stringify({ status: 'session-changed' }), { status: 409 });
       w.accounts.delete(owner);
-      return new Response(JSON.stringify({ status: 'deleted' }), { status: 200 });
+      return new Response(JSON.stringify({ status: w.outcome }), { status: 200 });
     }) as unknown as typeof fetch;
     return { w, auth, client: { auth } as unknown as AccountClient, f };
   }
@@ -229,6 +238,10 @@ describe('only the person the panel shows', () => {
     const panel = await annsPanel(p);
     panel.press();
     await vi.waitFor(() => expect(panel.message()).toBe(DELETED_MESSAGE));
+    // Signed out, with the farewell on the signed-out panel.
+    expect(p.auth.signOut).toHaveBeenCalledTimes(1);
+    expect(panel.root.querySelector('.hw-signin-user')).toBeNull();
+    expect(panel.root.querySelector('.hw-signin-status')!.textContent).toBe(DELETED_MESSAGE);
     expect(p.w.requests).toEqual([{ token: 'ann-token', body: { confirm: 'DELETE', expectedUserId: 'ann' } }]);
     expect([...p.w.accounts]).toEqual(['bob']);
   });
@@ -274,18 +287,95 @@ describe('only the person the panel shows', () => {
     expect(panel.message()).toBe(SIGN_IN_CHANGED);
   });
 
-  it('still deletes only the shown person when the session changes while the request is out', async () => {
+  it('sends the token of the one session it checked, and asks for no other before the request', async () => {
     const p = world();
-    const panel = await annsPanel(p);
-    const answer = gate();
-    p.w.answer = answer.wait;
-    panel.press();
-    await vi.waitFor(() => expect(p.w.requests).toHaveLength(1));
-    p.w.stored = BOB;
-    answer.open();
-    await vi.waitFor(() => expect(panel.message()).toBe(DELETED_MESSAGE));
-    expect(p.w.requests[0].token).toBe('ann-token');
-    expect([...p.w.accounts]).toEqual(['bob']);
+    p.auth.getSession.mockImplementationOnce(async () => ({ data: { session: ANN }, error: null }));
+    p.w.stored = BOB; // every later answer
+    let asked = 0;
+    const f = ((...args: Parameters<typeof fetch>) => {
+      asked = p.auth.getSession.mock.calls.length;
+      return p.f(...args);
+    }) as typeof fetch;
+    await deleteAccount(CONFIRM_WORD, { client: p.client, env, fetch: f, expectedUserId: 'ann' });
+    expect(p.w.requests.map((r) => r.token)).toEqual(['ann-token']);
+    expect(asked).toBe(1);
+  });
+
+  describe('someone else signs in while the request is out', () => {
+    /** Ann presses, and Bob is the one signed in by the time the function answers. */
+    async function bobDuringAnns(outcome: 'deleted' | 'data-deleted', told: boolean) {
+      const p = world();
+      p.w.outcome = outcome;
+      const panel = await annsPanel(p);
+      const answer = gate();
+      p.w.answer = answer.wait;
+      panel.press();
+      await vi.waitFor(() => expect(p.w.requests).toHaveLength(1));
+      p.w.stored = BOB;
+      if (told) p.w.tell(BOB);
+      answer.open();
+      await vi.waitFor(() => expect(panel.message()).not.toBe('Deleting...'));
+      expect(p.w.requests[0].token).toBe('ann-token');
+      expect([...p.w.accounts]).toEqual(['bob']);
+      return { ...p, panel };
+    }
+
+    it('deletes only the shown person, leaves the other signed in, and says so', async () => {
+      const p = await bobDuringAnns('deleted', false);
+      expect(p.auth.signOut).not.toHaveBeenCalled();
+      expect(p.auth.admin.signOut).not.toHaveBeenCalled(); // the sign-in is gone, and its sessions with it
+      expect(p.w.stored).toBe(BOB);
+      expect(p.panel.message()).toBe(`${DELETED_MESSAGE} ${OTHER_SIGNED_IN}`);
+      expect(OTHER_SIGNED_IN).toBe('Meanwhile, this browser was signed in to a different account. That account was not deleted, and it stays signed in.');
+    });
+
+    it('ends the deleted person\'s own sessions, with their token, when their sign-in is kept', async () => {
+      const p = await bobDuringAnns('data-deleted', false);
+      expect(p.auth.signOut).not.toHaveBeenCalled();
+      expect(p.auth.admin.signOut.mock.calls).toEqual([['ann-token', 'global']]);
+      expect(p.w.stored).toBe(BOB);
+      expect(p.panel.message()).toBe(`${DELETED_MESSAGE} ${OTHER_SIGNED_IN}`);
+    });
+
+    it('never tells the other person that their account is deleted, then or at their own sign-out', async () => {
+      const p = await bobDuringAnns('deleted', true);
+      const status = () => p.panel.root.querySelector('.hw-signin-status')!.textContent;
+      expect(p.panel.root.querySelector('.hw-signin-user')!.textContent).toBe('Signed in as bob@example.com');
+      expect(status()).toBe('');
+      p.w.tell(null); // Bob signs out in the other tab
+      expect(p.panel.root.querySelector('.hw-signin-user')).toBeNull();
+      expect(status()).toBe('');
+    });
+
+    it('answers all the same when ending the deleted person\'s sessions fails', async () => {
+      const p = world();
+      p.w.outcome = 'data-deleted';
+      p.auth.getSession.mockImplementationOnce(async () => ({ data: { session: ANN }, error: null }));
+      p.w.stored = BOB;
+      p.auth.admin.signOut.mockRejectedValueOnce(new Error('offline'));
+      expect(await deleteAccount(CONFIRM_WORD, { client: p.client, env, fetch: p.f, expectedUserId: 'ann' })).toEqual({
+        status: 'data-deleted',
+        message: `${DELETED_MESSAGE} ${OTHER_SIGNED_IN}`,
+        otherSession: true,
+      });
+    });
+
+    it('leaves a session that names nobody', async () => {
+      const p = world();
+      p.auth.getSession.mockImplementationOnce(async () => ({ data: { session: ANN }, error: null }));
+      p.w.stored = { access_token: 'x' } as FakeSession;
+      expect(await deleteAccount(CONFIRM_WORD, { client: p.client, env, fetch: p.f, expectedUserId: 'ann' })).toMatchObject({ otherSession: true });
+      expect(p.auth.signOut).not.toHaveBeenCalled();
+    });
+  });
+
+  it('signs out as before when nobody is signed in any more, or the session cannot be read', async () => {
+    for (const later of [async () => ({ data: { session: null }, error: null }), async () => { throw new Error('lock'); }]) {
+      const p = world();
+      p.auth.getSession.mockImplementationOnce(async () => ({ data: { session: ANN }, error: null })).mockImplementationOnce(later);
+      expect(await deleteAccount(CONFIRM_WORD, { client: p.client, env, fetch: p.f, expectedUserId: 'ann' })).toEqual({ status: 'deleted', message: DELETED_MESSAGE });
+      expect(p.auth.signOut.mock.calls).toEqual([[{ scope: 'local' }]]);
+    }
   });
 
   it('shows the function\'s refusal when the token is not the person\'s the session names', async () => {
