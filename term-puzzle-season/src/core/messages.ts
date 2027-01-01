@@ -368,7 +368,7 @@ export const PRIVACY: readonly { heading: string; lines: readonly string[] }[] =
       'Signed in, on the home page, "Export my data" downloads one file of what the app keeps for you: when you first and last used the app; the groups you run, with their seasons and puzzles; your nickname in each group you joined; the inputs you were handed, and when; each stage you solved and when; your wrong answers, as a count for each puzzle (not their times); and the times of join codes you typed that did not exist. A library puzzle\'s input is in it as the seed it is made from. The text of an input of an organiser\'s own puzzle is not in it: neither the one you were handed nor, for an organiser, the ones you uploaded.',
       '"Delete my data" deletes it and keeps your account: the groups you run, with every player\'s progress in them, and your own progress in other groups.',
       '"Leave this group", on a group\'s page, deletes your input and answers in that group.',
-      'To delete your account itself, open your name at the top right and choose "Delete my account". That deletes your account and your data in every HintWise app.',
+      'To delete your account itself, open your name at the top right and choose "Delete my account". That deletes your account, and your data in every HintWise app but UpvoteMe, PasteMD, YPai, Chess TD and MeetMe. It does not reach those five: if you used any of them, delete what you made there, or email support@hintwise.org.',
     ],
   },
 ];
