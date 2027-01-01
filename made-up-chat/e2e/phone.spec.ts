@@ -2,6 +2,7 @@
 // and AC-18 (layout with the deploy's footer, tap targets).
 import { expect, test } from '@playwright/test';
 import { SHARE_STUB, differsFromPreview, open, withFooter } from './helpers';
+import { TEST_KEY, replies, standIn } from './stand-in';
 
 test('the phone is touch-first, as AC-14 defines it', async ({ page }) => {
   await open(page);
@@ -114,4 +115,31 @@ test('AC-18: at 375 px with the footer, no sideways scroll, the preview first, e
   const f = await page.locator('site-footer').boundingBox();
   const about = await page.locator('.about').boundingBox();
   expect(f!.y).toBeGreaterThan(about!.y);
+});
+
+test('AC-18 with AI replies (milestone 2): the replies fit at 375 px, and every control in them is at least 44 by 44', async ({ page }) => {
+  await standIn(page, () => ({ json: replies('A reply that is long enough to wrap onto a second line on a phone', 'Two', 'Three') }));
+  await withFooter(page);
+  await open(page);
+  await page.getByLabel('Your Anthropic API key').fill(TEST_KEY);
+  await page.getByRole('button', { name: 'Keep my key' }).tap();
+  await page.getByRole('button', { name: 'Add a message' }).tap();
+  await page.keyboard.type('Go on then');
+  await page.getByRole('button', { name: 'Suggest replies' }).tap();
+  await expect(page.getByLabel('Reply 3', { exact: true })).toHaveValue('Three');
+  const wide = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
+  expect(wide[0]).toBeLessThanOrEqual(wide[1]);
+  const small = await page.evaluate(() => {
+    const out: string[] = [];
+    for (const el of document.querySelectorAll('.ai button, .ai input, .ai textarea')) {
+      const e = el as HTMLElement;
+      if (e.closest('[hidden]') || e.getClientRects().length === 0) continue;
+      const r = e.getBoundingClientRect();
+      if (r.width < 44 || r.height < 44) out.push(`${e.outerHTML.slice(0, 80)} ${r.width}x${r.height}`);
+    }
+    return out;
+  });
+  expect(small).toEqual([]);
+  await page.getByRole('button', { name: 'Use this one (reply 1)' }).tap();
+  await expect(page.getByLabel('Message 8', { exact: true })).toHaveValue(/^A reply that is long/);
 });

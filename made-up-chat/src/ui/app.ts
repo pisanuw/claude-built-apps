@@ -13,6 +13,7 @@ import {
   drawnIn,
   kindsFor,
   newMessageAfter,
+  placeReply,
   type Chat,
   type ClockIcon,
   type ExampleName,
@@ -20,10 +21,14 @@ import {
   type Look,
   type Photo,
 } from '../chat';
+import { askOwnKey, browserStorage, type Outcome } from '../ai';
 import { FILE_NAME, bufferOf, makePng, saveWay, type Device, type SaveWay } from '../export';
 import { browserPhotoDeps, decodePhoto } from '../photo';
 import { isApple } from '../render/common';
 import { drawPicture, type Plan } from '../render/picture';
+import { el } from './dom';
+import { repliesPanel } from './replies';
+import type { ReplyInput } from '../replies';
 
 export const TEXT = {
   loading: 'Loading fonts…',
@@ -36,7 +41,8 @@ export const TEXT = {
   full: `A chat holds at most ${MAX_MESSAGES} messages.`,
   replace: 'Replace the chat you have typed?',
   hold: 'Press and hold the picture to save it.',
-  privacy: 'What you type and the photo you choose stay on your device. Visits are counted without cookies.',
+  // AC-25 replaces AC-16's sentence now that replies can be asked for.
+  privacy: 'What you type stays on your device unless you ask for AI replies. The photo you choose never leaves it. Visits are counted without cookies.',
   notShown: 'not shown in this look',
   share: 'Share picture',
   save: 'Save picture',
@@ -59,6 +65,12 @@ export interface AppDeps {
   apple: boolean;
   /** Milliseconds, for the share's grace period. */
   now(): number;
+  /** This browser's localStorage: the own key is kept there (AC-21). */
+  storage: Storage;
+  /** One request for replies with the person's own key (AC-22). */
+  askReplies(key: string, input: ReplyInput, signal: AbortSignal): Promise<Outcome>;
+  /** Calls back when another tab changes localStorage. */
+  onStorage(listener: () => void): void;
 }
 
 export interface App {
@@ -68,19 +80,6 @@ export interface App {
   readonly canvas: HTMLCanvasElement;
   /** Resolves when the first font load has settled. */
   readonly fontsReady: Promise<void>;
-}
-
-type Attrs = Record<string, string | number | boolean | ((e: Event) => void) | undefined>;
-
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Attrs = {}, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] {
-  const e = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs)) {
-    if (v === undefined || v === false) continue;
-    if (typeof v === 'function') e.addEventListener(k.slice(2), v);
-    else e.setAttribute(k, v === true ? '' : String(v));
-  }
-  e.append(...kids);
-  return e;
 }
 
 export function defaultDeps(win: Window): AppDeps {
@@ -100,6 +99,9 @@ export function defaultDeps(win: Window): AppDeps {
     track: (name, props) => win.hintwise?.track?.(name, props),
     apple: isApple(nav),
     now: () => Date.now(),
+    storage: browserStorage(win),
+    askReplies: (key, input, signal) => askOwnKey(key, input, signal),
+    onStorage: (listener) => win.addEventListener('storage', listener),
   };
 }
 
@@ -182,6 +184,21 @@ export function mount(root: HTMLElement, given: Partial<AppDeps> = {}): App {
   const empty = el('p', { class: 'empty' }, TEXT.empty);
   const add = el('button', { type: 'button', onclick: () => addAt(st.m.length) }, 'Add a message');
   const fullNote = el('p', { class: 'note', hidden: true }, TEXT.full);
+  const ai = repliesPanel(
+    {
+      chat: () => st,
+      use: (text) => {
+        const at = placeReply(st, text);
+        if (at < 0) return false;
+        dirty = true;
+        renderMessages();
+        redraw();
+        msgs.querySelectorAll('textarea')[at]?.focus();
+        return true;
+      },
+    },
+    { storage: deps.storage, askReplies: deps.askReplies, onStorage: deps.onStorage },
+  );
   const editor = el(
     'section',
     { class: 'ed', 'aria-label': 'Chat' },
@@ -193,6 +210,7 @@ export function mount(root: HTMLElement, given: Partial<AppDeps> = {}): App {
     msgs,
     el('div', { class: 'row' }, add),
     fullNote,
+    ai.element,
   );
   root.replaceChildren(el('div', { class: 'layout' }, preview, editor));
 
@@ -203,6 +221,7 @@ export function mount(root: HTMLElement, given: Partial<AppDeps> = {}): App {
     canvas.setAttribute('aria-label', describe(st));
     hold.hidden = true;
     renderStatus();
+    ai.update();
   }
 
   function renderStatus(): void {

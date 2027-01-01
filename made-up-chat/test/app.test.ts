@@ -2,9 +2,12 @@
 // The page around the picture, under jsdom with a recording canvas: AC-3 to AC-19 as far as the DOM shows them.
 // Pixels, real fonts, real files and the real share and download are checked in Playwright (e2e/).
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Outcome } from '../src/ai';
 import type { Photo } from '../src/chat';
 import { pngChunks } from '../src/export';
-import { SHARE_GRACE_MS, TEXT, mount, type App, type AppDeps } from '../src/ui/app';
+import { replyInput, type ReplyInput } from '../src/replies';
+import { SHARE_GRACE_MS, TEXT, defaultDeps, mount, type App, type AppDeps } from '../src/ui/app';
+import { AI_TEXT, WHY_TEXT } from '../src/ui/replies';
 import { FakeContext, dataUrlOf, installPath2D, pngBytes } from './fake-canvas';
 
 const contexts = new WeakMap<HTMLCanvasElement, FakeContext>();
@@ -68,6 +71,9 @@ function setup(over: Partial<AppDeps> = {}): Harness {
     track: vi.fn(),
     apple: false,
     now: () => clock,
+    storage: localStorage,
+    askReplies: vi.fn(() => new Promise<Outcome>(() => {})),
+    onStorage: vi.fn(),
     ...over,
   };
   const app = mount(root, deps);
@@ -632,7 +638,8 @@ describe('AC-16: nothing is kept', () => {
     expect(sessionStorage.length).toBe(0);
     expect(document.cookie).toBe('');
     expect(h.root.textContent).toContain(TEXT.privacy);
-    expect(TEXT.privacy).toBe('What you type and the photo you choose stay on your device. Visits are counted without cookies.');
+    // AC-25 replaced AC-16's sentence once replies can be asked for.
+    expect(TEXT.privacy).toBe('What you type stays on your device unless you ask for AI replies. The photo you choose never leaves it. Visits are counted without cookies.');
   });
 });
 
@@ -747,5 +754,275 @@ describe('R1.3-3: a photo decoded after a change of look', () => {
     await Promise.resolve();
     h.button('WhatsApp').click();
     expect(h.button('Remove photo').disabled).toBe(false);
+  });
+});
+
+describe('AI replies (milestone 2)', () => {
+  const KEY = 'sk-ant-test-not-a-real-key';
+  const ai = () => h.root.querySelector('.ai') as HTMLElement;
+  const aiStatus = () => ai().querySelector('.ai-status')!.textContent;
+  const suggest = () => h.button(AI_TEXT.suggest);
+  /** "Try again" is also the fonts' button: look inside the panel. */
+  const again = () => [...ai().querySelectorAll('button')].find((b) => b.textContent == AI_TEXT.tryAgain)!;
+  const keyField = () => h.field(AI_TEXT.keyLabel) as HTMLInputElement;
+  const replyBoxes = () => [...ai().querySelectorAll<HTMLTextAreaElement>('.replies-list textarea')];
+  const shown = (e: Element) => !e.closest('[hidden]');
+  const settle = () => new Promise((r) => setTimeout(r, 0));
+  /** The app with a stand-in for the request: each call waits until the test answers it. */
+  function withAsk() {
+    const calls: { key: string; input: ReplyInput; signal: AbortSignal; answer: (o: Outcome) => void }[] = [];
+    const askReplies = vi.fn((key: string, input: ReplyInput, signal: AbortSignal) => new Promise<Outcome>((answer) => calls.push({ key, input, signal, answer })));
+    let other: () => void = () => {};
+    h = setup({ askReplies, onStorage: (l) => (other = l) });
+    return { calls, askReplies, otherTab: () => other() };
+  }
+  const yourTurn = (text = 'Then change them back.') => {
+    h.button('Add a message').click();
+    type(h.boxes().at(-1)!, text);
+  };
+
+  beforeEach(() => localStorage.clear());
+
+  it('AC-20: disabled with its sentence until your message is last; a blank message after it keeps it on', async () => {
+    withAsk();
+    await h.app.fontsReady;
+    expect(suggest().disabled).toBe(true);
+    expect(aiStatus()).toBe(AI_TEXT.writeFirst);
+    yourTurn();
+    expect(suggest().disabled).toBe(false);
+    expect(aiStatus()).toBe('');
+    key(h.boxes().at(-1)!, 'Enter');
+    expect(h.boxes()).toHaveLength(8);
+    expect(suggest().disabled).toBe(false);
+    h.button('New chat').click();
+    expect(suggest().disabled).toBe(true);
+  });
+
+  it('AC-20: the note takes up to 200 code points', () => {
+    const note = h.field(AI_TEXT.note) as HTMLInputElement;
+    type(note, '😂'.repeat(201));
+    expect([...note.value]).toHaveLength(200);
+    type(note, 'short');
+    expect(note.value).toBe('short');
+  });
+
+  it('AC-21: a press without a key asks for one and sends nothing; a typed key is kept by "Keep my key" until "Forget my key"', async () => {
+    const { askReplies } = withAsk();
+    await h.app.fontsReady;
+    yourTurn();
+    suggest().click();
+    expect(askReplies).not.toHaveBeenCalled();
+    expect(aiStatus()).toBe(AI_TEXT.needKey);
+    expect(document.activeElement).toBe(keyField());
+    h.button(AI_TEXT.keepKey).click();
+    expect(aiStatus()).toBe(AI_TEXT.needKey);
+    type(keyField(), ` ${KEY} `);
+    h.button(AI_TEXT.keepKey).click();
+    expect(localStorage.getItem('hintwise.anthropicKey')).toBe(KEY);
+    expect(keyField().value).toBe('');
+    expect(shown(keyField())).toBe(false);
+    expect(ai().textContent).toContain(AI_TEXT.keyKept);
+    expect(document.activeElement).toBe(h.button(AI_TEXT.forget));
+    h.button(AI_TEXT.forget).click();
+    expect(localStorage.getItem('hintwise.anthropicKey')).toBeNull();
+    expect(shown(keyField())).toBe(true);
+    expect(document.activeElement).toBe(keyField());
+  });
+
+  it('AC-21: a key typed and not kept is kept by the press itself', async () => {
+    const { calls } = withAsk();
+    await h.app.fontsReady;
+    yourTurn();
+    type(keyField(), KEY);
+    suggest().click();
+    expect(calls[0].key).toBe(KEY);
+    expect(localStorage.getItem('hintwise.anthropicKey')).toBe(KEY);
+  });
+
+  it('AC-21: a browser that will not keep the key says so and sends nothing', async () => {
+    const refusing = { getItem: () => null, setItem: () => { throw new Error('denied'); }, removeItem: () => {} } as unknown as Storage;
+    const askReplies = vi.fn();
+    h = setup({ storage: refusing, askReplies });
+    await h.app.fontsReady;
+    yourTurn();
+    type(keyField(), KEY);
+    suggest().click();
+    expect(aiStatus()).toBe(AI_TEXT.notKept);
+    expect(askReplies).not.toHaveBeenCalled();
+  });
+
+  it('AC-21: forgotten in another tab, the key is not used: the next press asks for a key; the other tab\'s change shows at once', async () => {
+    const { askReplies, otherTab } = withAsk();
+    await h.app.fontsReady;
+    localStorage.setItem('hintwise.anthropicKey', KEY);
+    otherTab();
+    expect(shown(keyField())).toBe(false);
+    yourTurn();
+    localStorage.removeItem('hintwise.anthropicKey');
+    // Before the other tab's event arrives, the press reads the storage and asks for a key.
+    suggest().click();
+    expect(askReplies).not.toHaveBeenCalled();
+    expect(aiStatus()).toBe(AI_TEXT.needKey);
+    expect(shown(keyField())).toBe(true);
+  });
+
+  it('AC-22 and AC-24: sends the chat as replyInput makes it; while waiting says so, with the button off and Cancel; Cancel is quiet', async () => {
+    const { calls } = withAsk();
+    await h.app.fontsReady;
+    localStorage.setItem('hintwise.anthropicKey', KEY);
+    type(h.field(AI_TEXT.note) as HTMLInputElement, 'dry');
+    yourTurn();
+    const before = h.boxes().map((b) => b.value);
+    suggest().click();
+    expect(calls).toHaveLength(1);
+    expect(calls[0].input).toEqual(replyInput(h.app.state, 'dry'));
+    expect(aiStatus()).toBe(AI_TEXT.waiting);
+    expect(suggest().disabled).toBe(true);
+    const cancel = h.button(AI_TEXT.cancel);
+    expect(cancel.hidden).toBe(false);
+    suggest().click();
+    expect(calls).toHaveLength(1);
+    cancel.click();
+    expect(calls[0].signal.aborted).toBe(true);
+    expect(cancel.hidden).toBe(true);
+    expect(aiStatus()).toBe('');
+    expect(document.activeElement).toBe(suggest());
+    // The cancelled request's late answer is dropped.
+    calls[0].answer({ kind: 'replies', replies: ['late'] });
+    await settle();
+    expect(replyBoxes()).toHaveLength(0);
+    expect(h.boxes().map((b) => b.value)).toEqual(before);
+  });
+
+  it('AC-24: each failure shows its own sentence, and the chat is unchanged; a cancel shows none', async () => {
+    const { calls } = withAsk();
+    await h.app.fontsReady;
+    localStorage.setItem('hintwise.anthropicKey', KEY);
+    yourTurn();
+    const before = h.boxes().map((b) => b.value);
+    const sentences = new Set<string>();
+    for (const why of ['key', 'limit', 'connection', 'unreadable', 'declined', 'other'] as const) {
+      suggest().click();
+      calls.at(-1)!.answer({ kind: 'failed', why });
+      await settle();
+      expect(aiStatus()).toBe(WHY_TEXT[why]);
+      sentences.add(aiStatus()!);
+      expect(h.boxes().map((b) => b.value)).toEqual(before);
+      expect(suggest().disabled).toBe(false);
+    }
+    expect(sentences.size).toBe(6);
+    suggest().click();
+    calls.at(-1)!.answer({ kind: 'failed', why: 'cancelled' });
+    await settle();
+    expect(aiStatus()).toBe('');
+  });
+
+  it('AC-23 and S2-2: up to three editable replies; "Use this one" puts the edited reply in the blank message\'s place and redraws', async () => {
+    const { calls } = withAsk();
+    await h.app.fontsReady;
+    localStorage.setItem('hintwise.anthropicKey', KEY);
+    h.button('New chat').click();
+    yourTurn('hi');
+    key(h.boxes()[0], 'Enter');
+    expect(h.app.state.m.map((m) => [m.kind, m.text])).toEqual([
+      ['me', 'hi'],
+      ['them', ''],
+    ]);
+    suggest().click();
+    calls[0].answer({ kind: 'replies', replies: ['One', 'Two', 'Three'] });
+    await settle();
+    expect(replyBoxes().map((b) => b.value)).toEqual(['One', 'Two', 'Three']);
+    expect(document.activeElement).toBe(replyBoxes()[0]);
+    // Nothing is added without a press.
+    expect(h.app.state.m).toHaveLength(2);
+    replyBoxes()[1].value = 'Two, edited';
+    h.button('Use this one (reply 2)').click();
+    expect(h.app.state.m.map((m) => [m.kind, m.text])).toEqual([
+      ['me', 'hi'],
+      ['them', 'Two, edited'],
+    ]);
+    expect(h.texts()).toEqual(expect.arrayContaining(['Two, edited']));
+    expect(replyBoxes()).toHaveLength(0);
+    expect(document.activeElement).toBe(h.boxes()[1]);
+    expect(suggest().disabled).toBe(true);
+  });
+
+  it('AC-23: with no blank message it is added at the end; "Try again" replaces the replies; "Close" changes nothing', async () => {
+    const { calls } = withAsk();
+    await h.app.fontsReady;
+    localStorage.setItem('hintwise.anthropicKey', KEY);
+    yourTurn('And?');
+    suggest().click();
+    calls[0].answer({ kind: 'replies', replies: ['A', 'B', 'C'] });
+    await settle();
+    again().click();
+    expect(calls).toHaveLength(2);
+    expect(replyBoxes().map((b) => b.value)).toEqual(['A', 'B', 'C']);
+    calls[1].answer({ kind: 'replies', replies: ['D'] });
+    await settle();
+    expect(replyBoxes().map((b) => b.value)).toEqual(['D']);
+    const before = h.app.state.m.map((m) => m.text);
+    h.button(AI_TEXT.close).click();
+    expect(replyBoxes()).toHaveLength(0);
+    expect(h.app.state.m.map((m) => m.text)).toEqual(before);
+    expect(document.activeElement).toBe(suggest());
+    suggest().click();
+    calls[2].answer({ kind: 'replies', replies: ['E'] });
+    await settle();
+    h.button('Use this one (reply 1)').click();
+    expect(h.app.state.m.at(-1)).toMatchObject({ kind: 'them', text: 'E' });
+    expect(h.app.state.m).toHaveLength(before.length + 1);
+  });
+
+  it('AC-23: using a reply while "Try again" is still running drops that request', async () => {
+    const { calls } = withAsk();
+    await h.app.fontsReady;
+    localStorage.setItem('hintwise.anthropicKey', KEY);
+    yourTurn();
+    suggest().click();
+    calls[0].answer({ kind: 'replies', replies: ['A'] });
+    await settle();
+    again().click();
+    h.button('Use this one (reply 1)').click();
+    expect(calls[1].signal.aborted).toBe(true);
+    calls[1].answer({ kind: 'replies', replies: ['late'] });
+    await settle();
+    expect(replyBoxes()).toHaveLength(0);
+    expect(aiStatus()).toBe(AI_TEXT.writeFirst);
+  });
+
+  it('AC-23: a full chat with no blank message cannot take a reply, and says so', async () => {
+    const { calls } = withAsk();
+    await h.app.fontsReady;
+    localStorage.setItem('hintwise.anthropicKey', KEY);
+    h.app.state.m = Array.from({ length: 200 }, (_, i) => ({ kind: i % 2 ? 'them' : 'me', text: `m${i}`, time: '', reaction: '' }) as const).map((m) => ({ ...m }));
+    h.app.state.m[199].kind = 'me';
+    type(h.field('Title'), 'redraw');
+    suggest().click();
+    calls[0].answer({ kind: 'replies', replies: ['A'] });
+    await settle();
+    h.button('Use this one (reply 1)').click();
+    expect(h.app.state.m).toHaveLength(200);
+    expect(aiStatus()).toBe(AI_TEXT.full);
+  });
+
+  it('AC-25: says what is sent beside the button before any press, and the privacy sentence says when words leave', () => {
+    expect(AI_TEXT.sends).toBe('Asking for replies sends the messages in this chat and your note to Anthropic. Your photo is never sent.');
+    expect(ai().textContent).toContain(AI_TEXT.sends);
+    expect(suggest().getAttribute('aria-describedby')).toBe('ai-sends');
+    expect(document.getElementById('ai-sends')!.textContent).toBe(AI_TEXT.sends);
+    expect(h.root.querySelector('.pv .note')!.textContent).toBe(
+      'What you type stays on your device unless you ask for AI replies. The photo you choose never leaves it. Visits are counted without cookies.',
+    );
+  });
+
+  it('the default dependencies keep the key in localStorage, ask with the own key and listen for other tabs', () => {
+    const deps = defaultDeps(window);
+    expect(deps.storage).toBe(localStorage);
+    const listen = vi.spyOn(window, 'addEventListener');
+    const l = () => {};
+    deps.onStorage(l);
+    expect(listen).toHaveBeenCalledWith('storage', l);
+    expect(typeof deps.askReplies).toBe('function');
   });
 });

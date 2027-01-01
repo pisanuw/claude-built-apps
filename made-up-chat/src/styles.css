@@ -88,6 +88,21 @@ label.c { display: flex; gap: 8px; align-items: center; min-height: 44px; }
 .off-note { grid-column: 2 / -1; margin: -4px 0 0; font-size: 14px; color: var(--muted); }
 .empty { color: var(--muted); }
 
+/* AI replies (milestone 2). */
+.ai { margin-top: 20px; padding-top: 4px; border-top: 1px solid var(--line); }
+.ai .hint { font-size: 13px; }
+.ai .key { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; margin: 12px 0; }
+.ai .key[hidden] { display: none; }
+.ai .key p { margin: 0; flex: 1 1 100%; }
+.ai .key.row p { flex: 1 1 auto; }
+.ai > .row { margin: 12px 0 0; }
+.ai-status { min-height: 1.45em; margin: 8px 0 0; }
+.ai-status:empty { min-height: 0; }
+.replies[hidden] { display: none; }
+.replies-list { list-style: none; padding: 0; margin: 8px 0 0; }
+.replies-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: start; margin-bottom: 8px; }
+.replies-list textarea { width: 100%; resize: vertical; }
+
 .frame canvas { width: 100%; height: auto; display: block; border: 1px solid var(--line); border-radius: 10px; }
 .status p { margin: 8px 0 0; }
 .status p[hidden] { display: none; }
@@ -104,4 +119,6 @@ label.c { display: flex; gap: 8px; align-items: center; min-height: 44px; }
   .pv { max-width: 393px; margin: 0 auto; width: 100%; }
   .m { grid-template-columns: 104px minmax(0, 1fr); }
   .m .t { grid-column: 2; }
+  .replies-list li { grid-template-columns: minmax(0, 1fr); }
+  .replies-list li button { justify-self: start; }
 }
