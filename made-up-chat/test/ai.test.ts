@@ -96,6 +96,9 @@ describe('AC-24: each failure has its own kind, and a cancel is quiet', () => {
     ['500', () => apiError(500, 'api_error', 'oops'), 'other'],
     ['529', () => apiError(529, 'overloaded_error', 'Overloaded'), 'other'],
     ['unreadable', () => json(200, message('Sure!')), 'unreadable'],
+    // R3.1-2: content blocks that are not objects, on the own-key path too.
+    ['unreadable, a null block', () => json(200, { ...message(''), content: [null] }), 'unreadable'],
+    ['unreadable, a number block', () => json(200, { ...message(''), content: [1] }), 'unreadable'],
     ['refusal', () => json(200, message('', 'refusal')), 'declined'],
   ];
   for (const [name, answer, why] of cases) {

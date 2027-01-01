@@ -112,10 +112,11 @@ export function requestBody(input: ReplyInput): Anthropic.Messages.MessageCreate
 
 export type Read = { kind: 'replies'; replies: string[] } | { kind: 'declined' } | { kind: 'unreadable' };
 
-/** The text blocks of an answer, read by their type (never `content[0]`). */
-function textOf(content: readonly { type: string }[]): string {
+/** The text blocks of an answer, read by their type (never `content[0]`); a block that is not an object is skipped, so a
+ * malformed answer is unreadable, never a TypeError (R3.1-2). */
+function textOf(content: readonly unknown[]): string {
   return content
-    .filter((b): b is { type: 'text'; text: string } => b.type == 'text' && typeof (b as { text?: unknown }).text == 'string')
+    .filter((b): b is { type: 'text'; text: string } => typeof b == 'object' && b !== null && (b as { type?: unknown }).type == 'text' && typeof (b as { text?: unknown }).text == 'string')
     .map((b) => b.text)
     .join('');
 }
@@ -140,7 +141,7 @@ function parse(text: string): unknown {
  * Reads the replies from an answer: up to three non-blank strings, trimmed and cut to fit a message box. A refusal is
  * "declined"; anything else without a usable reply is "unreadable".
  */
-export function readReplies(message: { stop_reason?: string | null; content?: readonly { type: string }[] | null }): Read {
+export function readReplies(message: { stop_reason?: string | null; content?: readonly unknown[] | null }): Read {
   if (message.stop_reason == 'refusal') return { kind: 'declined' };
   // An answer with no content array cannot be read (Manager's observation 1): never a TypeError sorted as "other".
   if (!Array.isArray(message.content)) return { kind: 'unreadable' };

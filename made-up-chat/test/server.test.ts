@@ -295,6 +295,16 @@ describe('AC-29 and section 6: the gateway\'s other answers', () => {
       expect([res.status, await bodyOf(res)]).toEqual([502, { error: 'upstream' }]);
     });
 
+  it('R3.1-2: content blocks that are not objects make the answer unreadable; handle() does not throw', async () => {
+    for (const content of [[null], [1], ['text'], [null, { type: 'text', text: '{"replies":["x"]}' }]]) {
+      const res = await handle(post(good()), ENV, standIn(() => json(200, { ...message(''), content })).deps);
+      const ok = content.length == 2;
+      // The last form: the good block after a null one is still read (the nearest right case).
+      expect([res.status, await bodyOf(res)]).toEqual(ok ? [200, { replies: ['x'] }] : [502, { error: 'unreadable' }]);
+    }
+    expect(() => fromGateway(200, '{"content":[null]}')).not.toThrow();
+  });
+
   it('a refusal is 502 refused; an answer without usable replies is 502 unreadable', async () => {
     const refusal = await handle(post(good()), ENV, standIn(() => json(200, message('', 'refusal'))).deps);
     expect([refusal.status, await bodyOf(refusal)]).toEqual([502, { error: 'refused' }]);

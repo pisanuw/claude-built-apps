@@ -87,6 +87,9 @@ describe('reading the answer', () => {
   });
   it('reads JSON in a code fence or with words around it, and text split over several blocks', () => {
     expect(readReplies(answer('```json\n{"replies": ["A"]}\n```'))).toEqual({ kind: 'replies', replies: ['A'] });
+    // R3.1-2: a block that is not an object is skipped, never read.
+    expect(readReplies({ stop_reason: 'end_turn', content: [null, 1, 'x'] })).toEqual({ kind: 'unreadable' });
+    expect(readReplies({ stop_reason: 'end_turn', content: [null, { type: 'text', text: '{"replies": ["C"]}' }] })).toEqual({ kind: 'replies', replies: ['C'] });
     expect(readReplies(answer('Here you go: {"replies": ["B"]} Enjoy.'))).toEqual({ kind: 'replies', replies: ['B'] });
     const split = { stop_reason: 'end_turn', content: [{ type: 'thinking', thinking: '' }, { type: 'text', text: '{"replies": ' }, { type: 'text', text: '["C"]}' }] };
     expect(readReplies(split)).toEqual({ kind: 'replies', replies: ['C'] });
