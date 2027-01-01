@@ -2,7 +2,7 @@
 // (AC-7). The pixels themselves are compared with the sketch in Playwright (AC-1).
 import { beforeAll, describe, expect, it } from 'vitest';
 import { applyExample, defaultChat, type Chat, type Kind, type Message } from '../src/chat';
-import { CS, SF, clamp, cut, font, isApple, longestFit, words, wrap, type G } from '../src/render/common';
+import { CS, SF, clamp, cut, cutPoint, font, isApple, words, wrap, type G } from '../src/render/common';
 import { layCode } from '../src/render/code';
 import { D, doodles, place } from '../src/render/doodles';
 import { drawPicture, MAX_H_2X, MAX_H_3X, MAX_PIXELS, plan, pixelSize } from '../src/render/picture';
@@ -64,13 +64,53 @@ describe('the shared helpers', () => {
     }
   });
 
-  it('R1.1-2: finds the same cut as the sketch\'s count-down, by halving', () => {
-    const countDown = (len: number, fits: (n: number) => boolean) => {
-      let n = len;
-      while (n > 1 && !fits(n)) n--;
-      return n;
-    };
-    for (let len = 1; len < 60; len++) for (let cap = 0; cap <= len + 1; cap++) expect(longestFit(len, (n) => n <= cap)).toBe(countDown(len, (n) => n <= cap));
+  // The sketch's rule: count down from the whole word until a prefix fits, or stop at 1.
+  const countDown = (len: number, fits: (n: number) => boolean) => {
+    let n = len;
+    while (n > 1 && !fits(n)) n--;
+    return n;
+  };
+
+  it('R1.1-2: finds the same cut as the sketch\'s count-down where widths only grow (plain letters)', () => {
+    for (let len = 1; len < 60; len++) {
+      const gr = [...'x'.repeat(len)];
+      for (let cap = 0; cap <= len + 1; cap++) expect(cutPoint(gr, (n) => n <= cap)).toBe(countDown(len, (n) => n <= cap));
+    }
+  });
+
+  it('R1.2-1: finds the same cut as the sketch\'s count-down inside runs of joined emoji, where widths shrink', () => {
+    // A stand-in for how a browser draws them: a known joined sequence or flag as one emoji, a part of one as each of
+    // its pieces ("👨‍👩" two, "👨‍👩‍👧" one), anything else one per grapheme.
+    const KNOWN = new Set(['👨‍👩‍👧‍👦', '👨‍👩‍👧', '👩‍👩‍👦', '👨‍❤️‍👨', '🧑🏽‍💻', '🏳️‍🌈', '🇳🇿', '🇨🇦']);
+    const drawn = (t: string) =>
+      [...new Intl.Segmenter().segment(t)].reduce(
+        (w, { segment }) => w + (KNOWN.has(segment) ? 1 : segment.split('\u200d').filter((p) => p.replace(/\ufe0f/g, '')).length || 1),
+        0,
+      );
+    expect(drawn('👨‍👩')).toBeGreaterThan(drawn('👨‍👩‍👧'));
+    let shrinking = 0;
+    for (const unit of ['👨‍👩‍👧‍👦', '👨‍👩‍👧', '👩‍👩‍👦', '👨‍❤️‍👨', '🧑🏽‍💻', '🏳️‍🌈', '🇳🇿🇨🇦']) {
+      for (let reps = 1; reps <= 20; reps++) {
+        for (const before of ['', 'a', 'ab']) {
+          const gr = [...(before + unit.repeat(reps))];
+          for (let cap = 0; cap <= reps + 3; cap++) {
+            const fits = (n: number) => drawn(gr.slice(0, n).join('')) <= cap;
+            const want = countDown(gr.length, fits);
+            expect(cutPoint(gr, fits), `${before}${unit}x${reps} in ${cap}`).toBe(want);
+            // Halving over code points, round 1's way, lands elsewhere for some of these.
+            let lo = 1,
+              hi = gr.length;
+            while (lo < hi) {
+              const mid = (lo + hi + 1) >> 1;
+              if (fits(mid)) lo = mid;
+              else hi = mid - 1;
+            }
+            if (lo !== want) shrinking++;
+          }
+        }
+      }
+    }
+    expect(shrinking).toBeGreaterThan(0);
   });
 
   it('R1.1-2: a 2,000-character word takes a few thousand measurements, not hundreds of thousands, and wraps as before', () => {

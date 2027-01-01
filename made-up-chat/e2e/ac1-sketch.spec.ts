@@ -30,6 +30,21 @@ declare const MadeUpRender: {
 
 const r = (kind: string, text: string, time = '9:41', reaction = ''): Row => [kind, text, time, reaction];
 
+// The example Laptop with message 2 replaced: how Manager typed the runs that broke AC-1 on d684071 (acceptance/m1.md,
+// "Verdict on d684071").
+const laptopWith = (name: string, text: string, settings: Fixture['settings'] = {}): Fixture => ({
+  name,
+  settings: { title: 'Laptop security', ring: 27, ...settings },
+  m: [
+    r('me', 'Make my laptop more secure.'),
+    r('them', text),
+    r('me', 'What are the new passwords?'),
+    r('them', 'I can’t tell you. That would compromise security.'),
+    r('me', 'BRO, IT’S MY LAPTOP!'),
+    r('them', 'That’s exactly what an unauthorized user would say.'),
+  ],
+});
+
 const FIXTURES: Fixture[] = [
   {
     name: 'the example Laptop',
@@ -81,6 +96,16 @@ const FIXTURES: Fixture[] = [
     name: 'a run of joined emoji and flags with no space, longer than a line',
     m: [r('me', '👨‍👩‍👧‍👦'.repeat(14) + '🇳🇿🇨🇦'.repeat(8)), r('them', 'ok' + '🧑🏽‍💻'.repeat(30)), r('me', 'é'.repeat(60) + 'ﬁ'.repeat(30))],
   },
+  {
+    name: 'a family emoji run of 13, where halving over code points cut elsewhere (R1.2-1)',
+    m: [r('me', '👨‍👩‍👧‍👦'.repeat(13)), r('them', 'ab' + '👨‍❤️‍👨'.repeat(17))],
+  },
+  laptopWith("Manager's case: 👩‍❤️‍👨 × 25 in message 2", '👩‍❤️‍👨'.repeat(25)),
+  laptopWith("Manager's case: 👩‍❤️‍👨 × 25 in message 2, whole chat", '👩‍❤️‍👨'.repeat(25), { full: true }),
+  laptopWith("Manager's case: 👨‍👩‍👧‍👦 × 20 in message 2", '👨‍👩‍👧‍👦'.repeat(20)),
+  laptopWith("Manager's case: 👨‍👩‍👧‍👦 × 20, a space, then flags × 12", '👨‍👩‍👧‍👦'.repeat(20) + ' ' + '🇪🇸🇯🇵🏳️‍🌈'.repeat(12)),
+  laptopWith("Manager's case: 👨‍👩‍👧‍👦 × 40, a space, then flags × 25, whole chat", '👨‍👩‍👧‍👦'.repeat(40) + ' ' + '🇪🇸🇯🇵🏳️‍🌈'.repeat(25), { full: true }),
+  laptopWith("Manager's cases that always passed: 🤦‍♂️, 👍🏽, 😂 and 🧑🏾‍💻 runs", ['🤦‍♂️'.repeat(30), '👍🏽'.repeat(40), '😂'.repeat(60), '🧑🏾‍💻'.repeat(30)].join(' ')),
   {
     name: 'a link',
     m: [
@@ -236,3 +261,44 @@ for (const apple of [false, true]) {
     }
   });
 }
+
+// R1.2-1: runs of joined emoji with no space, at many lengths, where a prefix can be narrower than a shorter one. Each
+// chat holds a "me" and a "them" message; each is drawn in the three looks, dark.
+const UNITS = ['👨‍👩‍👧‍👦', '👨‍👩‍👧', '👩‍👩‍👦', '👨‍❤️‍👨', '👩‍❤️‍👨'];
+test.describe('AC-1: joined emoji at many lengths (R1.2-1)', () => {
+  test.beforeEach(async ({ page }) => {
+    await openHarness(page);
+  });
+  for (const unit of UNITS) {
+    test(`${unit} repeated 4 to 40 times`, async ({ page }) => {
+      const diffs = await page.evaluate((unit: string) => {
+        const out: string[] = [];
+        let count = 0;
+        for (let reps = 4; reps <= 40; reps++) {
+          const before = ['', 'a', 'ab'][reps % 3];
+          const rows = [
+            ['me', before + unit.repeat(reps), '9:41', ''],
+            ['them', unit.repeat(reps + 1), '9:42', ''],
+          ];
+          for (const look of ['web', 'code', 'whatsapp']) {
+            const base = { ...MadeUpRender.defaultChat(), skin: look, dark: true };
+            Object.assign(st, base, { m: rows.map((row) => [...row]) });
+            draw();
+            const a = document.getElementById('c') as HTMLCanvasElement;
+            const b = document.getElementById('app') as HTMLCanvasElement;
+            MadeUpRender.drawPicture(b, { ...base, m: rows.map(([kind, text, time, reaction]) => ({ kind, text, time, reaction })) }, MadeUpRender.apple);
+            const da = a.getContext('2d')!.getImageData(0, 0, a.width, a.height).data;
+            const db = b.getContext('2d')!.getImageData(0, 0, b.width, b.height).data;
+            let diff = a.width === b.width && a.height === b.height ? 0 : -1;
+            for (let i = 0; diff >= 0 && i < da.length; i += 4) if (da[i] !== db[i] || da[i + 1] !== db[i + 1] || da[i + 2] !== db[i + 2]) diff++;
+            count++;
+            if (diff !== 0) out.push(`${reps} ${look}: ${diff}`);
+          }
+        }
+        return { out, count };
+      }, unit);
+      expect(diffs.count).toBe(111);
+      expect(diffs.out).toEqual([]);
+    });
+  }
+});

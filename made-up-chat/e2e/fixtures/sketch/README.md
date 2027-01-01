@@ -13,3 +13,12 @@ The app draws differently from this file only here, each recorded in the project
 1. "Open tabs" is drawn clamped to 0 to 100, as a number (AC-8; D-4). The sketch draws what is typed. The fixtures
    use numbers inside the range, where both draw the same.
 2. "Signal bars" and "Battery %" are clamped before drawing (AC-8; D-4). Inside the ranges both draw the same.
+3. The photo in the WhatsApp header is drawn from a copy 240 pixels on its shorter side (at most 2,048 on the longer),
+   made when the photo is chosen (D-25); the sketch drew the file at its own size. The circle is 120 pixels across at
+   3x, so the copy is twice that, but a photo much larger than that is resampled twice, so its pixels can differ a
+   little. AC-1 hands both renderers the same image, so its fixtures do not see this.
+
+Where a word is cut: both cut a word wider than a line at the longest prefix that fits, including inside runs of
+joined emoji (R1.2-1). The app finds it with fewer measurements; `ac1-sketch.spec.ts` checks runs of four joined
+sequences at 37 lengths each.
+

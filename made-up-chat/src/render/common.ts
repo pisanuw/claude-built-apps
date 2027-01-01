@@ -167,19 +167,26 @@ export function sf(g: G, f: Face, y: number): void {
 export const words = (s: string): string[] => s.match(/\S*\s|\S+$/g) ?? [];
 
 /**
- * The largest n in 1..len for which `fits(n)` holds, or 1 when none does: the sketch's count down from len, found by
- * halving instead, since a longer prefix is never narrower. The sketch's way measured every prefix of a word longer
- * than a line, which made each keystroke slow for a long word with no space (R1.1-2).
+ * Where to cut a word wider than a line: the sketch's answer, the largest prefix (in code points) that fits, or 1 when
+ * none does. The sketch counted down from the whole word, measuring every prefix, which made each keystroke slow for a
+ * long word with no space (R1.1-2). Here the last whole grapheme that fits is found by halving over the grapheme
+ * boundaries, where a longer prefix is never narrower; then the sketch's own count-down runs over the next two
+ * graphemes only. Inside a joined emoji a prefix can be wider or narrower than the whole ("👨‍👩" draws two emoji,
+ * "👨‍👩‍👧" one), so halving over code points cut such runs elsewhere than the sketch (R1.2-1).
  */
-export function longestFit(len: number, fits: (n: number) => boolean): number {
-  let lo = 1,
-    hi = len;
+export function cutPoint(gr: readonly string[], fits: (n: number) => boolean): number {
+  const bounds = [0];
+  let at = 0;
+  for (const { segment } of new Intl.Segmenter().segment(gr.join(''))) bounds.push((at += [...segment].length));
+  let lo = 0,
+    hi = bounds.length - 1;
   while (lo < hi) {
     const mid = (lo + hi + 1) >> 1;
-    if (fits(mid)) lo = mid;
+    if (fits(bounds[mid])) lo = mid;
     else hi = mid - 1;
   }
-  return lo;
+  for (let n = bounds[Math.min(lo + 2, bounds.length - 1)]; n > bounds[lo]; n--) if (fits(n)) return n;
+  return Math.max(1, bounds[lo]);
 }
 
 export function wrap(g: G, t: string, max: number, f: Face, rich?: boolean): Line[] {
@@ -212,7 +219,7 @@ export function wrap(g: G, t: string, max: number, f: Face, rich?: boolean): Lin
         if (w + mw(wd.trimEnd(), y) > max && w) push();
         while (mw(wd.trimEnd(), y) > max) {
           const gr = [...wd];
-          const n = longestFit(gr.length, (k) => mw(gr.slice(0, k).join(''), y) <= max);
+          const n = cutPoint(gr, (k) => mw(gr.slice(0, k).join(''), y) <= max);
           L.push([gr.slice(0, n).join(''), y]);
           push();
           wd = gr.slice(n).join('');
