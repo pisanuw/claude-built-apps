@@ -178,3 +178,8 @@ jobs:
           COOKIE_SECRET: ${{ secrets.COOKIE_SECRET }}
           # delivery-canary: encrypts stored shop credentials (owner, 12 Nov); passed via its target.yml envPassthrough.
           DELIVERY_CANARY_KEY: ${{ secrets.DELIVERY_CANARY_KEY }}
+          # made-up-chat: the app key its function /api/replies sends to the LLM gateway (app-key mode), and the bot
+          # check's secret; each reaches a site only through that app's target.yml envPassthrough, and the runner skips
+          # a secret that is not set. MADE_UP_CHAT_APP_KEY is added by the owner (made-up-chat SPEC Q3).
+          MADE_UP_CHAT_APP_KEY: ${{ secrets.MADE_UP_CHAT_APP_KEY }}
+          TURNSTILE_SECRET_KEY: ${{ secrets.TURNSTILE_SECRET || secrets.TURNSTILE_SECRET_KEY }}
