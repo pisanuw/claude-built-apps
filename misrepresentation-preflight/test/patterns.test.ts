@@ -58,6 +58,9 @@ describe('what the readers find', () => {
     // 100 reads of 50,000 and the two nodes, then 25 million at 5,000 and the two nodes.
     expect(reads).toEqual({ 50_000: 100, 5_000: 4_998, 500: 102 });
     expect(labelText(i)).toHaveLength(500);
+    // Text in pieces: no further piece once the limit is reached (here five, and the four breaks between them).
+    const pieces = readPage(`<p>${`${'x'.repeat(10_000)}<br>`.repeat(10)}</p>`).root;
+    expect(labelReader()(pieces)).toHaveLength(50_004);
     // Another page starts again, and elements with no text in them count as well.
     const other = labelReader();
     expect(other(i)).toHaveLength(6_000);
