@@ -22,10 +22,13 @@ real.
 - What you type and the photo you choose stay in the open page on your device. None of it is sent anywhere or
   saved: a reload starts again.
 - The light or dark choice for the page itself is kept in this browser (`hw-theme`), until you clear the site's data.
-- Visits are counted without cookies by HintWise's own analytics, stored with the platform (on Supabase): the page,
-  the site you came from, how long the page was open, the sites of links you follow out of it, up to three script
-  errors with quoted text, email addresses and long numbers taken out, and that a picture was saved, shared or shown
-  to press and hold, with the look. Never what you type or the photo.
+- Visits are counted without cookies by HintWise's own analytics, stored with the platform (on Supabase). Each event
+  names this app and holds when it happened, the page, the site you came from, the kind of device (phone, tablet or
+  computer), how long the page was open, the sites of links you follow out of it, up to three script errors with
+  quoted text, email addresses and long numbers taken out, and that a picture was saved, shared or shown to press and
+  hold, with the look. It also holds a visitor code that changes every day: the platform makes it from your network
+  address and browser with a key it replaces each day, and does not store the address. Never what you type or the
+  photo.
 - There is no account, so there is nothing to delete.
 
 ## Limitations

@@ -57,23 +57,53 @@ describe('the page', () => {
 });
 
 describe("the README's sentence on analytics (R1.1-1)", () => {
-  // The deploy adds the platform's hw-events.js (scripts/site-analytics.mjs). Each kind of event it sends is named in
-  // the README; a new kind there fails here until the README says so.
+  // The deploy adds the platform's hw-events.js (scripts/site-analytics.mjs), which sends events to the platform's
+  // app-events function; that stores them in platform.app_events. Each kind of event the page sends and each column
+  // the server stores is named in the README: a new kind or a new column fails here until the README says so.
   const events = readFileSync('../platform/src/analytics/hw-events.js', 'utf8');
+  const migration = readFileSync('../platform/supabase/shared/0014_app_events.sql', 'utf8');
+  const service = readFileSync('../platform/src/analytics/service.ts', 'utf8');
   const readme = readFileSync('README.md', 'utf8').replace(/\s+/g, ' ');
-  const SAID: Record<string, string> = {
+  const KINDS: Record<string, string> = {
     pageview: 'the page, the site you came from',
     engaged: 'how long the page was open',
     outbound: 'the sites of links you follow out of it',
     error: 'up to three script errors with quoted text, email addresses and long numbers taken out',
   };
+  // Every column of platform.app_events but its row number.
+  const COLUMNS: Record<string, string> = {
+    at: 'when it happened',
+    app: 'names this app',
+    name: 'that a picture was saved, shared or shown to press and hold',
+    path: 'the page',
+    visitor: 'a visitor code that changes every day',
+    referrer: 'the site you came from',
+    device: 'the kind of device (phone, tablet or computer)',
+    value: 'how long the page was open',
+    props: 'with the look',
+  };
 
-  it('names every kind of event the analytics sends, and the app\'s own event', () => {
+  it("names every kind of event the page sends, and the app's own event", () => {
     const kinds = new Set([...events.matchAll(/\bn: '(\w+)'/g), ...events.matchAll(/\btrack\('(\w+)'/g)].map((m) => m[1]));
-    expect([...kinds].sort()).toEqual(Object.keys(SAID).sort());
-    for (const said of Object.values(SAID)) expect(readme).toContain(said);
-    expect(readme).toContain('that a picture was saved, shared or shown to press and hold, with the look. Never what you type or the photo.');
+    expect([...kinds].sort()).toEqual(Object.keys(KINDS).sort());
+    for (const said of Object.values(KINDS)) expect(readme).toContain(said);
+    expect(readme).toContain('that a picture was saved, shared or shown to press and hold, with the look.');
+    expect(readme).toContain('Never what you type or the photo.');
     expect(readme).toContain('None of it is sent anywhere or saved');
     expect(readme).not.toContain('Nothing is sent anywhere');
+  });
+
+  it('names every column the server stores with an event, and the three kinds of device', () => {
+    const table = /create table if not exists platform\.app_events \(([\s\S]*?)\n\);/.exec(migration)![1];
+    const columns = [...table.matchAll(/^\s+(\w+) /gm)].map((m) => m[1]).filter((c) => c != 'id');
+    expect(columns.sort()).toEqual(Object.keys(COLUMNS).sort());
+    const inserted = /insert into platform\.app_events \(([^)]*)\)/.exec(migration)![1].split(',').map((c) => c.trim());
+    for (const c of inserted) expect(Object.keys(COLUMNS)).toContain(c);
+    for (const said of Object.values(COLUMNS)) expect(readme).toContain(said);
+    expect(/device text check \(device in \(([^)]*)\)\)/.exec(migration)![1]).toBe("'mobile', 'tablet', 'desktop'");
+    expect(service).toContain('p_device: deviceOf(ua)');
+    // The address is only an input to the day's hash; no column holds it.
+    expect(columns).not.toContain('ip');
+    expect(readme).toContain('with a key it replaces each day, and does not store the address');
   });
 });
