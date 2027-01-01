@@ -1,7 +1,11 @@
 # Deploy control file for Made-Up Chat (Netlify, static site). The deploy workflow auto-discovers `*/deploy/target.yml`.
 #
 # Milestone 1 (2027-01-01): the whole thing in the visitor's browser: choose a look, type both sides, save or share the
-# picture. No sign-in, no database, no server code and no model call, so no `supabase`, no `env` and no functions.
+# picture. No sign-in, no database and no server code, so no `supabase`, no `env` and no functions.
+# Milestone 2 (2027-01-01): AI replies with the visitor's own Anthropic key, called from the visitor's browser straight
+# to api.anthropic.com; still no server code and no `env`. The build writes dist/_headers with the page's
+# Content-Security-Policy, and the deploy adds its baseline headers after it. This comment is the milestone's change to
+# this file, so that its release deploys it.
 # The first deploy waits for the owner's yes (SPEC Q1, T3). package-lock.json is force-added (the root .gitignore
 # excludes lockfiles) because `npm ci` needs it.
 #
