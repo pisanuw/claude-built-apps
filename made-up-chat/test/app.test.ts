@@ -191,6 +191,16 @@ describe('AC-5: writing both sides', () => {
     expect(h.app.state.m.length).toBe(n + 1);
   });
 
+  it('R1.1-5: the Enter that ends an input method\'s composition adds nothing (isComposing, or Safari\'s keyCode 229)', () => {
+    const n = h.app.state.m.length;
+    const composing = new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true });
+    h.boxes()[0].dispatchEvent(composing);
+    const safari = new KeyboardEvent('keydown', { key: 'Enter', keyCode: 229, bubbles: true, cancelable: true });
+    h.boxes()[0].dispatchEvent(safari);
+    expect(h.app.state.m.length).toBe(n);
+    expect(composing.defaultPrevented || safari.defaultPrevented).toBe(false);
+  });
+
   it('S2-5: on a touch-first device Enter makes a new line, and "Add a message" adds a message', async () => {
     h = setup({ device: { touchFirst: true, canShareFiles: true } });
     await h.app.fontsReady;
@@ -437,6 +447,31 @@ describe('AC-13 and AC-14: saving and sharing', () => {
     // The next edit hides the picture, which no longer matches.
     type(h.boxes()[0], 'changed');
     expect(hold.hidden).toBe(true);
+  });
+
+  it('R1.1-3: a second press while the share sheet is still open does nothing; once it closes, a press shares again', async () => {
+    let finish: () => void = () => {};
+    const share = vi.fn(() => new Promise<void>((r) => (finish = r)));
+    h = setup({ device: { touchFirst: true, canShareFiles: true }, share });
+    await h.app.fontsReady;
+    h.main().click();
+    h.main().click();
+    expect(share).toHaveBeenCalledTimes(1);
+    expect((h.root.querySelector('.hold') as HTMLElement).hidden).toBe(true);
+    finish();
+    await new Promise((r) => setTimeout(r, 0));
+    h.main().click();
+    expect(share).toHaveBeenCalledTimes(2);
+  });
+
+  it('R1.1-3: an InvalidStateError from share (another share open) shows no fallback', async () => {
+    const busy = Object.assign(new Error('busy'), { name: 'InvalidStateError' });
+    h = setup({ device: { touchFirst: true, canShareFiles: true }, share: () => Promise.reject(busy) });
+    await h.app.fontsReady;
+    h.main().click();
+    await new Promise((r) => setTimeout(r, 0));
+    expect((h.root.querySelector('.hold') as HTMLElement).hidden).toBe(true);
+    expect(h.deps.track).not.toHaveBeenCalled();
   });
 
   it('AC-14: a share that throws at once also shows the picture to hold', async () => {

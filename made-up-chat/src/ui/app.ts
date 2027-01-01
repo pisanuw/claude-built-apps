@@ -21,6 +21,7 @@ import {
   type Photo,
 } from '../chat';
 import { FILE_NAME, bufferOf, makePng, saveWay, type Device, type SaveWay } from '../export';
+import { browserPhotoDeps, decodePhoto } from '../photo';
 import { isApple } from '../render/common';
 import { drawPicture, type Plan } from '../render/picture';
 
@@ -84,7 +85,7 @@ export function defaultDeps(win: Window): AppDeps {
   const nav = win.navigator;
   return {
     loadFonts: () => Promise.resolve(true),
-    decodePhoto: (file) => win.createImageBitmap(file),
+    decodePhoto: (file) => decodePhoto(file, browserPhotoDeps(win)),
     device: { touchFirst: false, canShareFiles: false },
     share: typeof nav.share === 'function' ? (data) => nav.share(data) : undefined,
     confirm: (m) => win.confirm(m),
@@ -105,7 +106,8 @@ function fit(t: HTMLTextAreaElement): void {
   if (t.scrollHeight > 0) t.style.height = `${t.scrollHeight + 2}px`;
 }
 
-const isAbort = (e: unknown): boolean => e instanceof Error && e.name === 'AbortError';
+/** A share that ends with nothing to tell the person: they cancelled it, or another share was still open. */
+const isQuiet = (e: unknown): boolean => e instanceof Error && (e.name === 'AbortError' || e.name === 'InvalidStateError');
 
 export function mount(root: HTMLElement, given: Partial<AppDeps> = {}): App {
   const deps: AppDeps = { ...defaultDeps(window), ...given };
@@ -119,6 +121,7 @@ export function mount(root: HTMLElement, given: Partial<AppDeps> = {}): App {
   let fonts: 'loading' | 'ok' | 'failed' = 'loading';
   let pngFailed = false;
   let lastUrl: string | null = null;
+  let sharing = false;
 
   // ---- The preview ----
   const canvas = el('canvas', { role: 'img', 'aria-label': 'Preview' });
@@ -217,6 +220,9 @@ export function mount(root: HTMLElement, given: Partial<AppDeps> = {}): App {
   }
 
   function press(): void {
+    // A share sheet is still open (or about to open): a second press would make share() reject with InvalidStateError
+    // and show the fallback under the sheet (R1.1-3).
+    if (sharing) return;
     // Draw the current state first, so the file is never behind the last edit (S2-1). Nothing is awaited between the
     // press and navigator.share: the file is made synchronously (AC-14).
     redraw();
@@ -241,12 +247,17 @@ export function mount(root: HTMLElement, given: Partial<AppDeps> = {}): App {
         showHold(bytes);
         return;
       }
-      shared.then(
-        () => deps.track('picture', { look: st.skin, way: 'share' }),
-        (e: unknown) => {
-          if (!isAbort(e)) showHold(bytes);
-        },
-      );
+      sharing = true;
+      shared
+        .then(
+          () => deps.track('picture', { look: st.skin, way: 'share' }),
+          (e: unknown) => {
+            if (!isQuiet(e)) showHold(bytes);
+          },
+        )
+        .finally(() => {
+          sharing = false;
+        });
     } else if (way == 'download') {
       deps.download(setUrl(bytes), FILE_NAME);
       deps.track('picture', { look: st.skin, way: 'download' });
@@ -446,7 +457,9 @@ export function mount(root: HTMLElement, given: Partial<AppDeps> = {}): App {
           onkeydown: (e: Event) => {
             const k = e as KeyboardEvent;
             // On a touch-first device Enter makes a new line (S2-5); elsewhere Enter adds a message after this one.
-            if (k.key == 'Enter' && !k.shiftKey && !k.isComposing && !touchFirst) {
+            // keyCode 229: Safari ends an input method's composition before this keydown, with isComposing false
+            // (R1.1-5).
+            if (k.key == 'Enter' && !k.shiftKey && !k.isComposing && k.keyCode !== 229 && !touchFirst) {
               k.preventDefault();
               addAt(i + 1);
             }
