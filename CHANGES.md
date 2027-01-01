@@ -931,3 +931,4 @@ Format: `YYYY-MM-DD [type] description` (max 200 chars). Types: decision, plan, 
 2027-01-01 [plan] Made-Up Chat (made-up-chat), the owner's idea: a page that makes pictures of made-up chats; build started, no deploy approved
 
 2027-01-01 [code] practice-desk: migration copy for app_practice_desk (weeks, certificates) and its label for the shared sign-in. Nothing applied or redeployed; the owner decides.
+2027-01-01 [code] made-up-chat day 1: milestone 1 (choose a look, type both sides, save or share the picture; everything in the browser, nothing stored), spec approved in round 2, code review APPROVE in round 3 at 9283a30, Manager ACCEPT after the re-check of AC-1. Not deployed: the first deploy waits for the owner (T3).

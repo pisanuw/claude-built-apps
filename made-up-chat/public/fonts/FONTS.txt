@@ -1,0 +1,20 @@
+Fonts served by Made-Up Chat (https://made-up-chat.hintwise.org)
+
+Both are under the SIL Open Font License, Version 1.1; the full texts are beside
+this file. Each font is split in two parts by unicode-range: Latin (latin) and
+Latin Extended (latin-ext). The files are unchanged from the approved sketch.
+
+cs-*.woff2   Schibsted Grotesk, weights 400 and 600, Copyright 2023 The
+             Schibsted-Grotesk Project Authors
+             (https://github.com/schibsted/schibsted-grotesk).
+             A Modified Version under the OFL: its serifed capital "I" is
+             replaced by a plain one. The licence names no Reserved Font Name.
+             Licence: OFL-SchibstedGrotesk.txt.
+
+cf-*.woff2   Newsreader, weights 400 and 600, upright and italic, Copyright
+             2020 The Newsreader Project Authors
+             (https://github.com/productiontype/Newsreader). Unmodified.
+             The licence names no Reserved Font Name.
+             Licence: OFL-Newsreader.txt.
+
+In the page the two are used under the family names CS and CF.

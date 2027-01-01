@@ -1,0 +1,101 @@
+{
+  "note": "sha256 of each font file as decoded from the sketch page's base64 @font-face rules, 1 January 2027 (AC-2).",
+  "faces": [
+    {
+      "file": "cs-400-normal-latin.woff2",
+      "family": "CS",
+      "weight": "400",
+      "style": "normal",
+      "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122",
+      "sha256": "e89bd43b1f0b088049a8a09841c3b6720c525e66685108d92e29def6dbafc675"
+    },
+    {
+      "file": "cs-400-normal-latin-ext.woff2",
+      "family": "CS",
+      "weight": "400",
+      "style": "normal",
+      "unicodeRange": "U+0100-0130,U+0132-0151,U+0154-02BA,U+1E00-1E9F,U+1EF2-1EFF",
+      "sha256": "59bf6478ac4c150368220d32525bcaada0c258a73e13a9abf418ecdfdde9e354"
+    },
+    {
+      "file": "cs-600-normal-latin.woff2",
+      "family": "CS",
+      "weight": "600",
+      "style": "normal",
+      "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122",
+      "sha256": "a164411679384cde99df16bb562237a0eafa145660632940ff16d81e47536378"
+    },
+    {
+      "file": "cs-600-normal-latin-ext.woff2",
+      "family": "CS",
+      "weight": "600",
+      "style": "normal",
+      "unicodeRange": "U+0100-0130,U+0132-0151,U+0154-02BA,U+1E00-1E9F,U+1EF2-1EFF",
+      "sha256": "56a2ab877e8462949c021dafeb0e98a2526629cc9233224735ccad60e0ca8751"
+    },
+    {
+      "file": "cf-400-normal-latin.woff2",
+      "family": "CF",
+      "weight": "400",
+      "style": "normal",
+      "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122",
+      "sha256": "f66ba92c7051dd56fc4d0c874005ba05c64c7a62046fffc43b88e8322c002c07"
+    },
+    {
+      "file": "cf-400-normal-latin-ext.woff2",
+      "family": "CF",
+      "weight": "400",
+      "style": "normal",
+      "unicodeRange": "U+0100-0130,U+0132-0151,U+0154-02BA,U+1E00-1E9F,U+1EF2-1EFF",
+      "sha256": "4b07f0cddbd1796f4918dbaf51a62be91c2abb5f95b894f5ccf2e916e7cefc83"
+    },
+    {
+      "file": "cf-400-italic-latin.woff2",
+      "family": "CF",
+      "weight": "400",
+      "style": "italic",
+      "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122",
+      "sha256": "8fdf33c9028dac54b185ab3890b5c69e1027da0aff5fb2672efebe226578eefd"
+    },
+    {
+      "file": "cf-400-italic-latin-ext.woff2",
+      "family": "CF",
+      "weight": "400",
+      "style": "italic",
+      "unicodeRange": "U+0100-0130,U+0132-0151,U+0154-02BA,U+1E00-1E9F,U+1EF2-1EFF",
+      "sha256": "f455097b5c2729bfa733b6dc11b1505711a0961a920ccbb0a25520b6a892a4f7"
+    },
+    {
+      "file": "cf-600-normal-latin.woff2",
+      "family": "CF",
+      "weight": "600",
+      "style": "normal",
+      "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122",
+      "sha256": "ad080d0159be38a0e02f92c665f5c2a52f879c55061cb322a036667357815cc9"
+    },
+    {
+      "file": "cf-600-normal-latin-ext.woff2",
+      "family": "CF",
+      "weight": "600",
+      "style": "normal",
+      "unicodeRange": "U+0100-0130,U+0132-0151,U+0154-02BA,U+1E00-1E9F,U+1EF2-1EFF",
+      "sha256": "dd647c4772bbabb016536f039fdb84394400fce60ce142a9cab3d8dca1ba37ab"
+    },
+    {
+      "file": "cf-600-italic-latin.woff2",
+      "family": "CF",
+      "weight": "600",
+      "style": "italic",
+      "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122",
+      "sha256": "1cdc2debffef0e38ff73584483d4444ef77483fb666e64b6c1b82cea6e95d304"
+    },
+    {
+      "file": "cf-600-italic-latin-ext.woff2",
+      "family": "CF",
+      "weight": "600",
+      "style": "italic",
+      "unicodeRange": "U+0100-0130,U+0132-0151,U+0154-02BA,U+1E00-1E9F,U+1EF2-1EFF",
+      "sha256": "102d3f69825e08186d0a78ec3765dfca5c2d32062f20e230c94e2725ff86a54a"
+    }
+  ]
+}

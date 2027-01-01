@@ -38,6 +38,7 @@ export const DEPLOYED_APP_LABELS: readonly string[] = [
   'lewis-alt-text',
   'line-break',
   'lockstep-lab',
+  'made-up-chat',
   'migration-diff-narrator',
   'misrepresentation-preflight',
   'modulo-bias-microscope',

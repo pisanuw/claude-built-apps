@@ -1,0 +1,25 @@
+# Deploy control file for Made-Up Chat (Netlify, static site). The deploy workflow auto-discovers `*/deploy/target.yml`.
+#
+# Milestone 1 (2027-01-01): the whole thing in the visitor's browser: choose a look, type both sides, save or share the
+# picture. No sign-in, no database, no server code and no model call, so no `supabase`, no `env` and no functions.
+# The first deploy waits for the owner's yes (SPEC Q1, T3). package-lock.json is force-added (the root .gitignore
+# excludes lockfiles) because `npm ci` needs it.
+#
+# Code-only pushes do not trigger a deploy: the workflow watches this file, so touch it (or run the workflow
+# manually) to ship UI changes.
+
+provider: netlify
+projectName: made-up-chat
+directory: made-up-chat
+build: npm ci && npm run build
+publish: dist
+
+envPassthrough: []
+
+netlify:
+  # No serverless functions in milestone 1 (milestone 3 adds /api/replies).
+  functionsDir: ''
+  siteName: made-up-chat
+  # Primary domain; the runner swaps in APP_DOMAIN (hintwise.org) and creates the Cloudflare CNAME (DNS only).
+  customDomain: made-up-chat.pisan.me
+  accountSlug: yusuf-pisan
