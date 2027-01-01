@@ -927,3 +927,5 @@ Format: `YYYY-MM-DD [type] description` (max 200 chars). Types: decision, plan, 
 
 2026-12-31 [code] platform: "Delete my account" names the person the panel shows (`expectedUserId`): the template sends nothing when the session getSession() answers with is someone else's, and delete-account refuses a token that is not that person's (409 `session-changed`); a request without the field is answered as before. Needs `deploy-function delete-account`, then the apps' copies of account.ts and auth.ts.
 2026-12-31 [code] share-a-deck, term-puzzle-season: account.ts and auth.ts follow the platform template, so "Delete my account" only deletes the person the panel shows; share-a-deck's My data page passes that person's id too. Not deployed by this change (no target.yml changed).
+
+2027-01-01 [plan] Made-Up Chat (made-up-chat), the owner's idea: a page that makes pictures of made-up chats; build started, no deploy approved
