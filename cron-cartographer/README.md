@@ -22,6 +22,8 @@ of `pisanuw/daily-project-ideas`.
   (`FREQ`, `INTERVAL`, `BYDAY` with ordinals like `1MO`/`-1FR`,
   `BYMONTHDAY`, `BYMONTH`, `BYHOUR`, `BYMINUTE`, `COUNT`, `UNTIL`), pasted
   GitHub Actions `on.schedule` YAML, and deterministic natural language.
+  A `# comment` after a plain cron, or on a line of its own above or below
+  it, is ignored. Paste one plain cron at a time: several are refused.
 - **Calendar heatmap.** One cell per day, color-coded by firing count,
   with exact fire times on hover/click, month labels, and a 30/90/365-day
   preview window.
@@ -77,7 +79,7 @@ npm run typecheck  # tsc --noEmit
 npm run build      # typecheck + vite build to dist/
 ```
 
-80 tests cover the cron parser, describer, natural-language converter,
+144 tests cover the cron parser, describer, natural-language converter,
 RRULE parser/expander, time-zone engine (including exact 2026 DST
 transition instants for America/Los_Angeles), heatmap aggregation, share
 links, and input auto-detection.

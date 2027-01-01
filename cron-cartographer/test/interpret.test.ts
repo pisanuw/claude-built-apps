@@ -88,3 +88,79 @@ describe('interpretInput', () => {
     if (!badRRule.ok) expect(badRRule.error).toMatch(/RRULE/);
   });
 });
+
+describe('a comment beside a plain cron', () => {
+  const kept: Array<[string, string]> = [
+    ['0 13 * * 1 # every monday at 9am', '0 13 * * 1'],
+    ['0 13 * * 1\t# every monday at 9am', '0 13 * * 1'],
+    ['0 13 * * 1 #every monday at 9am', '0 13 * * 1'],
+    ['0 13 * * 1 ## daily at 5am # at 6pm', '0 13 * * 1'],
+    ['# every monday at 9am\n0 13 * * 1', '0 13 * * 1'],
+    ['0 13 * * 1\n# every monday at 9am', '0 13 * * 1'],
+    ['# weekly\n\n  # at 9am\n0 13 * * 1 # every monday at 9am\n', '0 13 * * 1'],
+    ['# every monday at 9am\r\n0 13 * * 1 # at 9am\r\n', '0 13 * * 1'],
+    ['# every monday at 9am\r0 13 * * 1', '0 13 * * 1'],
+    ['\ufeff0 13 * * 1 # every monday at 9am', '0 13 * * 1'],
+    ['\ufeff# every monday at 9am\n0 13 * * 1', '0 13 * * 1'],
+    ['  0 13 * * 1   # every monday at 9am   ', '0 13 * * 1'],
+    ["0 13 * * 1 # cron: '0 9 * * 1'", '0 13 * * 1'],
+    ["# - cron: '0 9 * * 1'\n0 13 * * 1", '0 13 * * 1'],
+    ['0 13 * * 1 # was FREQ=DAILY; FREQ=WEEKLY', '0 13 * * 1'],
+    ["0 13 * * 1 # it's daily at 5am", '0 13 * * 1'],
+    ['0 13 * * 1 # "daily at 5am', '0 13 * * 1'],
+    ['0 9 * * MON # every tuesday at 5pm', '0 9 * * MON'],
+    ['*/15 0-6,22 1,15 JAN-MAR FRI-MON # at noon', '*/15 0-6,22 1,15 JAN-MAR FRI-MON'],
+    ['@hourly # at 9am', '0 * * * *'],
+    ['@daily # at 9am', '0 0 * * *'],
+    ['@midnight # at 9am', '0 0 * * *'],
+    ['@weekly # every monday at 9am', '0 0 * * 0'],
+    ['@monthly # the 15th at 9am', '0 0 1 * *'],
+    ['@yearly # daily at 9am', '0 0 1 1 *'],
+    ['@annually # daily at 9am', '0 0 1 1 *'],
+  ];
+  it.each(kept)('%j keeps the pasted cron', (text, cron) => {
+    const r = interpretInput(text);
+    expect(r).toMatchObject({ ok: true, kind: 'cron', cron, notes: [] });
+  });
+
+  it.each([
+    '0 13 * * 1\n0 14 * * 2',
+    '0 13 * * 1 # every monday at 9am\n0 14 * * 2 # every tuesday at 9am',
+    '0 9 * * MON\n0 5 * * 2',
+    '0 9 * * MON # last friday of the month at 5pm\r\n\r\n0 5 * * 2',
+    "0 13 * * 1 # cron: '0 9 * * 1'\n0 14 * * 2",
+    '@daily # at 9am\n@weekly',
+  ])('%j is refused as two crons', (text) => {
+    expect(interpretInput(text)).toMatchObject({ ok: false, error: expect.stringMatching(/^2 cron expressions/) });
+  });
+
+  // Not a plain cron with a comment, so the text is read whole.
+  it.each([
+    ['every monday at 9am #1 priority', '0 9 * * 1'],
+    ['every 5 minutes', '*/5 * * * *'],
+    ['at 9 on mondays # note', '0 9 * * 1'],
+    ['# every monday at 9am', '0 9 * * 1'],
+    // A cron, then English that is not a comment.
+    ['0 13 * * 1 every monday at 9am', '0 9 * * 1'],
+    ['0 13 * * 1\nevery monday at 9am', '0 9 * * 1'],
+    ["- cron: '0 13 * * 1' # every monday at 9am", '0 13 * * 1'],
+  ])('%j is read as before', (text, cron) => {
+    expect(interpretInput(text)).toMatchObject({ ok: true, cron });
+  });
+
+  it.each(['0 9 * * MON#1', '"0 13 * * 1 # note"', '0 0 13 * * 1 # note', '0 13 ? * 1 # note', '61 4 * * * # note'])(
+    '%j is not a plain cron with a comment, and stays refused',
+    (text) => {
+      const r = interpretInput(text);
+      expect(r.ok && r.kind === 'cron').toBe(false);
+    },
+  );
+
+  it('answers quickly on one very long line', () => {
+    const start = performance.now();
+    for (const text of [' '.repeat(1e6), '#'.repeat(1e6), '0 9 * * 1 # '.repeat(17_000), `0 9 * * 1${' '.repeat(1e6)}# x`]) {
+      interpretInput(text);
+    }
+    expect(performance.now() - start).toBeLessThan(2000);
+  });
+});
