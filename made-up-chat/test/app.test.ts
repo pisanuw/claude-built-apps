@@ -4,11 +4,13 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Photo } from '../src/chat';
 import { pngChunks } from '../src/export';
-import { TEXT, mount, type App, type AppDeps } from '../src/ui/app';
+import { SHARE_GRACE_MS, TEXT, mount, type App, type AppDeps } from '../src/ui/app';
 import { FakeContext, dataUrlOf, installPath2D, pngBytes } from './fake-canvas';
 
 const contexts = new WeakMap<HTMLCanvasElement, FakeContext>();
 let dataUrl: () => string = () => dataUrlOf(pngBytes(['tEXt']));
+/** The app's clock, moved by the tests (the share's grace period). */
+let clock = 1_000_000;
 
 beforeAll(() => {
   installPath2D();
@@ -65,6 +67,7 @@ function setup(over: Partial<AppDeps> = {}): Harness {
     download: vi.fn(),
     track: vi.fn(),
     apple: false,
+    now: () => clock,
     ...over,
   };
   const app = mount(root, deps);
@@ -317,6 +320,51 @@ describe('AC-9: the photo', () => {
     expect(h.texts()).toEqual(before);
   });
 
+  it('R1.2-3: a decode that ends after "Remove photo" is dropped', async () => {
+    let done: (p: Photo) => void = () => {};
+    const small = { width: 5, height: 5 } as unknown as Photo;
+    const decode = vi.fn().mockResolvedValueOnce(small).mockImplementationOnce(() => new Promise<Photo>((r) => (done = r)));
+    h = setup({ decodePhoto: decode });
+    await h.app.fontsReady;
+    h.button('Mum').click();
+    await choose(new File(['s'], 'small.jpg', { type: 'image/jpeg' }));
+    expect(h.app.state.photo).toBe(small);
+    await choose(new File(['x'], 'big.jpg', { type: 'image/jpeg' }));
+    h.button('Remove photo').click();
+    done({ width: 10, height: 10 } as unknown as Photo);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(h.app.state.photo).toBeNull();
+    expect(h.button('Remove photo').disabled).toBe(true);
+  });
+
+  it('R1.2-3: of two choices, the later one stays, whichever decode ends first; a late failure says nothing', async () => {
+    const pending: ((p: Photo | null) => void)[] = [];
+    h = setup({ decodePhoto: () => new Promise<Photo>((res, rej) => pending.push((p) => (p ? res(p) : rej(new Error('bad'))))) });
+    await h.app.fontsReady;
+    h.button('Mum').click();
+    const first = { width: 11, height: 11 } as unknown as Photo;
+    const second = { width: 22, height: 22 } as unknown as Photo;
+    await choose(new File(['1'], 'slow.jpg', { type: 'image/jpeg' }));
+    await choose(new File(['2'], 'fast.jpg', { type: 'image/jpeg' }));
+    pending[1](second);
+    await Promise.resolve();
+    await Promise.resolve();
+    pending[0](first);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(h.app.state.photo).toBe(second);
+    await choose(new File(['3'], 'broken.jpg', { type: 'image/jpeg' }));
+    await choose(new File(['4'], 'good.jpg', { type: 'image/jpeg' }));
+    pending[3](first);
+    await Promise.resolve();
+    pending[2](null);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(h.app.state.photo).toBe(first);
+    expect(h.root.querySelector('.error')!.textContent).toBe('');
+  });
+
   it('ignores a change with no file', async () => {
     h.button('Mum').click();
     const input = h.root.querySelector<HTMLInputElement>('input[type="file"]')!;
@@ -472,6 +520,35 @@ describe('AC-13 and AC-14: saving and sharing', () => {
     await new Promise((r) => setTimeout(r, 0));
     expect((h.root.querySelector('.hold') as HTMLElement).hidden).toBe(true);
     expect(h.deps.track).not.toHaveBeenCalled();
+  });
+
+  it('R1.2-4: a share that never settles: a press within the grace does nothing, a later press offers the picture to hold', async () => {
+    const share = vi.fn(() => new Promise<void>(() => {}));
+    h = setup({ device: { touchFirst: true, canShareFiles: true }, share });
+    await h.app.fontsReady;
+    const hold = h.root.querySelector('.hold') as HTMLElement;
+    h.main().click();
+    clock += SHARE_GRACE_MS - 1;
+    h.main().click();
+    expect(share).toHaveBeenCalledTimes(1);
+    expect(hold.hidden).toBe(true);
+    clock += 2;
+    h.main().click();
+    expect(share).toHaveBeenCalledTimes(1);
+    expect(hold.hidden).toBe(false);
+    expect(h.deps.track).toHaveBeenCalledWith('picture', { look: 'web', way: 'hold' });
+  });
+
+  it('R1.2-4: an InvalidStateError is quiet within the grace, and offers the picture to hold after it', async () => {
+    const busy = Object.assign(new Error('busy'), { name: 'InvalidStateError' });
+    let reject: (e: Error) => void = () => {};
+    h = setup({ device: { touchFirst: true, canShareFiles: true }, share: () => new Promise<void>((_, r) => (reject = r)) });
+    await h.app.fontsReady;
+    h.main().click();
+    clock += SHARE_GRACE_MS + 1;
+    reject(busy);
+    await new Promise((r) => setTimeout(r, 0));
+    expect((h.root.querySelector('.hold') as HTMLElement).hidden).toBe(false);
   });
 
   it('AC-14: a share that throws at once also shows the picture to hold', async () => {

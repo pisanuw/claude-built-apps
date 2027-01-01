@@ -57,6 +57,8 @@ export interface AppDeps {
   download(url: string, name: string): void;
   track(name: string, props: Record<string, string>): void;
   apple: boolean;
+  /** Milliseconds, for the share's grace period. */
+  now(): number;
 }
 
 export interface App {
@@ -97,6 +99,7 @@ export function defaultDeps(win: Window): AppDeps {
     },
     track: (name, props) => win.hintwise?.track?.(name, props),
     apple: isApple(nav),
+    now: () => Date.now(),
   };
 }
 
@@ -106,8 +109,13 @@ function fit(t: HTMLTextAreaElement): void {
   if (t.scrollHeight > 0) t.style.height = `${t.scrollHeight + 2}px`;
 }
 
-/** A share that ends with nothing to tell the person: they cancelled it, or another share was still open. */
-const isQuiet = (e: unknown): boolean => e instanceof Error && (e.name === 'AbortError' || e.name === 'InvalidStateError');
+/** The person cancelled the share sheet. */
+const isAbort = (e: unknown): boolean => e instanceof Error && e.name === 'AbortError';
+/** Another share was still open. */
+const isBusy = (e: unknown): boolean => e instanceof Error && e.name === 'InvalidStateError';
+
+/** How long after a share call a further press counts as the same tap (R1.1-3, R1.2-4). */
+export const SHARE_GRACE_MS = 2000;
 
 export function mount(root: HTMLElement, given: Partial<AppDeps> = {}): App {
   const deps: AppDeps = { ...defaultDeps(window), ...given };
@@ -122,6 +130,8 @@ export function mount(root: HTMLElement, given: Partial<AppDeps> = {}): App {
   let pngFailed = false;
   let lastUrl: string | null = null;
   let sharing = false;
+  let sharedAt = 0;
+  let photoSeq = 0;
 
   // ---- The preview ----
   const canvas = el('canvas', { role: 'img', 'aria-label': 'Preview' });
@@ -222,7 +232,11 @@ export function mount(root: HTMLElement, given: Partial<AppDeps> = {}): App {
   function press(): void {
     // A share sheet is still open (or about to open): a second press would make share() reject with InvalidStateError
     // and show the fallback under the sheet (R1.1-3).
-    if (sharing) return;
+    // A press soon after the share call is a double tap: ignore it. Later, a share still pending may never settle
+    // (reported of some web views), so the press offers the picture to press and hold instead of doing nothing
+    // (R1.2-4).
+    const pending = sharing && deps.now() - sharedAt < SHARE_GRACE_MS;
+    if (pending) return;
     // Draw the current state first, so the file is never behind the last edit (S2-1). Nothing is awaited between the
     // press and navigator.share: the file is made synchronously (AC-14).
     redraw();
@@ -238,6 +252,10 @@ export function mount(root: HTMLElement, given: Partial<AppDeps> = {}): App {
       pngFailed = false;
       renderStatus();
     }
+    if (sharing) {
+      showHold(bytes);
+      return;
+    }
     if (way == 'share' && deps.share) {
       const file = new File([bufferOf(bytes)], FILE_NAME, { type: 'image/png' });
       let shared: Promise<void>;
@@ -248,15 +266,19 @@ export function mount(root: HTMLElement, given: Partial<AppDeps> = {}): App {
         return;
       }
       sharing = true;
+      sharedAt = deps.now();
+      const mine = sharedAt;
       shared
         .then(
           () => deps.track('picture', { look: st.skin, way: 'share' }),
           (e: unknown) => {
-            if (!isQuiet(e)) showHold(bytes);
+            // Cancelled: nothing to say. Another share open (InvalidStateError): quiet only within the grace.
+            if (isAbort(e) || (isBusy(e) && deps.now() - mine < SHARE_GRACE_MS)) return;
+            showHold(bytes);
           },
         )
         .finally(() => {
-          sharing = false;
+          if (sharedAt === mine) sharing = false;
         });
     } else if (way == 'download') {
       deps.download(setUrl(bytes), FILE_NAME);
@@ -359,19 +381,24 @@ export function mount(root: HTMLElement, given: Partial<AppDeps> = {}): App {
       const f = file.files?.[0];
       file.value = '';
       if (!f) return;
+      // Only the latest choice counts: a decode that ends after "Remove photo" or a newer choice is dropped (R1.2-3).
+      const id = ++photoSeq;
       deps.decodePhoto(f).then(
         (p) => {
+          if (id !== photoSeq) return;
           st.photo = p;
           photoError.textContent = '';
           remove.disabled = false;
           redraw();
         },
         () => {
+          if (id !== photoSeq) return;
           photoError.textContent = TEXT.badPhoto;
         },
       );
     });
     remove.addEventListener('click', () => {
+      photoSeq++;
       st.photo = null;
       photoError.textContent = '';
       remove.disabled = true;
