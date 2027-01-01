@@ -242,6 +242,13 @@ Live checks:
   kept), 8.5 s budget; the canary keeps 800 ms to record its result and
   needs 2.5 s left before completing the draft; a timeout while completing
   is recorded as "unknown", never "not placed".
+- Whose call it is: the page's one sign-in client follows whoever is signed
+  in in this browser, so every Data API and `/api/` call goes through the
+  person's own `Stores` (`src/lib/person-client.ts`), which refuse when the
+  session is not theirs. A flow takes `deps.stores()` once, at the press, and
+  uses it to its end (`at`); after each wait it checks that the page still
+  shows that person (`here(at)`) before it draws or goes on. New code that
+  sends something does the same and gets a row in `test/page-flows.ts`.
 - Sign-in: Google and email link (template panel, `sign-in-link`); the app
   host was added to `platform/src/signin/app-hosts.ts` in 80c3150.
 - Migration `0005_schedule_alerts.sql` (day 5): `canary_schedules` (one

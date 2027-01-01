@@ -200,6 +200,76 @@ describe('what the page says', () => {
   });
 });
 
+describe('an ordinary failure, with Ann signed in', () => {
+  /** Request number `k` of the press is refused by the server. */
+  async function broken(name: string, k: number) {
+    const f = flow(name);
+    const n = await ready(f);
+    host.breaks = n + k;
+    f.press();
+    await quiet();
+    expect(text('main')).not.toContain(NOT_SENT);
+    return { says: text(f.says), sent: host.sent.slice(n) };
+  }
+
+  it('is told in its own words, and the lists are read again', async () => {
+    const del = await broken('delete a check', 0);
+    expect(del.says).toBe('Could not delete: checks: broken');
+    expect(del.sent).toEqual(['DELETE checks as Ann', 'GET checks as Ann']);
+    expect((await broken('delete a scan', 0)).sent).toEqual(['DELETE order_scans as Ann', 'GET order_scans as Ann']);
+    const scan = await broken('scan an orders file', 2);
+    expect(scan.says).toBe('Scanned, but not saved: order_scans: broken');
+    expect(scan.sent).toHaveLength(4);
+    const forget = await broken('forget the seed inbox', 0);
+    expect(forget.says).toBe('Could not forget the seed inbox: seed_inboxes: broken');
+    expect(forget.sent.length).toBeGreaterThan(5);
+    const cut = await broken('disconnect the shop', 0);
+    expect(cut.says).toBe('Could not disconnect: shop_connections: broken');
+    expect(cut.sent).toHaveLength(4);
+    expect((await broken('check a pasted email, no shop yet', 2)).says).toBe('Checked, but not saved: checks: broken');
+    expect((await broken('connect the shop, no shop yet', 1)).says).toBe('broken');
+    expect((await broken('save the schedule', 0)).says).toBe('broken');
+    expect((await broken('place a canary, its email arrives', 0)).says).toBe('broken');
+    const look = await broken("look for an earlier canary's email", 0);
+    expect(look.says).toBe('Could not look in the seed inbox: broken');
+    expect(look.sent.slice(0, 2)).toEqual(['POST /api/seed-check as Ann', 'PATCH canary_orders as Ann']);
+    expect(look.sent.length).toBeGreaterThan(4);
+  }, 30_000);
+
+  it('a history that cannot be read on a visit says what went wrong', async () => {
+    await openAs(ANN, [], undefined, () => (host.breaks = 1));
+    expect(host.sent[1]).toBe('GET checks as Ann');
+    expect(text('#check-status')).toBe('Could not load your history: checks: broken');
+  });
+});
+
+describe('a check whose link test was refused', () => {
+  it('is not saved even if Ann is back a moment later', async () => {
+    const f = flow('check a pasted email');
+    const n = await ready(f);
+    signIn(sessionOf(BOB));
+    f.press();
+    for (let i = 0; i < 500 && !text('#result').includes('could not be confirmed'); i += 1) await new Promise((r) => setTimeout(r, 1));
+    signIn(sessionOf(ANN));
+    await quiet();
+    expect(host.sent.slice(n)).toEqual([]);
+  });
+
+  it('an earlier check opened while the link is tested stays on the page', async () => {
+    const f = flow('check a pasted email');
+    const n = await ready(f);
+    host.after = async (i) => {
+      if (i !== n) return;
+      $('[data-view]').click();
+      await new Promise((r) => setTimeout(r, 30));
+    };
+    f.press();
+    await quiet();
+    expect(text('#result')).toContain('Ann check');
+    expect(host.sent.slice(n)).toEqual(['POST /api/link-check as Ann', 'GET checks as Ann']);
+  });
+});
+
 describe('a visitor', () => {
   it("is sent out as nobody: no token of someone who signed in elsewhere goes with the link of a visitor's check", async () => {
     await openAs(ANN, [], null);

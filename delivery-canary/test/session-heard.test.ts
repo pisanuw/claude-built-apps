@@ -5,9 +5,9 @@
  * page must be the page he gets on a fresh visit, down to its fields, and only its own reads may go out. Like
  * test/session-moved.test.ts, it imports nothing of the fix.
  */
-import { beforeAll, describe, expect, it } from 'vitest';
-import { ANN, BOB, RAW, shopId } from './fake-host';
-import { $, FLOWS, hears, host, openAs, quiet, ready, screen, text, type } from './page-flows';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { ANN, BOB, RAW, sessionOf, shopId } from './fake-host';
+import { $, FLOWS, hears, host, late, openAs, quiet, ready, screen, signIn, text, type } from './page-flows';
 
 let fresh = '';
 /** What a fresh page of Bob's reads. */
@@ -32,7 +32,9 @@ describe.each(FLOWS)('$name', (f) => {
     await quiet();
     const all = host.sent.slice(n);
     const last = all.map((s) => !s.startsWith('GET')).lastIndexOf(true);
-    for (let k = 0; k <= Math.min(Math.max(last, 0) + 1, all.length - 1); k += 1) {
+    // Most presses read again at their end what every other press reads; these three read more than one card.
+    const whole = how === 'answered' && ['seed check, password kept', 'forget the seed inbox', 'disconnect the shop', "look for an earlier canary's email"].includes(f.name);
+    for (let k = 0; k <= (whole ? all.length - 1 : Math.min(Math.max(last, 0) + 1, all.length - 1)); k += 1) {
       const m = await ready(f);
       const bobs = host.kept(BOB);
       let heard = 0;
@@ -47,6 +49,53 @@ describe.each(FLOWS)('$name', (f) => {
       expect(host.sent.slice(heard).sort(), `after ${all[k]}`).toEqual(reads);
       expect(host.kept(BOB)).toBe(bobs);
       expect(screen(), `after ${all[k]}`).toBe(fresh);
+    }
+  }, 60_000);
+
+  it('ends as quietly when its next request was being refused as the page heard of him', async () => {
+    const n = await ready(f);
+    f.press();
+    await quiet();
+    const all = host.sent.slice(n);
+    const last = all.map((s) => !s.startsWith('GET')).lastIndexOf(true);
+    for (let k = -1; k <= Math.min(Math.max(last, 0), all.length - 2); k += 1) {
+      const m = await ready(f);
+      // Long enough for the page to hear of him before it gives up on her session.
+      late.ms = 8;
+      if (k < 0) signIn(sessionOf(BOB));
+      host.after = (i) => void (i === m + k && signIn(sessionOf(BOB)));
+      f.press();
+      for (let i = 0; i < 400 && host.sent.length <= m + k; i += 1) await new Promise((r) => setTimeout(r, 1));
+      await new Promise((r) => setTimeout(r, 15));
+      const heard = host.sent.length;
+      await hears(BOB);
+      await quiet(250);
+      expect(host.sent.slice(heard).sort(), `after ${all[k] ?? 'the press'}`).toEqual(reads);
+      expect(screen(), `after ${all[k] ?? 'the press'}`).toBe(fresh);
+    }
+  }, 60_000);
+});
+
+describe('her page while it is still loading', () => {
+  it.each(['answered', 'refused by the server'])('becomes his whichever of its reads is out (%s)', async (how) => {
+    for (let k = 0; k < reads.length; k += 1) {
+      let heard = 0;
+      await openAs(ANN, [], undefined, () => {
+        if (how !== 'answered') host.breaks = k;
+        host.after = async (i) => {
+          if (i !== k) return;
+          await hears(BOB);
+          heard = host.sent.length;
+          // Her answer comes long after all of his.
+          const open = host.open;
+          Object.defineProperty(host, 'open', { get: () => open - 1, set: () => undefined, configurable: true });
+          await new Promise((r) => setTimeout(r, 120));
+        };
+      });
+      await quiet(200);
+      expect(heard).toBeGreaterThan(k);
+      expect(host.sent.filter((s) => s.endsWith(' as Bob')).sort(), `read ${k}`).toEqual(reads);
+      expect(screen(), `read ${k}`).toBe(fresh);
     }
   }, 60_000);
 });
@@ -129,6 +178,7 @@ describe("Bob's own presses while an answer to Ann is still out", () => {
     ['seed check, password kept', '#seed-check'],
     ['place a canary, its email arrives', '#canary-place'],
     ['save the schedule', '#sched-save'],
+    ['connect the shop', '#shopify-connect'],
   ])('%s: his own press goes out at once, and the end of hers does not free his button', async (name, button) => {
     const f = flow(name);
     const n = await ready(f);
@@ -198,6 +248,36 @@ describe('sign-out and sign-in of the same person', () => {
     expect(host.sent[n + 4]).toBe('POST /api/seed-check as Ann');
     expect(host.sent.slice(heard).filter((s) => !s.startsWith('GET'))).toEqual([]);
     expect(text('#shopify-status')).toBe('');
+  });
+
+  it('a sample the visitor asked for while a check was running is not run in the account they sign in to', async () => {
+    await openAs(ANN, [], null);
+    await hears(BOB);
+    await quiet();
+    await hears(null);
+    await quiet();
+    let free = () => undefined as void;
+    const held = new Promise<void>((r) => (free = r));
+    const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (String(input).includes('/sample/')) {
+        await held;
+        return new Response('pdf', { headers: { 'content-type': 'application/pdf' } });
+      }
+      return host.fetch(input, init);
+    });
+    $('#run-sample').click();
+    await quiet();
+    $('#canary-sample').click();
+    await quiet();
+    const n = host.sent.length;
+    const bobs = host.kept(BOB);
+    await hears(BOB);
+    await quiet();
+    free();
+    await quiet();
+    expect(host.sent.slice(n).sort()).toEqual(reads);
+    expect(host.kept(BOB)).toBe(bobs);
+    spy.mockRestore();
   });
 
   it('a visitor who signs in keeps the email they pasted', async () => {

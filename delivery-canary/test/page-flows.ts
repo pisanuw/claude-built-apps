@@ -7,6 +7,8 @@ import { vi } from 'vitest';
 import { ANN, BOB, FakeHost, nameOf, RAW, sessionOf, type Table } from './fake-host';
 
 export let host: FakeHost;
+/** How long the page waits between two looks at a late session, in ms. */
+export const late = { ms: 1 };
 let key = '';
 let hosts = 0;
 
@@ -49,8 +51,9 @@ export async function quiet(turns = 90): Promise<void> {
   }
 }
 
-/** The page with `session` in storage, loaded. Ann has nothing in the tables `without`. */
-export async function openAs(id: string, without: Table[] = [], session: ReturnType<typeof sessionOf> | null = sessionOf(id)): Promise<void> {
+/** The page with `session` in storage, loaded. Ann has nothing in the tables `without`; `first` runs before the page's first request. */
+export async function openAs(id: string, without: Table[] = [], session: ReturnType<typeof sessionOf> | null = sessionOf(id), first?: () => void): Promise<void> {
+  late.ms = 1;
   host = new FakeHost();
   await host.person(ANN, without);
   await host.person(BOB);
@@ -60,11 +63,12 @@ export async function openAs(id: string, without: Table[] = [], session: ReturnT
   vi.stubEnv('VITE_SUPABASE_URL', `https://${name}.example.test`);
   vi.stubEnv('VITE_SUPABASE_ANON_KEY', 'anon-key');
   vi.stubGlobal('fetch', host.fetch);
-  // The page asks 20 times, 50 ms apart, for a late session: 1 ms apart here.
-  vi.stubGlobal('setTimeout', ((f: () => void, ms?: number, ...a: []) => realSetTimeout(f, ms === 50 ? 1 : ms, ...a)) as typeof setTimeout);
+  // The page asks 20 times, 50 ms apart, for a late session: `late.ms` apart here.
+  vi.stubGlobal('setTimeout', ((f: () => void, ms?: number, ...a: []) => realSetTimeout(f, ms === 50 ? late.ms : ms, ...a)) as typeof setTimeout);
   signIn(session);
   document.body.innerHTML = '<div id="app"></div>';
   vi.resetModules();
+  first?.();
   await import('../src/main');
   await quiet();
 }

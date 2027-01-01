@@ -348,14 +348,13 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { refresh: () => Pro
     } catch (e) {
       if (stores === at) say(`Could not load your history: ${(e as Error).message}`);
     }
-    if (stores !== at) return;
-    await seedCard.refresh();
-    await shopifyCard.refresh();
-    await scheduleCard.refresh();
-    await orders.refresh();
+    for (const card of [seedCard, shopifyCard, scheduleCard, orders]) {
+      if (stores !== at) return;
+      await card.refresh();
+    }
   }
 
-  /** Re-evaluates the current check (after a new link test or a new baseline) and shows it. */
+  /** Re-evaluates the check `mine` (after a new link test or a new baseline), shows it, and saves it when `save`. */
   async function show(at: Stores, mine: Current, save: boolean): Promise<void> {
     if (stores !== at || current !== mine) return;
     const input = { analysis: mine.analysis, placement: mine.placement, link: mine.link, linkSkipped: mine.linkSkipped, baseline: shop?.baseline ?? null, seed: mine.seed };
@@ -379,19 +378,21 @@ export function mountApp(root: HTMLElement, deps: AppDeps): { refresh: () => Pro
       extra.append(ul);
     }
     if (extra.childNodes.length) result.append(extra);
-    if (save) {
-      let made = '';
-      try {
-        const s = await ensureShop(at, (row) => (made = shopMade(row)));
-        const row: CheckRow = { id: mine.savedId ?? newId(), shop_id: s.id, created_at: now().toISOString(), verdict, placement: mine.placement, subject: mine.analysis.subject, report };
-        await at.checks.put(row);
-        mine.savedId = row.id;
-        if (stores !== at) return;
-        say(at.saved ? 'Checked and saved to your history.' : 'Checked. Sign in to keep this check.');
-      } catch (e) {
-        if (stores !== at) return;
-        say(`Checked, but not saved: ${(e as Error).message}${isMoved(e) ? made : ''}`);
-      }
+    if (!save) {
+      result.focus();
+      return;
+    }
+    let made = '';
+    try {
+      const s = await ensureShop(at, (row) => (made = shopMade(row)));
+      const row: CheckRow = { id: mine.savedId ?? newId(), shop_id: s.id, created_at: now().toISOString(), verdict, placement: mine.placement, subject: mine.analysis.subject, report };
+      await at.checks.put(row);
+      mine.savedId = row.id;
+      if (stores !== at) return;
+      say(at.saved ? 'Checked and saved to your history.' : 'Checked. Sign in to keep this check.');
+    } catch (e) {
+      if (stores !== at) return;
+      say(`Checked, but not saved: ${(e as Error).message}${isMoved(e) ? made : ''}`);
     }
     await renderHistory(at);
     if (stores === at) result.focus();
