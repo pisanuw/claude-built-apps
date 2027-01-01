@@ -169,23 +169,55 @@ export const words = (s: string): string[] => s.match(/\S*\s|\S+$/g) ?? [];
 /**
  * Where to cut a word wider than a line: the sketch's answer, the largest prefix (in code points) that fits, or 1 when
  * none does. The sketch counted down from the whole word, measuring every prefix, which made each keystroke slow for a
- * long word with no space (R1.1-2). Here the last whole grapheme that fits is found by halving over the grapheme
- * boundaries, where a longer prefix is never narrower; then the sketch's own count-down runs over the next two
- * graphemes only. Inside a joined emoji a prefix can be wider or narrower than the whole ("👨‍👩" draws two emoji,
- * "👨‍👩‍👧" one), so halving over code points cut such runs elsewhere than the sketch (R1.2-1).
+ * long word with no space (R1.1-2). Here the last whole grapheme that fits is found over the grapheme boundaries,
+ * where a longer prefix is never narrower; then the sketch's own count-down runs over the next two graphemes only.
+ * Inside a joined emoji a prefix can be wider or narrower than the whole ("👨‍👩" draws two emoji, "👨‍👩‍👧" one), so
+ * halving over code points cut such runs elsewhere than the sketch (R1.2-1).
+ *
+ * The boundaries are read from the segmenter lazily, as far as the search needs them: it gallops (16, 32, 64, …
+ * graphemes) until a prefix does not fit, then halves inside the last step. So a cut reads about twice as many
+ * graphemes as fit on a line, not the whole rest of the word, and a long word costs time in proportion to its length
+ * (R1.3-1: re-segmenting the rest at every cut made the largest chat four times slower).
  */
 export function cutPoint(gr: readonly string[], fits: (n: number) => boolean): number {
+  const it = new Intl.Segmenter().segment(gr.join(''))[Symbol.iterator]();
   const bounds = [0];
   let at = 0;
-  for (const { segment } of new Intl.Segmenter().segment(gr.join(''))) bounds.push((at += [...segment].length));
-  let lo = 0,
-    hi = bounds.length - 1;
+  let done = false;
+  /** Reads boundaries until there are k + 1 of them, or the word ends; returns the last index available. */
+  const upTo = (k: number): number => {
+    while (!done && bounds.length <= k) {
+      const r = it.next();
+      if (r.done) done = true;
+      else bounds.push((at += [...r.value.segment].length));
+    }
+    return Math.min(k, bounds.length - 1);
+  };
+  let lo = 0;
+  let hi = 0;
+  for (let step = 16; ; step *= 2) {
+    const k = upTo(lo + step);
+    if (k == lo) {
+      hi = lo;
+      break;
+    }
+    if (!fits(bounds[k])) {
+      hi = k - 1;
+      break;
+    }
+    lo = k;
+    if (done && k == bounds.length - 1) {
+      hi = lo;
+      break;
+    }
+  }
   while (lo < hi) {
     const mid = (lo + hi + 1) >> 1;
     if (fits(bounds[mid])) lo = mid;
     else hi = mid - 1;
   }
-  for (let n = bounds[Math.min(lo + 2, bounds.length - 1)]; n > bounds[lo]; n--) if (fits(n)) return n;
+  const top = upTo(lo + 2);
+  for (let n = bounds[top]; n > bounds[lo]; n--) if (fits(n)) return n;
   return Math.max(1, bounds[lo]);
 }
 
