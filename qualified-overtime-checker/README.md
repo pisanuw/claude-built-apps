@@ -85,9 +85,10 @@ figures. **Social Security numbers are never kept**: a column that holds
 them is dropped as soon as the file is read, before any column is matched,
 and is never saved or exported. Files in your account are
 kept in HintWise's database (Supabase, United States East) and only your
-account can read them. The Delete button removes a file at once; to remove
-your account and everything in it, open your name at the top right (next to
-"Sign out") and choose "Delete my account".
+account can read them. The Delete button removes a file at once. "Delete my
+account" (open your name at the top right, next to "Sign out") removes
+everything in your account, and your sign-in unless another app on the same
+sign-in still uses it (it tells you).
 
 The app is free.
 
