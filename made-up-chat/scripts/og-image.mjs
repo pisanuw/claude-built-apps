@@ -17,7 +17,7 @@ small{display:block;font-size:28px;color:#D5DEE8}
 <div class="art"><svg width="320" height="320" viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg">
 <path d="M13 14h26a6 6 0 0 1 6 6v11a6 6 0 0 1-6 6H25l-8 7v-7h-4a6 6 0 0 1-6-6V20a6 6 0 0 1 6-6z" fill="#fff"/>
 <path d="M31 29h20a6 6 0 0 1 6 6v10a6 6 0 0 1-6 6h-2v6l-7-6H31a6 6 0 0 1-6-6V35a6 6 0 0 1 6-6z" fill="#F5B83D"/></svg></div>
-<div><h1>Made-Up Chat</h1><p>Write both sides, save the picture.</p><small>Free, no account. What you type stays on your device.</small></div>
+<div><h1>Made-Up Chat</h1><p>Write both sides, save the picture.</p><small>Free, no account. What you type stays on your device unless you ask for AI replies.</small></div>
 </body></html>`;
 
 const browser = await chromium.launch();

@@ -128,3 +128,17 @@ describe("the README on AI replies and the key (milestone 2)", () => {
     expect(readme).toContain('It is sent only to Anthropic, with your requests.');
   });
 });
+
+describe('R2.1-1: every promise that words stay on the device carries the condition of AC-25', () => {
+  it('in the search description, the link preview, the link picture\'s text and the package description', () => {
+    for (const file of ['index.html', 'scripts/og-image.mjs', 'package.json', 'README.md']) {
+      const text = readFileSync(file, 'utf8').replace(/\s+/g, ' ');
+      for (const m of text.matchAll(/stays? on your device[^.]*\.|leaves? your device[^.]*\./gi)) {
+        expect(m[0], `${file}: ${m[0]}`).toMatch(/unless you ask for AI replies/);
+      }
+      expect(text, file).not.toMatch(/nothing (you type|typed)[^.]*(leaves|sent)/i);
+    }
+    expect(meta('name', 'description')).toBe('Write both sides of a made-up chat and save it as a phone-screen picture. Free, no account; what you type stays on your device unless you ask for AI replies.');
+    expect(meta('property', 'og:description')).toBe(meta('name', 'description'));
+  });
+});
