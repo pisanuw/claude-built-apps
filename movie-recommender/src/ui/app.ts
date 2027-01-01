@@ -297,6 +297,8 @@ export class App {
     if (this.route === 'home' && this.status?.member) this.route = this.status.partner ? 'rate' : 'pair';
     this.render();
     this.loadRoute();
+    // the pair may have changed since the status was read (the other accepted, left or was removed): read it again
+    if (this.person && this.status) void this.loadStatus(true);
   }
 
   private go(route: Route): void {

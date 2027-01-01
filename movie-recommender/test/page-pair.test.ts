@@ -229,6 +229,24 @@ describe('AC-8: leave and remove on the page', () => {
   });
 });
 
+describe('a pair that changed since the status was read', () => {
+  it('reads the status again on a change of route: the starter sees the partner who accepted in another browser', async () => {
+    await w.add(A, true);
+    await w.add(B);
+    await w.rest.rpc(A.id, 'start_group', { p_me: A.id });
+    w.app.start();
+    await signedInAs(A, 'Invite the other person');
+    const inv = await w.rest.rpc<{ code: string }>(A.id, 'create_invite', { p_me: A.id });
+    await w.rest.rpc(B.id, 'accept_invite', { p_me: B.id, p_code: inv.code });
+    // the page has not been told; moving to Both liked reads the status again
+    location.hash = '#/lists';
+    await until(() => w.text().includes(T.nothingYet), 'Both liked with the partner');
+    expect(w.text()).not.toContain(T.inviteFirst);
+    location.hash = '#/pair';
+    await until(() => w.text().includes('You and Person B.'));
+  });
+});
+
 describe('AC-26: touch_person', () => {
   it('runs on a page load with a session and on the sign-in of a new person, not again for the same person', async () => {
     await w.add(A);

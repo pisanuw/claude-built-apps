@@ -86,8 +86,8 @@ describe('AC-23: search engines are told not to index, and the deploy files', ()
     expect(y).toMatch(/^ {2}VITE_SUPABASE_URL: https:\/\/auth\.hintwise\.org$/m);
     const platform = JSON.parse(read('../platform/supabase.json')) as { anonKey: string };
     expect(y).toContain(`VITE_SUPABASE_ANON_KEY: ${platform.anonKey}`);
-    // either answer to the footer question is one line: nothing else here mentions it
-    expect(y).not.toMatch(/^footer:/m);
+    // SPEC question 5: no footer (the owner's answer); one line, and nothing in the page depends on it
+    expect(y.match(/^footer:.*$/gm)).toEqual(['footer: false']);
   });
 
   it('deploy.yml passes TMDB_READ_TOKEN from the repository secret of that name', () => {
