@@ -208,7 +208,7 @@ function contactChecks(pages: PageFacts[], settings: MerchantSettings | undefine
       severity: 'high',
       area: 'contact',
       title: 'The phone number you gave Merchant Center is not on your store',
-      detail: `You entered ${settings?.phone} as your Merchant Center phone number, but the store shows a different one.`,
+      detail: `You entered ${settings?.phone} as your Merchant Center phone number, but the store shows a different one.` + maybeUnread(pages),
       fix: 'Make the number on the store and in Merchant Center (Business info) the same.',
       evidence: [{ url: MERCHANT_CENTER, text: settings?.phone ?? '' }, ...cap([...phones.values()].map((l) => l[0]))],
     });
@@ -247,7 +247,7 @@ function contactChecks(pages: PageFacts[], settings: MerchantSettings | undefine
       severity: 'medium',
       area: 'contact',
       title: 'The email address you gave Merchant Center is not on your store',
-      detail: `You entered ${mcEmail}, but the store shows ${[...emails.keys()].slice(0, 3).join(', ')}.`,
+      detail: `You entered ${mcEmail}, but the store shows ${[...emails.keys()].slice(0, 3).join(', ')}.` + maybeUnread(pages),
       fix: 'Show the same email on the store as in Merchant Center, or change the one in Merchant Center.',
       evidence: [{ url: MERCHANT_CENTER, text: mcEmail }, ...cap([...emails.values()].map((l) => l[0]))],
     });
@@ -289,7 +289,7 @@ function contactChecks(pages: PageFacts[], settings: MerchantSettings | undefine
       severity: 'high',
       area: 'contact',
       title: 'The business name in Merchant Center does not appear on your store',
-      detail: `You entered “${settings?.businessName}”, but the store calls itself ${keys.slice(0, 3).map((k) => `“${names.get(k)?.[0].text.replace(/ \(.*\)$/, '')}”`).join(', ')}.`,
+      detail: `You entered “${settings?.businessName}”, but the store calls itself ${keys.slice(0, 3).map((k) => `“${names.get(k)?.[0].text.replace(/ \(.*\)$/, '')}”`).join(', ')}.` + maybeUnread(pages),
       fix: 'Make the store name in Merchant Center (Business info) match the name on the site, or add the Merchant Center name to your About and Contact pages.',
       evidence: [{ url: MERCHANT_CENTER, text: settings?.businessName ?? '' }, ...cap(keys.map((k) => (names.get(k) ?? [])[0]))],
     });
@@ -323,7 +323,7 @@ function contactChecks(pages: PageFacts[], settings: MerchantSettings | undefine
       severity: 'medium',
       area: 'contact',
       title: 'The address you gave Merchant Center is not on your store',
-      detail: `You entered postcode ${settings?.postcode}, but the addresses on the store use ${[...codes.keys()].join(', ')}.`,
+      detail: `You entered postcode ${settings?.postcode}, but the addresses on the store use ${[...codes.keys()].join(', ')}.` + maybeUnread(pages),
       fix: 'Show the Merchant Center address on your Contact page, or correct it in Merchant Center.',
       evidence: [{ url: MERCHANT_CENTER, text: settings?.postcode ?? '' }, ...cap([...codes.values()].map((l) => l[0]))],
     });

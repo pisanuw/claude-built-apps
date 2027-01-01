@@ -130,6 +130,16 @@ describe('pages past a limit', () => {
     expect(other[0].detail).not.toContain('in part');
   });
 
+  it('so does every finding that a Merchant Center detail is not on the store', () => {
+    const [home] = cleanStore();
+    const settings = { phone: '(828) 555-0199', email: 'me@other.com', businessName: 'Fern', postcode: '99999' };
+    const find = (partial?: string) => runChecks({ pages: [{ ...home, partial }], errors: [], settings }).filter((f) => f.id.startsWith('contact:mc-'));
+    const partly = find(PARTIAL_NOTE);
+    expect(partly.map((f) => f.id).sort()).toEqual(['contact:mc-address', 'contact:mc-email', 'contact:mc-name', 'contact:mc-phone']);
+    for (const f of partly) expect(f.detail).toMatch(/\. 1 page was read only in part, so this may be in the part that was not read/);
+    expect(find()).toEqual(partly.map((f) => ({ ...f, detail: f.detail.replace(/ 1 page was read only in part.*$/, '') })));
+  });
+
   it('the Markdown report says which page was read in part', () => {
     const report = markdownReport({
       site: 'https://shop.com/', checkedAt: '2026-12-24T10:00:00.000Z', errors: [], skippedByRobots: [], readDespiteRobots: [], findings: [],
