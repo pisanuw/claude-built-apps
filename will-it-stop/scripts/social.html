@@ -1,33 +1,52 @@
 <!doctype html>
-<!-- The link preview (CR-12, AC-54): 1200 x 630, rendered to public/social.png by scripts/make-social.mjs. -->
+<!-- The link preview (CR-12, AC-54): 1200 x 630, rendered to public/social.png by scripts/make-social.mjs, in the
+     page's own look: its book face, the program on its card, the jar on the table. -->
 <html lang="en">
   <head>
     <meta charset="utf-8" />
     <style>
+      @font-face { font-family: 'Charis SIL'; font-weight: 400; src: url('../public/fonts/charis-sil-latin-400-normal.woff2') format('woff2'); }
+      @font-face { font-family: 'Charis SIL'; font-weight: 700; src: url('../public/fonts/charis-sil-latin-700-normal.woff2') format('woff2'); }
       html, body { margin: 0; width: 1200px; height: 630px; overflow: hidden; }
-      body { background: #312e81; color: #fff; font-family: 'Inter', 'Liberation Sans', 'DejaVu Sans', Arial, sans-serif; display: grid; grid-template-columns: 0.85fr 1.15fr; align-items: center; gap: 48px; padding: 0 72px; box-sizing: border-box; }
-      h1 { font-size: 88px; line-height: 1.02; margin: 0 0 28px; letter-spacing: -1px; }
-      .spark { color: #ff7a45; }
-      .line { font-size: 36px; line-height: 1.3; margin: 0; color: #e0e7ff; }
-      .card { background: #fff; color: #1e1b4b; border-radius: 28px; padding: 40px 44px; box-shadow: 0 18px 40px rgba(0, 0, 0, 0.35); }
-      .card ol { list-style: none; margin: 0 0 32px; padding: 0; font-size: 36px; line-height: 1.5; font-weight: 600; white-space: nowrap; }
-      .sides { display: flex; gap: 20px; }
+      body { background: #f2f3ef; color: #18201c; font-family: 'Charis SIL', serif; display: grid; grid-template-columns: 430px 1fr; align-items: center; gap: 56px; padding: 0 64px; box-sizing: border-box; }
+      h1 { font-size: 92px; line-height: 1.04; margin: 0 0 28px; }
+      .line { font-size: 34px; line-height: 1.35; margin: 0; color: #4b5751; }
+      .card { background: #fff; border: 2px solid #d3d9d4; border-radius: 24px; padding: 30px 40px; }
+      .card ol { list-style: none; margin: 0; padding: 0; font-size: 38px; line-height: 1.5; white-space: nowrap; }
+      .red { color: #b8301c; font-weight: 700; }
+      .table { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 28px; margin-top: 18px; padding: 26px 30px; background: #e1e7e1; border-radius: 24px; }
+      .jar { display: block; width: 168px; }
       /* Both side buttons alike, filled, as the app draws them (main button.side): no answer is marked (R7.1-6). */
-      .sides span { flex: 1; text-align: center; font-size: 32px; font-weight: 700; padding: 18px 0; border-radius: 16px; border: 4px solid #312e81; background: #312e81; color: #fff; }
+      .sides { display: grid; gap: 16px; }
+      .sides span { text-align: center; font-size: 34px; font-weight: 700; line-height: 1.2; padding: 18px 0; border-radius: 14px; background: #0f5a43; color: #fff; }
     </style>
   </head>
   <body>
     <div>
-      <h1>Will it stop?<span class="spark"> ✦</span></h1>
+      <h1>Will it stop?</h1>
       <p class="line">Read the little program. Bet whether it ever stops. Five new programs a day.</p>
     </div>
-    <div class="card" role="img" aria-label="A program card with two buttons">
-      <ol>
-        <li>Start: red 13.</li>
-        <li>Stop when red is even.</li>
-        <li>Otherwise: take 4 from red.</li>
-      </ol>
-      <div class="sides"><span>It stops</span><span>It never stops</span></div>
+    <div role="img" aria-label="A program card, a jar of 13 red counters and two buttons">
+      <div class="card">
+        <ol>
+          <li>Start: red 13.</li>
+          <li>Stop when red is even.</li>
+          <li>Otherwise: take 4 from red.</li>
+        </ol>
+      </div>
+      <div class="table">
+        <svg class="jar" viewBox="4 10 92 109"></svg>
+        <div class="sides"><span>It stops</span><span>It never stops</span></div>
+      </div>
     </div>
+    <script>
+      // As src/ui/jar.ts draws them: the jar's name in its colour, and 13 counters, five and four in turn.
+      for (const li of document.querySelectorAll('li')) li.innerHTML = li.textContent.replace(/\bred\b/g, '<span class="red">red</span>');
+      const row = (k, width, r) => Array.from({ length: k }, (_, i) => [50 + (Math.floor((width - k) / 2) + i - (width - 1) / 2) * 15.4, 113 - 7.2 - r * 13.6]);
+      const counters = [...row(5, 5, 0), ...row(4, 4, 1), ...row(4, 5, 2)].map(([x, y]) => `<circle cx="${x}" cy="${y}" r="7.2" fill="#c93f29"/><circle cx="${x}" cy="${y}" r="4.8" fill="none" stroke="#fbfcfa" stroke-width="1.25"/>`).join('');
+      const glass = 'M18 20v6Q7 30 7 42V104Q7 117 20 117H80Q93 117 93 104V42Q93 30 82 26V20';
+      const line = 'fill="none" stroke="#5f6e66" stroke-width="2.5" stroke-linecap="round"';
+      document.querySelector('.jar').innerHTML = `<path d="${glass}Z" fill="#fbfcfa"/><path d="M15 46V62M15 70V74" opacity="0.45" ${line}/>${counters}<path d="${glass}" ${line}/><rect x="13" y="12" width="74" height="8" rx="4" fill="#c93f29" stroke="#5f6e66" stroke-width="2.5"/>`;
+    </script>
   </body>
 </html>

@@ -86,6 +86,31 @@ describe('AC-21 the light and dark mode switch', () => {
         ['--jar-red', '--bg', 3],
         ['--jar-blue', '--bg', 3],
         ['--jar-gold', '--bg', 3],
+        // The program's words in their jar's colour, and the table: its text, controls, chips and counters.
+        ['--jar-red', '--surface', 4.5],
+        ['--jar-blue', '--surface', 4.5],
+        ['--jar-gold', '--surface', 4.5],
+        ['--text', '--accent-soft', 4.5],
+        ['--field-border', '--surface', 3],
+        ['--table-ink', '--table', 4.5],
+        ['--table-ink', '--glass', 4.5],
+        ['--table-ink', '--surface', 4.5],
+        ['--table-muted', '--table', 4.5],
+        ['--table-line', '--table', 3],
+        ['--table-line', '--glass', 3],
+        ['--table-line', '--surface', 3],
+        ['--accent', '--table', 4.5],
+        ['--focus', '--table', 3],
+        ['--counter-red', '--glass', 3],
+        ['--counter-blue', '--glass', 3],
+        ['--counter-gold', '--glass', 3],
+        ['--counter-red', '--table', 3],
+        ['--counter-blue', '--table', 3],
+        ['--counter-gold', '--table', 3],
+        // Small print and marks on the soft green of a notice and of the check's marked turn, and on the page.
+        ['--muted', '--accent-soft', 4.5],
+        ['--accent', '--accent-soft', 4.5],
+        ['--right', '--bg', 4.5],
       ];
       for (const [theme, t] of [['light', light], ['dark', { ...light, ...dark }]] as const)
         for (const [fg, bg, min] of pairs) expect(ratio(rgb(t[fg]), rgb(t[bg])), `${theme}: ${fg} on ${bg}`).toBeGreaterThanOrEqual(min);

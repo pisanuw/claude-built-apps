@@ -4,6 +4,7 @@
  * favicon, and no request, sign-in or model code in the first page (sign-in is its own chunk, milestone 5).
  */
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -42,6 +43,34 @@ describe('the platform layout rules on the built page', () => {
     expect(html).toContain('<header class="top-bar"><h1>Will it stop?</h1>');
     expect(html).toContain('<p class="intro">Read the little program. Bet whether it ever stops. <a href="#/about" class="intro-about">What is this?</a></p>');
     expect(html).toMatch(/<link rel="stylesheet"[^>]*assets\/index-[^>]+\.css">/);
+  });
+
+  it('the book face: two files of one open-licensed font, served from the page\'s own address with the licence, asked for early, and light', () => {
+    // As published in @fontsource/charis-sil 6.0.2 (files/charis-sil-latin-<weight>-normal.woff2), unchanged.
+    const FONTS = {
+      'charis-sil-latin-400-normal.woff2': 'a43660ec86eff8d630b68ddf19af2a4f49dfad2ba7951aa8be74af43895658ce',
+      'charis-sil-latin-700-normal.woff2': '13fe7b491a7c92c95a670d9bb7f03b955311f50405aef521ea13cb5173db3cf6',
+    };
+    const dir = path.join(dist, 'fonts');
+    expect(fs.readdirSync(dir).sort()).toEqual(['FONTS.txt', 'OFL-CharisSIL.txt', ...Object.keys(FONTS)].sort());
+    let bytes = 0;
+    for (const [name, sha] of Object.entries(FONTS)) {
+      const file = fs.readFileSync(path.join(dir, name));
+      expect(createHash('sha256').update(file).digest('hex'), name).toBe(sha);
+      bytes += file.length;
+    }
+    expect(bytes).toBeLessThan(50_000);
+    expect(read(path.join(dir, 'OFL-CharisSIL.txt'))).toContain('SIL OPEN FONT LICENSE Version 1.1');
+    const html = read(path.join(dist, 'index.html'));
+    const css = walk(dist).filter((f) => f.endsWith('.css')).map(read).join('\n');
+    const faces = [...css.matchAll(/@font-face\s*\{([^}]*)\}/g)].map((m) => m[1]);
+    expect(faces).toHaveLength(2);
+    for (const f of faces) expect(f).toMatch(/font-display:\s*swap/);
+    for (const name of Object.keys(FONTS)) {
+      expect(html).toMatch(new RegExp(`<link rel="preload" href="\\./fonts/${name}" as="font" type="font/woff2" crossorigin`));
+      expect(faces.filter((f) => f.includes(`../fonts/${name}`))).toHaveLength(1);
+    }
+    expect(read('package.json')).not.toMatch(/fontsource/);
   });
 
   it('the meta description promises a new five each day, as milestone 2 makes true (R1a.2-4)', () => {
