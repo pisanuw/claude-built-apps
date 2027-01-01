@@ -182,6 +182,8 @@ describe('R2.1-4: a pasted key as it is sent', () => {
     expect(cleanKey(`${KEY}’`)).toBe(KEY);
     expect(cleanKey(`“${KEY}”`)).toBe(KEY);
     expect(cleanKey(`"${KEY}"`)).toBe(KEY);
+    expect(cleanKey(`\u200b${KEY}\u200b\ufeff`)).toBe(KEY);
+    expect(cleanKey(`« ${KEY}\u00a0»`)).toBe(KEY);
   });
   it('refuses a character no key has, which a header cannot carry, and an empty key', () => {
     expect(cleanKey(`sk-ant-\u200btest`)).toBeNull();

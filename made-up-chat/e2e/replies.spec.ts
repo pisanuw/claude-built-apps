@@ -244,6 +244,53 @@ test.describe('AI replies with your own key', () => {
     await expect(page.getByLabel('Reply 1', { exact: true })).toBeFocused();
   });
 
+  test('R2.2-1: after replies or a failure, once the other side has the last word, AC-20\'s sentence shows with the button disabled', async ({ page }) => {
+    await standIn(page, (n) => (n == 1 ? { json: replies('Sure') } : apiError(529, 'overloaded_error', 'Overloaded')));
+    await open(page);
+    await keepKey(page);
+    const status = page.locator('.ai-status');
+    for (const outcome of ['The replies are below.', 'Anthropic could not answer just now. Try again in a moment.']) {
+      await yourTurn(page, 'Mine');
+      await suggest(page).click();
+      await expect(status).toHaveText(outcome);
+      // The person writes the other side's message themselves.
+      await page.getByRole('button', { name: 'Add a message' }).click();
+      await page.keyboard.type('Fine.');
+      await expect(suggest(page)).toBeDisabled();
+      await expect(status).toHaveText(`${outcome} Write your message first, then ask for a reply.`);
+    }
+    // The nearest right case: the opening page says only AC-20's sentence.
+    await page.reload();
+    await expect(status).toHaveText('Write your message first, then ask for a reply.');
+  });
+
+  test('R2.2-2: first use by keyboard: paste the key, Enter on "Suggest replies"; a second Enter keeps the key, and Reply 1 takes the focus', async ({ page }) => {
+    let release: () => void = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    const calls = await standIn(page, async () => {
+      await held;
+      return { json: replies('First reply') };
+    });
+    await open(page);
+    await yourTurn(page);
+    await page.getByLabel('Your Anthropic API key').fill(TEST_KEY);
+    await suggest(page).focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByText('Writing replies…')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Forget my key' })).not.toBeFocused();
+    await page.keyboard.press('Enter');
+    expect(await page.evaluate(() => localStorage.getItem('hintwise.anthropicKey'))).toBe(TEST_KEY);
+    release();
+    await expect(page.getByLabel('Reply 1', { exact: true })).toBeFocused();
+    expect(calls).toHaveLength(1);
+    await expect(page.getByText('Your Anthropic key is kept in this browser.')).toBeVisible();
+    // The nearest right case: "Keep my key" puts the focus on "Forget my key".
+    await page.getByRole('button', { name: 'Forget my key' }).click();
+    await page.getByLabel('Your Anthropic API key').fill(TEST_KEY);
+    await page.getByRole('button', { name: 'Keep my key' }).click();
+    await expect(page.getByRole('button', { name: 'Forget my key' })).toBeFocused();
+  });
+
   test('R2.1-6: an example loaded while waiting drops the request: no replies for the old chat', async ({ page }) => {
     let release: () => void = () => {};
     const held = new Promise<void>((r) => (release = r));

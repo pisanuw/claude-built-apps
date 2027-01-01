@@ -127,9 +127,10 @@ export function repliesPanel(host: RepliesHost, deps: RepliesDeps): RepliesPanel
     suggest.disabled = !ok || !!waiting;
     again.disabled = !ok || !!waiting;
     cancel.hidden = !waiting;
-    // A sentence about the last press or the key comes first; "Write your message first" only when there is none
-    // (R2.1-3). Written only when it changes, so a screen reader is not told it again at every keystroke.
-    const text = waiting ? AI_TEXT.waiting : message || (ok ? '' : AI_TEXT.writeFirst);
+    // A sentence about the last press or the key (R2.1-3), and AC-20's sentence whenever the button is disabled for
+    // want of your message, both when both hold (R2.2-1). Written only when it changes, so a screen reader is not told
+    // it again at every keystroke.
+    const text = waiting ? AI_TEXT.waiting : [message, ok ? '' : AI_TEXT.writeFirst].filter(Boolean).join(' ');
     if (status.textContent !== text) status.textContent = text;
   }
 
@@ -138,7 +139,9 @@ export function repliesPanel(host: RepliesHost, deps: RepliesDeps): RepliesPanel
     update();
   }
 
-  function keep(): boolean {
+  /** Keeps the typed key. "Keep my key" then puts the focus on "Forget my key"; "Suggest replies" leaves it on the
+   * press, so the replies can take it and a second Enter cannot forget the key just pasted (R2.2-2). */
+  function keep(moveFocus = true): boolean {
     if (!keyInput.value.trim()) {
       say(AI_TEXT.needKey);
       keyInput.focus();
@@ -158,7 +161,7 @@ export function repliesPanel(host: RepliesHost, deps: RepliesDeps): RepliesPanel
     keyInput.value = '';
     renderKey();
     say('');
-    forgetButton.focus();
+    if (moveFocus) forgetButton.focus();
     return true;
   }
 
@@ -192,7 +195,7 @@ export function repliesPanel(host: RepliesHost, deps: RepliesDeps): RepliesPanel
   function ask(): void {
     if (waiting || !canSuggest(host.chat().m)) return;
     // A key typed but not yet kept is kept by the press; the kept key is read at every press (AC-21).
-    if (keyInput.value.trim() && !keep()) return;
+    if (keyInput.value.trim() && !keep(false)) return;
     const key = readKey(deps.storage);
     if (!key) {
       renderKey();
@@ -221,6 +224,9 @@ export function repliesPanel(host: RepliesHost, deps: RepliesDeps): RepliesPanel
   }
 
   function showReplies(texts: string[]): void {
+    // The person may have gone on typing in the chat while waiting: the focus moves only if it is still where the
+    // press left it, or in the replies about to be replaced. Read before they are removed (R2.1-2, R2.2-3).
+    const take = focusIsOurs();
     list.replaceChildren(
       ...texts.map((t, i) => {
         const n = i + 1;
@@ -231,9 +237,6 @@ export function repliesPanel(host: RepliesHost, deps: RepliesDeps): RepliesPanel
         return el('li', {}, box, use);
       }),
     );
-    // The person may have gone on typing in the chat while waiting: the focus moves only if it is still where the
-    // press left it (R2.1-2).
-    const take = focusIsOurs();
     replies.hidden = false;
     if (take) list.querySelector('textarea')?.focus();
   }

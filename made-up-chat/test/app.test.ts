@@ -776,9 +776,11 @@ describe('AI replies (milestone 2)', () => {
     h = setup({ askReplies, onStorage: (l) => (other = l) });
     return { calls, askReplies, otherTab: () => other() };
   }
+  /** The message boxes only (the replies are text boxes too). */
+  const lastMessage = () => [...h.root.querySelectorAll<HTMLTextAreaElement>('.msgs textarea')].at(-1)!;
   const yourTurn = (text = 'Then change them back.') => {
     h.button('Add a message').click();
-    type(h.boxes().at(-1)!, text);
+    type(lastMessage(), text);
   };
 
   beforeEach(() => localStorage.clear());
@@ -1077,13 +1079,14 @@ describe('AI replies (milestone 2)', () => {
     await h.app.fontsReady;
     expect(aiStatus()).toBe(AI_TEXT.writeFirst);
     h.button(AI_TEXT.keepKey).click();
-    expect(aiStatus()).toBe(AI_TEXT.needKey);
+    // Both hold, so both show (R2.2-1): the key sentence and AC-20's.
+    expect(aiStatus()).toBe(`${AI_TEXT.needKey} ${AI_TEXT.writeFirst}`);
     const refusing = { getItem: () => null, setItem: () => { throw new Error('denied'); }, removeItem: () => {} } as unknown as Storage;
     h = setup({ storage: refusing });
     await h.app.fontsReady;
     type(keyField(), KEY);
     h.button(AI_TEXT.keepKey).click();
-    expect(aiStatus()).toBe(AI_TEXT.notKept);
+    expect(aiStatus()).toBe(`${AI_TEXT.notKept} ${AI_TEXT.writeFirst}`);
   });
 
   it('R2.1-4: a key with a character no key has is refused with its own sentence; quotes around a key are taken off', async () => {
@@ -1167,6 +1170,90 @@ describe('AI replies (milestone 2)', () => {
     h.button(AI_TEXT.keepKey).click();
     expect(ai().textContent).toContain(AI_TEXT.keyForVisit);
     expect(ai().textContent).not.toContain(AI_TEXT.keyKept);
+  });
+
+  it('R2.2-1: once the other side has the last word, AC-20\'s sentence shows with the button disabled, after replies, a failure or a key sentence', async () => {
+    const { calls } = withAsk();
+    await h.app.fontsReady;
+    const otherSideTypes = () => {
+      h.button('Add a message').click();
+      type(lastMessage(), 'Fine, I will do it myself.');
+    };
+    // After a press without a key.
+    yourTurn();
+    suggest().click();
+    expect(aiStatus()).toBe(AI_TEXT.needKey);
+    otherSideTypes();
+    expect(suggest().disabled).toBe(true);
+    expect(aiStatus()).toBe(`${AI_TEXT.needKey} ${AI_TEXT.writeFirst}`);
+    // After replies.
+    localStorage.setItem('hintwise.anthropicKey', KEY);
+    yourTurn();
+    suggest().click();
+    calls[0].answer({ kind: 'replies', replies: ['A'] });
+    await settle();
+    expect(aiStatus()).toBe(AI_TEXT.ready);
+    otherSideTypes();
+    expect(suggest().disabled).toBe(true);
+    expect(aiStatus()).toBe(`${AI_TEXT.ready} ${AI_TEXT.writeFirst}`);
+    // After a failure.
+    yourTurn();
+    suggest().click();
+    calls[1].answer({ kind: 'failed', why: 'other' });
+    await settle();
+    expect(aiStatus()).toBe(WHY_TEXT.other);
+    otherSideTypes();
+    expect(suggest().disabled).toBe(true);
+    expect(aiStatus()).toBe(`${WHY_TEXT.other} ${AI_TEXT.writeFirst}`);
+    // The nearest right case: your message last again, and only the outcome sentence shows.
+    yourTurn();
+    expect(suggest().disabled).toBe(false);
+    expect(aiStatus()).toBe(WHY_TEXT.other);
+  });
+
+  it('R2.2-2: a key typed and kept by "Suggest replies" leaves the focus on the press, and the replies take it', async () => {
+    const { calls } = withAsk();
+    await h.app.fontsReady;
+    yourTurn();
+    type(keyField(), KEY);
+    suggest().focus();
+    suggest().click();
+    expect(localStorage.getItem('hintwise.anthropicKey')).toBe(KEY);
+    expect(document.activeElement).toBe(suggest());
+    expect(document.activeElement).not.toBe(h.button(AI_TEXT.forget));
+    // A second press while waiting does nothing, and the key stays.
+    suggest().click();
+    expect(calls).toHaveLength(1);
+    expect(localStorage.getItem('hintwise.anthropicKey')).toBe(KEY);
+    calls[0].answer({ kind: 'replies', replies: ['A'] });
+    await settle();
+    expect(document.activeElement).toBe(replyBoxes()[0]);
+  });
+
+  it('R2.2-2: the nearest right case: "Keep my key" still puts the focus on "Forget my key"', async () => {
+    withAsk();
+    await h.app.fontsReady;
+    type(keyField(), KEY);
+    h.button(AI_TEXT.keepKey).click();
+    expect(document.activeElement).toBe(h.button(AI_TEXT.forget));
+  });
+
+  it('R2.2-3: the focus on "Cancel" or on "Try again" when the answer lands moves to Reply 1', async () => {
+    const { calls } = withAsk();
+    await h.app.fontsReady;
+    localStorage.setItem('hintwise.anthropicKey', KEY);
+    yourTurn();
+    suggest().click();
+    h.button(AI_TEXT.cancel).focus();
+    calls[0].answer({ kind: 'replies', replies: ['A'] });
+    await settle();
+    expect(document.activeElement).toBe(replyBoxes()[0]);
+    again().focus();
+    again().click();
+    calls[1].answer({ kind: 'replies', replies: ['B'] });
+    await settle();
+    expect(document.activeElement).toBe(replyBoxes()[0]);
+    expect(replyBoxes()[0].value).toBe('B');
   });
 
   it('the default dependencies keep the key in localStorage, ask with the own key and listen for other tabs', () => {

@@ -41,7 +41,8 @@ export const isMemoryStorage = (s: Storage): boolean => inMemory.has(s);
  * HTTP header cannot carry, so no request would be made (R2.1-4).
  */
 export function cleanKey(typed: string): string | null {
-  const key = typed.trim().replace(/^["'`‘’“”«»]+|["'`‘’“”«»]+$/g, '').trim();
+  // Zero-width characters at either end (a copy from a chat or a document) go too (review round 2's note).
+  const key = typed.replace(/^["'`‘’“”«»\s\u200b-\u200d\u2060\ufeff]+|["'`‘’“”«»\s\u200b-\u200d\u2060\ufeff]+$/g, '');
   return key && /^[\x21-\x7e]+$/.test(key) ? key : null;
 }
 
