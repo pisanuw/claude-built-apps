@@ -19,11 +19,13 @@ real.
 
 ## What is kept, and where
 
-- What you type and the photo you choose stay in the open page on your device. Nothing is sent anywhere and nothing
-  is saved: a reload starts again.
+- What you type and the photo you choose stay in the open page on your device. None of it is sent anywhere or
+  saved: a reload starts again.
 - The light or dark choice for the page itself is kept in this browser (`hw-theme`), until you clear the site's data.
-- Visits are counted without cookies by the HintWise platform's own analytics (which page, and that a picture was
-  saved, with the look: never what you typed).
+- Visits are counted without cookies by HintWise's own analytics, stored with the platform (on Supabase): the page,
+  the site you came from, how long the page was open, the sites of links you follow out of it, up to three script
+  errors with quoted text, email addresses and long numbers taken out, and that a picture was saved, shared or shown
+  to press and hold, with the look. Never what you type or the photo.
 - There is no account, so there is nothing to delete.
 
 ## Limitations
@@ -33,6 +35,7 @@ real.
 - A very long chat shown whole is saved at a lower resolution (786 pixels wide above about 4,700 points), and above
   about 10,700 points it is too long for one picture.
 - Scripts written right to left are not laid out right to left.
+- It needs Safari 16, Chrome 99 or Firefox 125, or a later version; an older browser gets a sentence saying so.
 
 ## For developers
 

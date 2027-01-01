@@ -55,3 +55,25 @@ describe('the page', () => {
     expect(y).toMatch(/^\s+functionsDir: ''$/m);
   });
 });
+
+describe("the README's sentence on analytics (R1.1-1)", () => {
+  // The deploy adds the platform's hw-events.js (scripts/site-analytics.mjs). Each kind of event it sends is named in
+  // the README; a new kind there fails here until the README says so.
+  const events = readFileSync('../platform/src/analytics/hw-events.js', 'utf8');
+  const readme = readFileSync('README.md', 'utf8').replace(/\s+/g, ' ');
+  const SAID: Record<string, string> = {
+    pageview: 'the page, the site you came from',
+    engaged: 'how long the page was open',
+    outbound: 'the sites of links you follow out of it',
+    error: 'up to three script errors with quoted text, email addresses and long numbers taken out',
+  };
+
+  it('names every kind of event the analytics sends, and the app\'s own event', () => {
+    const kinds = new Set([...events.matchAll(/\bn: '(\w+)'/g), ...events.matchAll(/\btrack\('(\w+)'/g)].map((m) => m[1]));
+    expect([...kinds].sort()).toEqual(Object.keys(SAID).sort());
+    for (const said of Object.values(SAID)) expect(readme).toContain(said);
+    expect(readme).toContain('that a picture was saved, shared or shown to press and hold, with the look. Never what you type or the photo.');
+    expect(readme).toContain('None of it is sent anywhere or saved');
+    expect(readme).not.toContain('Nothing is sent anywhere');
+  });
+});
