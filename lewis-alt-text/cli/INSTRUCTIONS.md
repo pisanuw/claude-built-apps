@@ -263,9 +263,10 @@ old file. You stay signed in.
   your account can read. Treat it like a password. `logout` deletes it.
 - **To delete your HintWise account and data**, sign in to the web app, open
   your name at the top right and choose **Delete my account**. That deletes your
-  account, and your data in every HintWise app but UpvoteMe, PasteMD, YPai,
-  Chess TD and MeetMe. It does not reach those five: if you used any of them,
-  delete what you made there, or email support@hintwise.org.
+  data in every HintWise app but UpvoteMe, PasteMD, YPai, Chess TD and MeetMe,
+  and your sign-in unless another app on the same sign-in still uses it (it
+  tells you). It does not reach those five: if you used any of them, delete
+  what you made there, or email support@hintwise.org.
 
 ## For scripts
 

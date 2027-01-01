@@ -43,9 +43,10 @@ answer under Context and run it again.
   and is sent only to api.anthropic.com. "Forget key" removes it.
 
 **Deleting your account:** sign in, open your name at the top right (next
-to "Sign out"), then "Delete my account". It deletes your HintWise account, and your data in every HintWise app but
-UpvoteMe, PasteMD, YPai, Chess TD and MeetMe. It does not reach those five: if you used any of them, delete what you
-made there, or email support@hintwise.org.
+to "Sign out"), then "Delete my account". It deletes your data in every HintWise app but UpvoteMe,
+PasteMD, YPai, Chess TD and MeetMe, and your sign-in unless another app on the same sign-in still uses it (it tells
+you). It does not reach those five: if you used any of them, delete what you made there, or email
+support@hintwise.org.
 
 ## Command line
 
