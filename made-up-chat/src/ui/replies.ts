@@ -1,6 +1,6 @@
 // "AI replies" (AC-20 to AC-25): the note, the person's own key, "Suggest replies", and up to three replies to edit
 // and use. Nothing is added to the chat without a press of "Use this one".
-import { forgetKey, keepKey, readKey, type Outcome, type Why } from '../ai';
+import { cleanKey, forgetKey, keepKey, readKey, type Outcome, type Why } from '../ai';
 import type { Chat } from '../chat';
 import { NOTE_MAX, canSuggest, cutCodePoints, replyInput, type ReplyInput } from '../replies';
 import { el } from './dom';
@@ -14,6 +14,8 @@ export const AI_TEXT = {
   keepKey: 'Keep my key',
   keyHint: 'It is kept in this browser until you forget it, and sent only to Anthropic.',
   keyKept: 'Your Anthropic key is kept in this browser.',
+  keyForVisit: 'Your Anthropic key is kept for this visit only: this browser does not let the page keep it.',
+  badKey: 'That key has a character a key cannot have. Copy it again from your Anthropic console.',
   forget: 'Forget my key',
   needKey: 'Paste your Anthropic API key first.',
   notKept: 'This browser would not keep the key. Allow site data, or use a normal window.',
@@ -21,6 +23,7 @@ export const AI_TEXT = {
   cancel: 'Cancel',
   writeFirst: 'Write your message first, then ask for a reply.',
   waiting: 'Writing replies…',
+  ready: 'The replies are below.',
   use: 'Use this one',
   tryAgain: 'Try again',
   close: 'Close',
@@ -43,6 +46,8 @@ export interface RepliesDeps {
   askReplies(key: string, input: ReplyInput, signal: AbortSignal): Promise<Outcome>;
   /** Calls back when another tab changes the kept key (the window's `storage` event). */
   onStorage(listener: () => void): void;
+  /** True when the browser refused its storage and the key is kept in memory for this visit only. */
+  keyForVisitOnly?: boolean;
 }
 
 export interface RepliesHost {
@@ -55,6 +60,8 @@ export interface RepliesPanel {
   element: HTMLElement;
   /** Called after every redraw: the chat may now allow or forbid a request. */
   update(): void;
+  /** Drops a running request and the replies shown: the chat they were for was replaced (R2.1-6). */
+  reset(): void;
 }
 
 export function repliesPanel(host: RepliesHost, deps: RepliesDeps): RepliesPanel {
@@ -85,7 +92,7 @@ export function repliesPanel(host: RepliesHost, deps: RepliesDeps): RepliesPanel
     el('p', { class: 'note', id: 'ai-key-hint' }, AI_TEXT.keyHint),
   );
   const forgetButton = el('button', { type: 'button', onclick: () => forget() }, AI_TEXT.forget);
-  const kept = el('div', { class: 'key row' }, el('p', {}, AI_TEXT.keyKept), forgetButton);
+  const kept = el('div', { class: 'key row' }, el('p', {}, deps.keyForVisitOnly ? AI_TEXT.keyForVisit : AI_TEXT.keyKept), forgetButton);
 
   const suggest = el('button', { type: 'button', 'aria-describedby': 'ai-sends', onclick: () => ask() }, AI_TEXT.suggest);
   const cancel = el('button', { type: 'button', hidden: true, onclick: () => stop() }, AI_TEXT.cancel);
@@ -120,7 +127,10 @@ export function repliesPanel(host: RepliesHost, deps: RepliesDeps): RepliesPanel
     suggest.disabled = !ok || !!waiting;
     again.disabled = !ok || !!waiting;
     cancel.hidden = !waiting;
-    status.textContent = waiting ? AI_TEXT.waiting : ok ? message : AI_TEXT.writeFirst;
+    // A sentence about the last press or the key comes first; "Write your message first" only when there is none
+    // (R2.1-3). Written only when it changes, so a screen reader is not told it again at every keystroke.
+    const text = waiting ? AI_TEXT.waiting : message || (ok ? '' : AI_TEXT.writeFirst);
+    if (status.textContent !== text) status.textContent = text;
   }
 
   function say(text: string): void {
@@ -129,9 +139,15 @@ export function repliesPanel(host: RepliesHost, deps: RepliesDeps): RepliesPanel
   }
 
   function keep(): boolean {
-    const typed = keyInput.value.trim();
-    if (!typed) {
+    if (!keyInput.value.trim()) {
       say(AI_TEXT.needKey);
+      keyInput.focus();
+      return false;
+    }
+    // Quotes and spaces around a pasted key are taken off; a character no key has is refused (R2.1-4).
+    const typed = cleanKey(keyInput.value);
+    if (!typed) {
+      say(AI_TEXT.badKey);
       keyInput.focus();
       return false;
     }
@@ -153,13 +169,24 @@ export function repliesPanel(host: RepliesHost, deps: RepliesDeps): RepliesPanel
     keyInput.focus();
   }
 
+  /** Drops a running request: its answer, when it comes, is not shown. */
+  function drop(): void {
+    seq++;
+    waiting?.abort();
+    waiting = null;
+  }
+
   function stop(): void {
     if (!waiting) return;
-    seq++;
-    waiting.abort();
-    waiting = null;
+    drop();
     say('');
     suggest.focus();
+  }
+
+  /** Where the focus may be taken from when replies arrive: the press that asked, or nowhere (R2.1-2). */
+  function focusIsOurs(): boolean {
+    const a = document.activeElement;
+    return !a || a === document.body || a === suggest || a === again || a === cancel || list.contains(a);
   }
 
   function ask(): void {
@@ -173,6 +200,10 @@ export function repliesPanel(host: RepliesHost, deps: RepliesDeps): RepliesPanel
       keyInput.focus();
       return;
     }
+    if (cleanKey(key) !== key) {
+      say(AI_TEXT.badKey);
+      return;
+    }
     const id = ++seq;
     const ctrl = new AbortController();
     waiting = ctrl;
@@ -183,7 +214,7 @@ export function repliesPanel(host: RepliesHost, deps: RepliesDeps): RepliesPanel
       waiting = null;
       if (out.kind == 'replies') {
         showReplies(out.replies);
-        say('');
+        say(AI_TEXT.ready);
       } else if (out.why == 'cancelled') say('');
       else say(WHY_TEXT[out.why]);
     });
@@ -193,14 +224,18 @@ export function repliesPanel(host: RepliesHost, deps: RepliesDeps): RepliesPanel
     list.replaceChildren(
       ...texts.map((t, i) => {
         const n = i + 1;
-        const box = el('textarea', { 'aria-label': `Reply ${n}`, rows: 3, maxlength: 2000 });
-        box.value = t;
         const use = el('button', { type: 'button', 'aria-label': `${AI_TEXT.use} (reply ${n})`, onclick: () => useReply(box.value) }, AI_TEXT.use);
+        // An emptied reply cannot be used: it would add an empty bubble.
+        const box = el('textarea', { 'aria-label': `Reply ${n}`, rows: 3, maxlength: 2000, oninput: () => (use.disabled = !box.value.trim()) });
+        box.value = t;
         return el('li', {}, box, use);
       }),
     );
+    // The person may have gone on typing in the chat while waiting: the focus moves only if it is still where the
+    // press left it (R2.1-2).
+    const take = focusIsOurs();
     replies.hidden = false;
-    list.querySelector('textarea')?.focus();
+    if (take) list.querySelector('textarea')?.focus();
   }
 
   function useReply(text: string): void {
@@ -209,25 +244,30 @@ export function repliesPanel(host: RepliesHost, deps: RepliesDeps): RepliesPanel
       return;
     }
     // A request still running is for the chat as it was: drop it.
-    if (waiting) {
-      seq++;
-      waiting.abort();
-      waiting = null;
-    }
+    if (waiting) drop();
     replies.hidden = true;
     list.replaceChildren();
     say('');
   }
 
   function closeReplies(): void {
+    // "Try again" may still be running: its answer would open the closed replies again (R2.1-2).
+    drop();
     replies.hidden = true;
     list.replaceChildren();
     say('');
     suggest.focus();
   }
 
+  function reset(): void {
+    drop();
+    replies.hidden = true;
+    list.replaceChildren();
+    say('');
+  }
+
   deps.onStorage(renderKey);
   renderKey();
   update();
-  return { element, update };
+  return { element, update, reset };
 }

@@ -86,6 +86,10 @@ describe('reading the answer', () => {
     for (const t of ['Sure!', '{"replies": []}', '{"replies": "one"}', '{"reply": ["x"]}', 'null', '{ broken', '} {']) expect(readReplies(answer(t)), t).toEqual({ kind: 'unreadable' });
     expect(readReplies({ stop_reason: 'max_tokens', content: [] })).toEqual({ kind: 'unreadable' });
   });
+  it('an answer with no content array cannot be read (Manager\'s observation 1)', () => {
+    expect(readReplies({ stop_reason: 'end_turn' })).toEqual({ kind: 'unreadable' });
+    expect(readReplies({ stop_reason: 'end_turn', content: null })).toEqual({ kind: 'unreadable' });
+  });
   it('a refusal is a declined request', () => {
     expect(readReplies(answer('{"replies": ["x"]}', 'refusal'))).toEqual({ kind: 'declined' });
   });

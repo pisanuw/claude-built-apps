@@ -138,8 +138,10 @@ function parse(text: string): unknown {
  * Reads the replies from an answer: up to three non-blank strings, trimmed and cut to fit a message box. A refusal is
  * "declined"; anything else without a usable reply is "unreadable".
  */
-export function readReplies(message: { stop_reason?: string | null; content: readonly { type: string }[] }): Read {
+export function readReplies(message: { stop_reason?: string | null; content?: readonly { type: string }[] | null }): Read {
   if (message.stop_reason == 'refusal') return { kind: 'declined' };
+  // An answer with no content array cannot be read (Manager's observation 1): never a TypeError sorted as "other".
+  if (!Array.isArray(message.content)) return { kind: 'unreadable' };
   const data = parse(textOf(message.content));
   const list = typeof data == 'object' && data !== null ? (data as { replies?: unknown }).replies : undefined;
   if (!Array.isArray(list)) return { kind: 'unreadable' };

@@ -2,7 +2,7 @@
 // The page around the picture, under jsdom with a recording canvas: AC-3 to AC-19 as far as the DOM shows them.
 // Pixels, real fonts, real files and the real share and download are checked in Playwright (e2e/).
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Outcome } from '../src/ai';
+import { browserStorage, type Outcome } from '../src/ai';
 import type { Photo } from '../src/chat';
 import { pngChunks } from '../src/export';
 import { replyInput, type ReplyInput } from '../src/replies';
@@ -928,6 +928,8 @@ describe('AI replies (milestone 2)', () => {
       ['me', 'hi'],
       ['them', ''],
     ]);
+    // A real click moves the focus to the button (jsdom's click() does not).
+    suggest().focus();
     suggest().click();
     calls[0].answer({ kind: 'replies', replies: ['One', 'Two', 'Three'] });
     await settle();
@@ -1014,6 +1016,157 @@ describe('AI replies (milestone 2)', () => {
     expect(h.root.querySelector('.pv .note')!.textContent).toBe(
       'What you type stays on your device unless you ask for AI replies. The photo you choose never leaves it. Visits are counted without cookies.',
     );
+  });
+
+  it('R2.1-2: an answer that lands while the person types in the chat leaves the focus and the text where they are', async () => {
+    const { calls } = withAsk();
+    await h.app.fontsReady;
+    localStorage.setItem('hintwise.anthropicKey', KEY);
+    yourTurn();
+    suggest().click();
+    const box = h.boxes()[2];
+    box.focus();
+    calls[0].answer({ kind: 'replies', replies: ['A', 'B'] });
+    await settle();
+    expect(replyBoxes().map((b) => b.value)).toEqual(['A', 'B']);
+    expect(document.activeElement).toBe(box);
+    expect(aiStatus()).toBe(AI_TEXT.ready);
+  });
+
+  it('R2.1-2: the nearest right case: the focus still on the press (or nowhere) moves to Reply 1', async () => {
+    const { calls } = withAsk();
+    await h.app.fontsReady;
+    localStorage.setItem('hintwise.anthropicKey', KEY);
+    yourTurn();
+    suggest().focus();
+    suggest().click();
+    calls[0].answer({ kind: 'replies', replies: ['A'] });
+    await settle();
+    expect(document.activeElement).toBe(replyBoxes()[0]);
+    // "Try again" from a reply box: the old boxes go, so the focus moves to the new Reply 1.
+    replyBoxes()[0].focus();
+    again().click();
+    calls[1].answer({ kind: 'replies', replies: ['B'] });
+    await settle();
+    expect(document.activeElement).toBe(replyBoxes()[0]);
+    expect(replyBoxes()[0].value).toBe('B');
+  });
+
+  it('R2.1-2: "Close" after "Try again" drops the running request: its answer opens nothing', async () => {
+    const { calls } = withAsk();
+    await h.app.fontsReady;
+    localStorage.setItem('hintwise.anthropicKey', KEY);
+    yourTurn();
+    suggest().click();
+    calls[0].answer({ kind: 'replies', replies: ['A'] });
+    await settle();
+    again().click();
+    h.button(AI_TEXT.close).click();
+    expect(calls[1].signal.aborted).toBe(true);
+    const box = h.boxes()[1];
+    box.focus();
+    calls[1].answer({ kind: 'replies', replies: ['B'] });
+    await settle();
+    expect(replyBoxes()).toHaveLength(0);
+    expect(document.activeElement).toBe(box);
+    expect(suggest().disabled).toBe(false);
+  });
+
+  it('R2.1-3: a sentence about the key shows even while "Suggest replies" waits for your message', async () => {
+    withAsk();
+    await h.app.fontsReady;
+    expect(aiStatus()).toBe(AI_TEXT.writeFirst);
+    h.button(AI_TEXT.keepKey).click();
+    expect(aiStatus()).toBe(AI_TEXT.needKey);
+    const refusing = { getItem: () => null, setItem: () => { throw new Error('denied'); }, removeItem: () => {} } as unknown as Storage;
+    h = setup({ storage: refusing });
+    await h.app.fontsReady;
+    type(keyField(), KEY);
+    h.button(AI_TEXT.keepKey).click();
+    expect(aiStatus()).toBe(AI_TEXT.notKept);
+  });
+
+  it('R2.1-4: a key with a character no key has is refused with its own sentence; quotes around a key are taken off', async () => {
+    const { calls } = withAsk();
+    await h.app.fontsReady;
+    yourTurn();
+    type(keyField(), 'sk-ant-\u200btest');
+    suggest().click();
+    expect(aiStatus()).toBe(AI_TEXT.badKey);
+    expect(localStorage.getItem('hintwise.anthropicKey')).toBeNull();
+    expect(calls).toHaveLength(0);
+    type(keyField(), `“${KEY}”`);
+    h.button(AI_TEXT.keepKey).click();
+    expect(localStorage.getItem('hintwise.anthropicKey')).toBe(KEY);
+    // A bad key kept by an earlier version (another form): refused at the press, nothing sent.
+    localStorage.setItem('hintwise.anthropicKey', `${KEY}…`);
+    suggest().click();
+    expect(aiStatus()).toBe(AI_TEXT.badKey);
+    expect(calls).toHaveLength(0);
+  });
+
+  it('R2.1-6: "New chat" or an example drops the request and the replies of the chat it replaced', async () => {
+    const { calls } = withAsk();
+    await h.app.fontsReady;
+    localStorage.setItem('hintwise.anthropicKey', KEY);
+    yourTurn();
+    suggest().click();
+    h.button('Mum').click();
+    expect(calls[0].signal.aborted).toBe(true);
+    calls[0].answer({ kind: 'replies', replies: ['old'] });
+    await settle();
+    expect(replyBoxes()).toHaveLength(0);
+    h.button('Laptop').click();
+    yourTurn();
+    suggest().click();
+    calls[1].answer({ kind: 'replies', replies: ['shown'] });
+    await settle();
+    expect(replyBoxes()).toHaveLength(1);
+    h.button('New chat').click();
+    expect(replyBoxes()).toHaveLength(0);
+    expect(aiStatus()).toBe(AI_TEXT.writeFirst);
+  });
+
+  it('R2.1-7: a key read at the first press is not kept: forgotten in the other tab, the next press asks for a key', async () => {
+    const { calls, otherTab } = withAsk();
+    await h.app.fontsReady;
+    localStorage.setItem('hintwise.anthropicKey', KEY);
+    otherTab();
+    yourTurn();
+    suggest().click();
+    expect(calls).toHaveLength(1);
+    calls[0].answer({ kind: 'failed', why: 'other' });
+    await settle();
+    // The other tab forgets the key; its storage event has not arrived yet.
+    localStorage.removeItem('hintwise.anthropicKey');
+    suggest().click();
+    expect(calls).toHaveLength(1);
+    expect(aiStatus()).toBe(AI_TEXT.needKey);
+  });
+
+  it('Manager\'s observation 2: an emptied reply cannot be used', async () => {
+    const { calls } = withAsk();
+    await h.app.fontsReady;
+    localStorage.setItem('hintwise.anthropicKey', KEY);
+    yourTurn();
+    suggest().click();
+    calls[0].answer({ kind: 'replies', replies: ['A'] });
+    await settle();
+    const use = h.button('Use this one (reply 1)');
+    type(replyBoxes()[0], '   ');
+    expect(use.disabled).toBe(true);
+    type(replyBoxes()[0], 'B');
+    expect(use.disabled).toBe(false);
+  });
+
+  it('Manager\'s observation 3: a key kept in memory says it is kept for this visit only', async () => {
+    const win = Object.defineProperty({}, 'localStorage', { get() { throw new DOMException('denied', 'SecurityError'); } }) as { localStorage: Storage };
+    h = setup({ storage: browserStorage(win) });
+    await h.app.fontsReady;
+    type(keyField(), KEY);
+    h.button(AI_TEXT.keepKey).click();
+    expect(ai().textContent).toContain(AI_TEXT.keyForVisit);
+    expect(ai().textContent).not.toContain(AI_TEXT.keyKept);
   });
 
   it('the default dependencies keep the key in localStorage, ask with the own key and listen for other tabs', () => {

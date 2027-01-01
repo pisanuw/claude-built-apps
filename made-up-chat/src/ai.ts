@@ -17,7 +17,7 @@ export function browserStorage(win: { localStorage: Storage }): Storage {
     // Access denied (blocked site data): fall through.
   }
   const map = new Map<string, string>();
-  return {
+  const memory: Storage = {
     get length() {
       return map.size;
     },
@@ -27,6 +27,22 @@ export function browserStorage(win: { localStorage: Storage }): Storage {
     removeItem: (k) => void map.delete(k),
     setItem: (k, v) => void map.set(k, String(v)),
   };
+  inMemory.add(memory);
+  return memory;
+}
+
+const inMemory = new WeakSet<Storage>();
+/** True for the store `browserStorage()` makes when the browser refuses its own: it lasts for this visit only. */
+export const isMemoryStorage = (s: Storage): boolean => inMemory.has(s);
+
+/**
+ * A pasted key as it is sent: spaces and quotes around it taken off (a key copied from a document or a chat often has
+ * them), or null when what is left is empty or has a character no key has (anything but printable ASCII), which an
+ * HTTP header cannot carry, so no request would be made (R2.1-4).
+ */
+export function cleanKey(typed: string): string | null {
+  const key = typed.trim().replace(/^["'`‘’“”«»]+|["'`‘’“”«»]+$/g, '').trim();
+  return key && /^[\x21-\x7e]+$/.test(key) ? key : null;
 }
 
 /** The kept key, or null. Read at every press, so a key forgotten in another tab is not used (AC-21). */
@@ -80,7 +96,7 @@ export function classify(e: unknown, sdk: SdkModule, signal?: AbortSignal): Why 
   if (e instanceof sdk.APIConnectionError) return 'connection';
   if (e instanceof sdk.AuthenticationError || e instanceof sdk.PermissionDeniedError) return 'key';
   if (e instanceof sdk.RateLimitError || e instanceof sdk.PaymentRequiredError) return 'limit';
-  // Anthropic answers a credit balance that is too low with 400 and this sentence (D-31).
+  // Anthropic answers a credit balance that is too low with 400 and this sentence (D-30).
   if (e instanceof sdk.BadRequestError && /credit balance/i.test(e.message)) return 'limit';
   return 'other';
 }

@@ -2,7 +2,7 @@
 // test and no real key is used.
 import * as Sdk from '@anthropic-ai/sdk';
 import { describe, expect, it, vi } from 'vitest';
-import { KEY_STORAGE, askOwnKey, browserStorage, classify, forgetKey, keepKey, readKey, type OwnKeyDeps } from '../src/ai';
+import { KEY_STORAGE, askOwnKey, browserStorage, classify, cleanKey, forgetKey, isMemoryStorage, keepKey, readKey, type OwnKeyDeps } from '../src/ai';
 import { replyInput, requestBody } from '../src/replies';
 
 const KEY = 'sk-ant-test-not-a-real-key';
@@ -44,9 +44,30 @@ describe('AC-22: the request', () => {
     expect(seen).toHaveLength(1);
     expect(seen[0].url).toBe('https://api.anthropic.com/v1/messages');
     expect(seen[0].method).toBe('POST');
-    expect(seen[0].headers.get('x-api-key') ?? seen[0].headers.get('authorization')?.replace(/^Bearer /, '')).toBe(KEY);
+    // D-39: the key goes in the library's `apiKey` option, which library 1.25 sends as a bearer token with API version
+    // 2026-10-21; Anthropic's API takes an API key in either header.
+    expect(seen[0].headers.get('authorization')).toBe(`Bearer ${KEY}`);
+    expect(seen[0].headers.get('x-api-key')).toBeNull();
+    expect(seen[0].headers.get('anthropic-version')).toBe('2026-10-21');
     expect(seen[0].headers.get('anthropic-dangerous-direct-browser-access')).toBe('true');
     expect(seen[0].body).toEqual(requestBody(input));
+  });
+
+  it('D-39: passes the visitor\'s key as the library\'s apiKey (an API key), never as authToken (an OAuth token)', async () => {
+    const options: Record<string, unknown>[] = [];
+    class Spy extends Sdk.default {
+      constructor(o: ConstructorParameters<typeof Sdk.default>[0]) {
+        options.push({ ...o });
+        super(o);
+      }
+    }
+    const { deps } = standIn(() => json(200, message('{"replies": ["x"]}')));
+    await askOwnKey(KEY, input, new AbortController().signal, { ...deps, loadSdk: () => Promise.resolve({ ...Sdk, default: Spy }) });
+    expect(options).toHaveLength(1);
+    expect(options[0].apiKey).toBe(KEY);
+    expect(options[0].authToken).toBeUndefined();
+    expect(options[0].dangerouslyAllowBrowser).toBe(true);
+    expect(options[0].baseURL).toBeUndefined();
   });
 
   it('loads the library with import() when no loader is given', async () => {
@@ -155,9 +176,26 @@ describe('AC-21: the kept key', () => {
   });
 });
 
+describe('R2.1-4: a pasted key as it is sent', () => {
+  it('takes off spaces and quotes around it', () => {
+    expect(cleanKey(`  ${KEY}\n`)).toBe(KEY);
+    expect(cleanKey(`${KEY}’`)).toBe(KEY);
+    expect(cleanKey(`“${KEY}”`)).toBe(KEY);
+    expect(cleanKey(`"${KEY}"`)).toBe(KEY);
+  });
+  it('refuses a character no key has, which a header cannot carry, and an empty key', () => {
+    expect(cleanKey(`sk-ant-\u200btest`)).toBeNull();
+    expect(cleanKey(`sk-ant-test…`)).toBeNull();
+    expect(cleanKey(`sk-ant te`)).toBeNull();
+    expect(cleanKey('“”')).toBeNull();
+    expect(cleanKey('   ')).toBeNull();
+  });
+});
+
 describe('browserStorage', () => {
   it('is the browser\'s localStorage when it is there', () => {
     expect(browserStorage({ localStorage: localStorageLike })).toBe(localStorageLike);
+    expect(isMemoryStorage(localStorageLike)).toBe(false);
   });
   it('falls back to a store in memory when the browser refuses it', () => {
     const win = Object.defineProperty({}, 'localStorage', {
@@ -166,6 +204,7 @@ describe('browserStorage', () => {
       },
     }) as { localStorage: Storage };
     const s = browserStorage(win);
+    expect(isMemoryStorage(s)).toBe(true);
     expect(keepKey(s, KEY)).toBe(true);
     expect(readKey(s)).toBe(KEY);
     expect(s.length).toBe(1);

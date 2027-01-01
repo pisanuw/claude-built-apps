@@ -1,5 +1,7 @@
-// The page around the picture: look, examples, settings, messages, the preview and the main button. It keeps the
-// sketch's order and arrangement (SPEC, "Starting point"); nothing typed or chosen is stored or sent anywhere.
+// The page around the picture: look, examples, settings, messages, AI replies, the preview and the main button. It keeps
+// the sketch's order and arrangement (SPEC, "Starting point"). Nothing typed or chosen is stored; the chat and the note
+// leave the device only when the person asks for AI replies, and then only to Anthropic (src/ai.ts). The person's own
+// key is kept in this browser until "Forget my key".
 import {
   EXAMPLE_NAMES,
   KIND_NAMES,
@@ -21,7 +23,7 @@ import {
   type Look,
   type Photo,
 } from '../chat';
-import { askOwnKey, browserStorage, type Outcome } from '../ai';
+import { askOwnKey, browserStorage, isMemoryStorage, type Outcome } from '../ai';
 import { FILE_NAME, bufferOf, makePng, saveWay, type Device, type SaveWay } from '../export';
 import { browserPhotoDeps, decodePhoto } from '../photo';
 import { isApple } from '../render/common';
@@ -197,7 +199,7 @@ export function mount(root: HTMLElement, given: Partial<AppDeps> = {}): App {
         return true;
       },
     },
-    { storage: deps.storage, askReplies: deps.askReplies, onStorage: deps.onStorage },
+    { storage: deps.storage, askReplies: deps.askReplies, onStorage: deps.onStorage, keyForVisitOnly: isMemoryStorage(deps.storage) },
   );
   const editor = el(
     'section',
@@ -345,6 +347,7 @@ export function mount(root: HTMLElement, given: Partial<AppDeps> = {}): App {
     if (!replaceOk()) return;
     applyExample(st, n);
     dirty = false;
+    ai.reset();
     renderAll();
   }
 
@@ -352,6 +355,7 @@ export function mount(root: HTMLElement, given: Partial<AppDeps> = {}): App {
     if (!replaceOk()) return;
     st.m = [];
     dirty = false;
+    ai.reset();
     renderAll();
   }
 

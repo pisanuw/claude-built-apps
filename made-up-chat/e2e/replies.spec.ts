@@ -12,8 +12,8 @@ const OG = readFileSync('public/og.png');
 const SENDS = 'Asking for replies sends the messages in this chat and your note to Anthropic. Your photo is never sent.';
 const PRIVACY = 'What you type stays on your device unless you ask for AI replies. The photo you choose never leaves it. Visits are counted without cookies.';
 
-/** The built chunk that holds the Anthropic library. */
-const SDK_CHUNK = readdirSync('dist/assets').find((f) => f.endsWith('.js') && readFileSync(path.join('dist/assets', f), 'utf8').includes('anthropic-dangerous-direct-browser-access'));
+/** The built chunk that holds the Anthropic library (read when a step runs: the web server builds `dist` first). */
+const sdkChunk = () => readdirSync('dist/assets').find((f) => f.endsWith('.js') && readFileSync(path.join('dist/assets', f), 'utf8').includes('anthropic-dangerous-direct-browser-access'));
 
 const suggest = (page: Page) => page.getByRole('button', { name: 'Suggest replies' });
 const boxes = (page: Page) => page.locator('.msgs textarea');
@@ -66,6 +66,11 @@ test.describe('AI replies with your own key', () => {
     await open(other);
     await expect(other.getByText('Your Anthropic key is kept in this browser.')).toBeVisible();
     await yourTurn(other);
+    // R2.1-7: the other tab uses the key once before it is forgotten, so a key held in memory would show here.
+    await suggest(other).click();
+    await expect(other.getByLabel('Reply 1', { exact: true })).toHaveValue('x');
+    expect(calls).toHaveLength(1);
+    await other.getByRole('button', { name: 'Close' }).click();
     await page.getByRole('button', { name: 'Forget my key' }).click();
     expect(await page.evaluate(() => localStorage.getItem('hintwise.anthropicKey'))).toBeNull();
     await expect(page.getByLabel('Your Anthropic API key')).toBeFocused();
@@ -73,10 +78,11 @@ test.describe('AI replies with your own key', () => {
     await suggest(other).click();
     await expect(other.getByText('Paste your Anthropic API key first.')).toBeVisible();
     await expect(other.getByLabel('Your Anthropic API key')).toBeFocused();
-    expect(calls).toHaveLength(0);
+    expect(calls).toHaveLength(1);
   });
 
   test('AC-22: only api.anthropic.com is asked, with the last 20 messages that have text, the look and the note, the app\'s model with thinking off; the library loads on first use', async ({ page, baseURL }) => {
+    const SDK_CHUNK = sdkChunk();
     expect(SDK_CHUNK).toBeTruthy();
     const calls = await standIn(page, () => ({ json: replies('One', 'Two', 'Three') }));
     const requests: { url: string; method: string }[] = [];
@@ -108,8 +114,10 @@ test.describe('AI replies with your own key', () => {
     expect(calls).toHaveLength(1);
     const [call] = calls;
     expect([call.method, call.url]).toEqual(['POST', 'https://api.anthropic.com/v1/messages']);
-    // The library sends the key itself (1.x: as a bearer token), to this host only.
-    expect(call.headers['x-api-key'] ?? call.headers.authorization?.replace(/^Bearer /, '')).toBe(TEST_KEY);
+    // D-39: the library's apiKey option, sent as a bearer token with API version 2026-10-21 (the API takes either header).
+    expect(call.headers.authorization).toBe(`Bearer ${TEST_KEY}`);
+    expect(call.headers['x-api-key']).toBeUndefined();
+    expect(call.headers['anthropic-version']).toBe('2026-10-21');
     expect(call.headers['anthropic-dangerous-direct-browser-access']).toBe('true');
     for (const r of requests) if (!r.url.startsWith(`${baseURL}/`) && !/^(blob|data):/.test(r.url)) expect(r.url).toBe('https://api.anthropic.com/v1/messages');
     const body = JSON.parse(call.body);
@@ -194,6 +202,81 @@ test.describe('AI replies with your own key', () => {
     await expect(page.getByLabel('Reply 1', { exact: true })).toHaveCount(0);
     expect(await values(page)).toEqual(before);
     expect(await pixels(page)).toBe(drawn);
+  });
+
+  test('R2.1-2: typing in the chat while waiting keeps the focus and the text there; "Close" after "Try again" stays closed', async ({ page }) => {
+    const releases: (() => void)[] = [];
+    await standIn(page, async (n) => {
+      await new Promise<void>((r) => releases.push(r));
+      return { json: replies(`R${n}a`, `R${n}b`) };
+    });
+    await open(page);
+    await keepKey(page);
+    await yourTurn(page, 'Mine');
+    await suggest(page).click();
+    await expect.poll(() => releases.length).toBe(1);
+    const mine = page.getByLabel('Message 7', { exact: true });
+    await mine.click();
+    await page.keyboard.press('End');
+    await page.keyboard.type(' more');
+    releases[0]();
+    await expect(page.getByLabel('Reply 1', { exact: true })).toHaveValue('R1a');
+    await expect(page.getByText('The replies are below.')).toBeVisible();
+    await page.keyboard.type(' words');
+    await expect(mine).toHaveValue('Mine more words');
+    await expect(page.getByLabel('Reply 1', { exact: true })).toHaveValue('R1a');
+    // "Try again", then "Close": the running request is dropped, and its answer opens nothing.
+    await page.getByRole('button', { name: 'Try again' }).click();
+    await expect.poll(() => releases.length).toBe(2);
+    await page.getByRole('button', { name: 'Close' }).click();
+    await page.getByLabel('Message 3', { exact: true }).click();
+    await page.keyboard.press('End');
+    await page.keyboard.type('abc');
+    releases[1]();
+    await page.keyboard.type('def');
+    await expect(page.getByLabel('Message 3', { exact: true })).toHaveValue('What are the new passwords?abcdef');
+    await expect(page.getByLabel('Reply 1', { exact: true })).toHaveCount(0);
+    // The nearest right case: a press and a wait, and the focus is on Reply 1.
+    await page.getByLabel('Message 3', { exact: true }).fill('What are the new passwords?');
+    await suggest(page).click();
+    await expect.poll(() => releases.length).toBe(3);
+    releases[2]();
+    await expect(page.getByLabel('Reply 1', { exact: true })).toBeFocused();
+  });
+
+  test('R2.1-6: an example loaded while waiting drops the request: no replies for the old chat', async ({ page }) => {
+    let release: () => void = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    await standIn(page, async () => {
+      await held;
+      return { json: replies('For the old chat') };
+    });
+    await open(page);
+    await keepKey(page);
+    await yourTurn(page);
+    await suggest(page).click();
+    await expect(page.getByText('Writing replies…')).toBeVisible();
+    page.on('dialog', (d) => void d.accept());
+    await page.getByRole('button', { name: 'Mum', exact: true }).click();
+    await expect(page.getByText('Writing replies…')).toHaveCount(0);
+    release();
+    await expect(page.locator('.ai-status')).toHaveText('Write your message first, then ask for a reply.');
+    await expect(page.getByLabel('Reply 1', { exact: true })).toHaveCount(0);
+  });
+
+  test('R2.1-4: a key with a character no key has is refused before any request; quotes around a key are taken off', async ({ page }) => {
+    const calls = await standIn(page, () => ({ json: replies('ok') }));
+    await open(page);
+    await yourTurn(page);
+    await page.getByLabel('Your Anthropic API key').fill('sk-ant-\u200btest-key');
+    await suggest(page).click();
+    await expect(page.getByText('That key has a character a key cannot have. Copy it again from your Anthropic console.')).toBeVisible();
+    expect(await page.evaluate(() => localStorage.getItem('hintwise.anthropicKey'))).toBeNull();
+    await page.getByLabel('Your Anthropic API key').fill(`“${TEST_KEY}”`);
+    await suggest(page).click();
+    await expect(page.getByLabel('Reply 1', { exact: true })).toHaveValue('ok');
+    expect(await page.evaluate(() => localStorage.getItem('hintwise.anthropicKey'))).toBe(TEST_KEY);
+    expect(calls).toHaveLength(1);
   });
 
   const failures: [string, Answer, string][] = [
