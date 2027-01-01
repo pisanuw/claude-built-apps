@@ -1,0 +1,117 @@
+// The walkthrough on a touch-first phone at 375 px: AC-14 (share, with S2-1), S2-5 (Enter), S2-6 (no file sharing)
+// and AC-18 (layout with the deploy's footer, tap targets).
+import { expect, test } from '@playwright/test';
+import { SHARE_STUB, differsFromPreview, open, withFooter } from './helpers';
+
+test('the phone is touch-first, as AC-14 defines it', async ({ page }) => {
+  await open(page);
+  expect(await page.evaluate(() => matchMedia('(hover: none) and (pointer: coarse)').matches)).toBe(true);
+});
+
+test('AC-14 and S2-1: one press right after an edit shares one PNG of the current chat, called before click() returns', async ({ page }) => {
+  await page.addInitScript(SHARE_STUB, 'ok');
+  await open(page);
+  await expect(page.locator('button.pri')).toHaveText('Share picture');
+  const result = await page.evaluate(() => {
+    const w = window as unknown as { __shared: { files: File[] }[] };
+    const box = document.querySelector('textarea') as HTMLTextAreaElement;
+    const button = document.querySelector('button.pri') as HTMLButtonElement;
+    box.value = 'Typed a moment before the press';
+    box.dispatchEvent(new Event('input'));
+    button.click();
+    const d = w.__shared[0];
+    return { calls: w.__shared.length, keys: d ? Object.keys(d) : [], files: d ? d.files.map((f) => [f.name, f.type]) : [] };
+  });
+  expect(result).toEqual({ calls: 1, keys: ['files'], files: [['made-up-chat.png', 'image/png']] });
+  // Two frames later, the shared file is the picture as it is now, with the edit.
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  const b64 = await page.evaluate(async () => {
+    const f = (window as unknown as { __shared: { files: File[] }[] }).__shared[0].files[0];
+    const bytes = new Uint8Array(await f.arrayBuffer());
+    let s = '';
+    for (const b of bytes) s += String.fromCharCode(b);
+    return btoa(s);
+  });
+  expect(await differsFromPreview(page, b64)).toBe(0);
+  await expect(page.locator('canvas')).toHaveAttribute('aria-label', /Typed a moment before the press/);
+  await expect(page.locator('.hold')).toBeHidden();
+});
+
+test('AC-14: cancelling the share sheet shows no message', async ({ page }) => {
+  await page.addInitScript(SHARE_STUB, 'abort');
+  await open(page);
+  await page.locator('button.pri').click();
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __shared: unknown[] }).__shared.length)).toBe(1);
+  await page.evaluate(() => new Promise((r) => setTimeout(r, 50)));
+  await expect(page.locator('.hold')).toBeHidden();
+  await expect(page.locator('.status p:visible')).toHaveCount(0);
+});
+
+test('AC-14: any other failure shows the picture with "Press and hold the picture to save it." and a download link', async ({ page }) => {
+  await page.addInitScript(SHARE_STUB, 'fail');
+  await open(page);
+  await page.locator('button.pri').click();
+  await expect(page.getByText('Press and hold the picture to save it.')).toBeVisible();
+  await expect(page.locator('.hold img')).toBeVisible();
+  const link = page.getByRole('link', { name: 'Download the picture' });
+  await expect(link).toHaveAttribute('download', 'made-up-chat.png');
+  await expect(link).toBeFocused();
+});
+
+test('S2-6: a touch-first device without file sharing shows the picture to press and hold, with the download link', async ({ page }) => {
+  await page.addInitScript(SHARE_STUB, 'no-files');
+  await open(page);
+  await expect(page.locator('button.pri')).toHaveText('Save picture');
+  await page.locator('button.pri').click();
+  await expect(page.getByText('Press and hold the picture to save it.')).toBeVisible();
+  const img = page.locator('.hold img');
+  await expect(img).toBeVisible();
+  expect(await img.evaluate((i: HTMLImageElement) => [i.naturalWidth, i.naturalHeight])).toEqual([1179, 2634]);
+  const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('link', { name: 'Download the picture' }).click()]);
+  expect(download.suggestedFilename()).toBe('made-up-chat.png');
+  expect(await page.evaluate(() => (window as unknown as { __shared: unknown[] }).__shared.length)).toBe(0);
+});
+
+test('S2-5: on a touch-first device Enter makes a new line, and "Add a message" adds a message', async ({ page }) => {
+  await open(page);
+  const box = page.getByLabel('Message 2', { exact: true });
+  await box.fill('First paragraph.');
+  await box.press('Enter');
+  await box.press('Enter');
+  await page.keyboard.type('Second paragraph.');
+  await expect(box).toHaveValue('First paragraph.\n\nSecond paragraph.');
+  await expect(page.locator('textarea')).toHaveCount(6);
+  await page.getByRole('button', { name: 'Add a message' }).tap();
+  await expect(page.locator('textarea')).toHaveCount(7);
+});
+
+test('AC-18: at 375 px with the footer, no sideways scroll, the preview first, every tap target at least 44 by 44', async ({ page }) => {
+  await withFooter(page);
+  await open(page);
+  await expect(page.locator('site-footer[data-site-footer]')).toHaveCount(1);
+  for (const look of ['Claude in a browser', 'Claude app, Code tab', 'WhatsApp']) {
+    await page.getByRole('button', { name: look, exact: true }).tap();
+    const wide = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
+    expect(wide[0], look).toBeLessThanOrEqual(wide[1]);
+    const order = await page.evaluate(() => [document.querySelector('.pv')!.getBoundingClientRect().top, document.querySelector('.ed')!.getBoundingClientRect().top]);
+    expect(order[0]).toBeLessThan(order[1]);
+    const small = await page.evaluate(() => {
+      const out: string[] = [];
+      const els = document.querySelectorAll('button, input, select, textarea, a, hw-theme-toggle');
+      for (const el of els) {
+        const e = el as HTMLElement;
+        if (e.closest('[hidden]') || e.getClientRects().length === 0) continue;
+        // A checkbox is pressed through its whole label.
+        const target = e instanceof HTMLInputElement && e.type === 'checkbox' ? (e.closest('label') as HTMLElement) : e;
+        const r = target.getBoundingClientRect();
+        if (r.width < 44 || r.height < 44) out.push(`${e.outerHTML.slice(0, 80)} ${r.width}x${r.height}`);
+      }
+      return out;
+    });
+    expect(small, look).toEqual([]);
+  }
+  // The footer sits below the app, not beside it.
+  const f = await page.locator('site-footer').boundingBox();
+  const about = await page.locator('.about').boundingBox();
+  expect(f!.y).toBeGreaterThan(about!.y);
+});

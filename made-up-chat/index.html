@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <script>(function(){var t;try{t=localStorage.getItem('hw-theme')}catch{}if(t!=='light'&&t!=='dark')t=window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';document.documentElement.setAttribute('data-theme',t)})();</script>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Made-Up Chat: write both sides, save the picture</title>
+    <meta name="description" content="Write both sides of a made-up chat and save it as a phone-screen picture. Free, no account, and what you type stays on your device." />
+    <link rel="canonical" href="https://made-up-chat.hintwise.org/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Made-Up Chat" />
+    <meta property="og:title" content="Made-Up Chat: write both sides, save the picture" />
+    <meta property="og:description" content="Write both sides of a made-up chat and save it as a phone-screen picture. Free, no account, and what you type stays on your device." />
+    <meta property="og:url" content="https://made-up-chat.hintwise.org/" />
+    <meta property="og:image" content="https://made-up-chat.hintwise.org/og.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Made-Up Chat: two chat bubbles and the words Write both sides, save the picture." />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D'http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg'%20viewBox%3D'0%200%2064%2064'%3E%3Crect%20width%3D'64'%20height%3D'64'%20rx%3D'14'%20fill%3D'%23243B53'%2F%3E%3Cpath%20d%3D'M13%2014h26a6%206%200%200%201%206%206v11a6%206%200%200%201-6%206H25l-8%207v-7h-4a6%206%200%200%201-6-6V20a6%206%200%200%201%206-6z'%20fill%3D'%23fff'%2F%3E%3Cpath%20d%3D'M31%2029h20a6%206%200%200%201%206%206v10a6%206%200%200%201-6%206h-2v6l-7-6H31a6%206%200%200%201-6-6V35a6%206%200%200%201%206-6z'%20fill%3D'%23F5B83D'%2F%3E%3C%2Fsvg%3E" />
+  </head>
+  <body>
+    <header class="site-header">
+      <h1>Made-Up Chat</h1>
+      <hw-theme-toggle></hw-theme-toggle>
+    </header>
+    <main>
+      <noscript><p class="noscript">Made-Up Chat needs JavaScript to draw the picture. Turn JavaScript on and reload the page.</p></noscript>
+      <div id="app"></div>
+      <section class="about" aria-labelledby="about-h">
+        <h2 id="about-h">About</h2>
+        <p>Made-Up Chat is not made by or connected with Anthropic, WhatsApp or Meta.</p>
+        <p>Free. For jokes and examples; do not pass a made-up chat off as real.</p>
+      </section>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
