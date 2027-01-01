@@ -57,6 +57,7 @@ describe.each(FLOWS)('$name', (f) => {
     expect(host.sent.length).toBeGreaterThan(n);
     expect(notAnn()).toEqual([]);
     expect(host.kept(BOB)).toBe(rows[1]);
+    for (const b of ['#run-check', '#run-scan', '#seed-check', '#shopify-connect']) expect($<HTMLButtonElement>(b).disabled, b).toBe(false);
   }, 20_000);
 
   it('sends nothing more once Bob signs in between two of its requests', async () => {

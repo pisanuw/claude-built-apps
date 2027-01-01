@@ -59,6 +59,8 @@ export class FakeHost {
   after: ((n: number, request: string) => void | Promise<void>) | null = null;
   /** The request number whose answer is a failure of the server. */
   breaks = -1;
+  /** The next answer of /api/health waits for this. */
+  health: Promise<void> | null = null;
   /** The session a refresh is answered with. */
   refresh: (() => unknown) | null = null;
   /** The next seed inbox check finds the email. */
@@ -105,7 +107,12 @@ export class FakeHost {
     const u = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, 'https://delivery-canary.test');
     const headers = new Headers(init?.headers);
     if (u.pathname === '/auth/v1/token') return json(this.refresh?.() ?? null);
-    if (u.pathname === '/api/health') return json({ ok: true, seedKeep: true });
+    if (u.pathname === '/api/health') {
+      const wait = this.health;
+      this.health = null;
+      await wait;
+      return json({ ok: true, seedKeep: true });
+    }
     const data = u.pathname.startsWith('/rest/v1/') && (headers.get('content-profile') ?? headers.get('accept-profile')) === SCHEMA;
     // The template's own calls (the profile, the sign-in service) are not this app's.
     if (!data && !u.pathname.startsWith('/api/')) return json(null);

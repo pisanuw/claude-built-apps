@@ -181,6 +181,7 @@ describe("Bob's own presses while an answer to Ann is still out", () => {
     ['seed check, password kept', 0, 'seed check, password kept', '#seed-check'],
     ['place a canary, its email arrives', 0, 'place a canary, its email arrives', '#canary-place'],
     ['place a canary, its email arrives', 0, 'find a product', '#canary-place'],
+    ['connect the shop', 0, 'find a product', '#shopify-connect'],
     ['find a product', 0, 'place a canary, its email arrives', '#canary-place'],
     ['save the schedule', 0, 'save the schedule', '#sched-save'],
   ])('%s, held at request %i; then his %s: it goes out at once, and the end of hers does not free it', async (name, at, his, button) => {
@@ -277,13 +278,17 @@ describe('what her browser was still working out', () => {
     await slow('scan orders from Shopify', slowHash, fails);
   }, 20_000);
 
-  it("an email that is still being read does not suggest its sender in his seed inbox, or show on his page", async () => {
+  it.each([['that is', false], ['that turns out not to be one,', true]])('an email %s still being read leaves nothing on his page, and does not suggest its sender in his seed inbox', async (_how, fails) => {
     let end = () => undefined as void;
     const wait = new Promise<void>((r) => (end = r));
     let hold = false;
     vi.doMock('../src/core/email', async (original) => {
       const real = await original<typeof import('../src/core/email')>();
-      return { ...real, analyseEmail: async (raw: string) => (hold && (await wait), real.analyseEmail(raw)) };
+      return { ...real, analyseEmail: async (raw: string) => {
+        if (!hold) return real.analyseEmail(raw);
+        await wait;
+        return real.analyseEmail(fails ? '' : raw);
+      } };
     });
     try {
       await ready(flow('check a pasted email'));
@@ -293,9 +298,11 @@ describe('what her browser was still working out', () => {
       await quiet();
       await hears(BOB);
       await quiet();
+      $('[data-view]').click();
+      await quiet();
       end();
       await quiet();
-      expect(text('#result')).toBe('');
+      expect(text('#result')).toContain('Bob check');
       expect(text('#check-status')).toBe('');
       $('#seed-forget').click(); // reads the seed inbox again, and would fill in the sender
       await quiet();
@@ -303,6 +310,24 @@ describe('what her browser was still working out', () => {
     } finally {
       vi.doUnmock('../src/core/email');
     }
+  });
+});
+
+describe('her seed inbox card, waiting to hear whether passwords can be kept', () => {
+  it('does not read on for him', async () => {
+    const f = flow('seed check, password kept');
+    const n = await ready(f);
+    let end = () => undefined as void;
+    host.health = new Promise<void>((r) => (end = r));
+    f.press();
+    await quiet();
+    expect(host.sent.slice(n)).toEqual(['POST /api/seed-check as Ann']);
+    await hears(BOB);
+    await quiet();
+    end();
+    await quiet();
+    expect(host.sent.slice(n + 1).sort()).toEqual(reads);
+    expect(screen()).toBe(fresh);
   });
 });
 
@@ -325,6 +350,21 @@ describe('sign-out and sign-in of the same person', () => {
     expect(host.sent[n + 4]).toBe('POST /api/seed-check as Ann');
     expect(host.sent.slice(heard).filter((s) => !s.startsWith('GET'))).toEqual([]);
     expect(text('#shopify-status')).toBe('');
+  });
+
+  it('a wait for the next look that is running as the page becomes his ends without a word', async () => {
+    const f = flow('place a canary, its email arrives');
+    await ready(f);
+    host.placedAgoMs = 44_000; // the first look comes 45 s after the order: in about a second
+    f.press();
+    await quiet();
+    expect(text('#shopify-status')).toContain('Looking for its download email');
+    const n = host.sent.length;
+    await hears(BOB);
+    await quiet();
+    await new Promise((r) => setTimeout(r, 1200));
+    expect(host.sent.slice(n).sort()).toEqual(reads);
+    expect(screen()).toBe(fresh);
   });
 
   it('a sample the visitor asked for while a check was running is not run in the account they sign in to', async () => {
@@ -350,11 +390,26 @@ describe('sign-out and sign-in of the same person', () => {
     const bobs = host.kept(BOB);
     await hears(BOB);
     await quiet();
+    expect(host.sent.slice(n).sort()).toEqual(reads);
+    // His own search is out when the sample gives up.
+    type('#canary-product', 'Fox');
+    await quiet();
+    let answer = () => undefined as void;
+    const open = host.open;
+    Object.defineProperty(host, 'open', { get: () => open, set: () => undefined, configurable: true });
+    const m = host.sent.length;
+    host.after = () => new Promise<void>((r) => (answer = r));
+    $('#canary-find').click();
     free();
     await quiet();
-    expect(host.sent.slice(n).sort()).toEqual(reads);
+    $('#canary-find').click();
+    await quiet();
+    expect(host.sent.slice(m)).toEqual(['POST /api/shopify/products as Bob']);
+    host.after = null;
+    answer();
+    await quiet();
+    expect(text('#shopify-status')).toContain('1 product variant found.');
     expect(host.kept(BOB)).toBe(bobs);
-    expect(text('#shopify-status')).toBe('');
     expect(text('#result')).toBe('');
     spy.mockRestore();
   });

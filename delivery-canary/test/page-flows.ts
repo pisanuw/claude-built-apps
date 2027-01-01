@@ -4,7 +4,7 @@
  * tab without this page hearing of it (`signIn`), or so that the page hears it and becomes his (`hears`).
  */
 import { vi } from 'vitest';
-import { ANN, BOB, FakeHost, nameOf, RAW, sessionOf, type Table } from './fake-host';
+import { ANN, BOB, FakeHost, nameOf, RAW, sessionOf, TABLES, type Table } from './fake-host';
 
 export let host: FakeHost;
 /** How long the page waits between two looks at a late session, in ms. */
@@ -123,25 +123,29 @@ const connectFields = { '#shopify-domain': 'annie.myshopify.com', '#shopify-clie
 const seedFields = { '#seed-address': 'typed@gmail.com', '#seed-sender': 'typed.example', '#seed-subject': 'typed words', '#seed-password': 'abcdefghijklmnop' };
 const fill = (fields: Record<string, string>) => () => Object.entries(fields).forEach(([k, v]) => type(k, v));
 
+/** A person who has just signed in for the first time. */
+const NOTHING: Table[] = [...TABLES];
+
 export const FLOWS: Flow[] = [
   { name: 'save the shop', before: fill({ '#shop-name': 'Ann renamed' }), press: () => $('#save-shop').click(), says: '#shop-status', keeps: { '#shop-name': 'Ann renamed' } },
   { name: 'check a pasted email', before: fill({ '#eml-paste': RAW }), press: () => submit('#check-form'), says: '#check-status', keeps: { '#eml-paste': RAW.replace(/\r\n/g, '\n') } },
-  { name: 'check a pasted email, no shop yet', without: ['shops', 'checks', 'order_scans', 'seed_inboxes', 'shop_connections', 'canary_orders', 'canary_schedules'], before: fill({ '#eml-paste': RAW }), press: () => submit('#check-form'), says: '#check-status' },
+  { name: 'check a pasted email, no shop yet', without: NOTHING, before: fill({ '#eml-paste': RAW }), press: () => submit('#check-form'), says: '#check-status' },
   { name: 'check an email file', before: () => void file('#eml-file', 'a.eml', RAW), press: () => submit('#check-form'), says: '#check-status' },
   { name: 'save the baseline', before: async () => { type('#eml-paste', RAW); submit('#check-form'); await quiet(); }, press: () => $('#set-baseline').click(), says: '#check-status' },
   { name: 'test another link', before: async () => { type('#eml-paste', TWO_LINKS); submit('#check-form'); await quiet(); }, press: () => $('.others button').click(), says: '#check-status' },
   { name: 'open a check', press: () => $('[data-view]').click(), says: '#check-status' },
   { name: 'delete a check', press: () => $('[data-delete]').click(), says: '#check-status' },
   { name: 'scan an orders file', before: () => void file('#orders-file', 'typed.csv', ORDERS_CSV), press: () => submit('#scan-form'), says: '#orders-status' },
+  { name: 'scan an orders file, no shop yet', without: NOTHING, before: () => void file('#orders-file', 'typed.csv', ORDERS_CSV), press: () => submit('#scan-form'), says: '#orders-status' },
   { name: 'open a scan', press: () => $('[data-view-scan]').click(), says: '#orders-status' },
   { name: 'delete a scan', press: () => $('[data-delete-scan]').click(), says: '#orders-status' },
   { name: 'seed check, password kept', press: () => submit('#seed-form'), says: '#seed-status' },
   { name: 'seed check, email found', found: true, press: () => submit('#seed-form'), says: '#seed-status' },
   { name: 'seed check, password typed, to be kept', before: async () => { fill(seedFields)(); $<HTMLInputElement>('#seed-remember').checked = true; }, press: () => submit('#seed-form'), says: '#seed-status', keeps: seedFields },
-  { name: 'seed check, password typed, not kept, no shop yet', without: ['shops', 'checks', 'order_scans', 'seed_inboxes', 'shop_connections', 'canary_orders', 'canary_schedules'], found: true, before: fill(seedFields), press: () => submit('#seed-form'), says: '#seed-status', keeps: seedFields },
+  { name: 'seed check, password typed, not kept, no shop yet', without: NOTHING, found: true, before: fill(seedFields), press: () => submit('#seed-form'), says: '#seed-status', keeps: seedFields },
   { name: 'forget the seed inbox', press: () => $('#seed-forget').click(), says: '#seed-status' },
   { name: 'connect the shop', without: ['shop_connections'], before: fill(connectFields), press: () => submit('#shopify-form'), says: '#shopify-status', keeps: connectFields },
-  { name: 'connect the shop, no shop yet', without: ['shops', 'checks', 'order_scans', 'seed_inboxes', 'shop_connections', 'canary_orders', 'canary_schedules'], before: fill(connectFields), press: () => submit('#shopify-form'), says: '#shopify-status', keeps: connectFields },
+  { name: 'connect the shop, no shop yet', without: NOTHING, before: fill(connectFields), press: () => submit('#shopify-form'), says: '#shopify-status', keeps: connectFields },
   { name: 'find a product', before: async () => { fill({ '#canary-product': 'Fox' })(); await quiet(); }, press: () => $('#canary-find').click(), says: '#shopify-status', keeps: { '#canary-product': 'Fox' } },
   { name: 'place a canary, its email arrives', found: true, press: () => $('#canary-place').click(), says: '#shopify-status' },
   { name: 'place a canary, no email', placedAgoMs: 600_000, press: () => $('#canary-place').click(), says: '#shopify-status' },
