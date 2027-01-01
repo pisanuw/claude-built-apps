@@ -661,3 +661,91 @@ describe('AC-19: the page theme does not change the picture', () => {
     expect(h.app.state.dark).toBe(true);
   });
 });
+
+describe('R1.3-2: a share that rejects late', () => {
+  it('after a later press offered the picture to hold, and an edit, a late failure leaves the newer picture alone', async () => {
+    let reject: (e: Error) => void = () => {};
+    const share = vi.fn(() => new Promise<void>((_, r) => (reject = r)));
+    let n = 0;
+    h = setup({ device: { touchFirst: true, canShareFiles: true }, share, createUrl: vi.fn(() => `blob:picture-${++n}`) });
+    await h.app.fontsReady;
+    const hold = h.root.querySelector('.hold') as HTMLElement;
+    h.main().click();
+    clock += SHARE_GRACE_MS + 1;
+    type(h.boxes()[0], 'Edited after the first press');
+    h.main().click();
+    expect(hold.hidden).toBe(false);
+    const newer = hold.querySelector('img')!.getAttribute('src');
+    expect(newer).toBe('blob:picture-1');
+    reject(Object.assign(new Error('denied'), { name: 'NotAllowedError' }));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(hold.hidden).toBe(false);
+    expect(hold.querySelector('img')!.getAttribute('src')).toBe(newer);
+    expect(h.deps.revokeUrl).not.toHaveBeenCalledWith(newer);
+    expect(h.deps.track).toHaveBeenCalledTimes(1);
+  });
+
+  it('an edit after the press, with no second press: the old picture is not shown; the next press makes the current one', async () => {
+    let reject: (e: Error) => void = () => {};
+    h = setup({ device: { touchFirst: true, canShareFiles: true }, share: () => new Promise<void>((_, r) => (reject = r)) });
+    await h.app.fontsReady;
+    const hold = h.root.querySelector('.hold') as HTMLElement;
+    h.main().click();
+    type(h.boxes()[0], 'Edited while the sheet was open');
+    reject(Object.assign(new Error('denied'), { name: 'NotAllowedError' }));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(hold.hidden).toBe(true);
+    expect(h.deps.track).not.toHaveBeenCalled();
+  });
+
+  it('the nearest case the old code got right: a failure with no redraw in between still shows the picture to hold', async () => {
+    let reject: (e: Error) => void = () => {};
+    h = setup({ device: { touchFirst: true, canShareFiles: true }, share: () => new Promise<void>((_, r) => (reject = r)) });
+    await h.app.fontsReady;
+    h.main().click();
+    clock += SHARE_GRACE_MS + 1;
+    reject(Object.assign(new Error('denied'), { name: 'NotAllowedError' }));
+    await new Promise((r) => setTimeout(r, 0));
+    expect((h.root.querySelector('.hold') as HTMLElement).hidden).toBe(false);
+  });
+});
+
+describe('R1.3-3: a photo decoded after a change of look', () => {
+  const choose = async (file: File) => {
+    const input = h.root.querySelector<HTMLInputElement>('input[type="file"]')!;
+    Object.defineProperty(input, 'files', { value: [file], configurable: true });
+    input.dispatchEvent(new Event('change'));
+  };
+
+  it('enables the "Remove photo" button shown now, which then removes the photo', async () => {
+    let done: (p: Photo) => void = () => {};
+    h = setup({ decodePhoto: vi.fn(() => new Promise<Photo>((r) => (done = r))) });
+    await h.app.fontsReady;
+    h.button('Mum').click();
+    await choose(new File(['x'], 'big.png', { type: 'image/png' }));
+    h.button('Claude in a browser').click();
+    h.button('WhatsApp').click();
+    expect(h.button('Remove photo').disabled).toBe(true);
+    done({ width: 10, height: 10 } as unknown as Photo);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(h.app.state.photo).not.toBeNull();
+    expect(h.button('Remove photo').disabled).toBe(false);
+    h.button('Remove photo').click();
+    expect(h.app.state.photo).toBeNull();
+  });
+
+  it('another form of the same case: the decode lands while another look is shown; returning shows the button enabled', async () => {
+    let done: (p: Photo) => void = () => {};
+    h = setup({ decodePhoto: vi.fn(() => new Promise<Photo>((r) => (done = r))) });
+    await h.app.fontsReady;
+    h.button('Mum').click();
+    await choose(new File(['x'], 'big.png', { type: 'image/png' }));
+    h.button('Claude in a browser').click();
+    done({ width: 10, height: 10 } as unknown as Photo);
+    await Promise.resolve();
+    await Promise.resolve();
+    h.button('WhatsApp').click();
+    expect(h.button('Remove photo').disabled).toBe(false);
+  });
+});

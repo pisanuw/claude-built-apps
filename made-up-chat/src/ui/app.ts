@@ -132,6 +132,10 @@ export function mount(root: HTMLElement, given: Partial<AppDeps> = {}): App {
   let sharing = false;
   let sharedAt = 0;
   let photoSeq = 0;
+  /** Raised by every redraw: a share that fails after the picture changed shows nothing (R1.3-2). */
+  let drawSeq = 0;
+  /** The "Remove photo" button on the page now: the settings are rebuilt at every change of look (R1.3-3). */
+  let removePhoto: HTMLButtonElement | null = null;
 
   // ---- The preview ----
   const canvas = el('canvas', { role: 'img', 'aria-label': 'Preview' });
@@ -195,6 +199,7 @@ export function mount(root: HTMLElement, given: Partial<AppDeps> = {}): App {
   // ---- Drawing ----
   function redraw(): void {
     plan = drawPicture(canvas, st, deps.apple);
+    drawSeq++;
     canvas.setAttribute('aria-label', describe(st));
     hold.hidden = true;
     renderStatus();
@@ -268,17 +273,21 @@ export function mount(root: HTMLElement, given: Partial<AppDeps> = {}): App {
       sharing = true;
       sharedAt = deps.now();
       const mine = sharedAt;
+      const drawn = drawSeq;
       shared
         .then(
           () => deps.track('picture', { look: st.skin, way: 'share' }),
           (e: unknown) => {
             // Cancelled: nothing to say. Another share open (InvalidStateError): quiet only within the grace.
             if (isAbort(e) || (isBusy(e) && deps.now() - mine < SHARE_GRACE_MS)) return;
+            // The picture changed since this press (an edit, or a later press that offered the picture to hold): these
+            // bytes are behind it, so show nothing; the next press makes the current picture (R1.3-2).
+            if (drawSeq !== drawn || !hold.hidden) return;
             showHold(bytes);
           },
         )
         .finally(() => {
-          if (sharedAt === mine) sharing = false;
+          sharing = false;
         });
     } else if (way == 'download') {
       deps.download(setUrl(bytes), FILE_NAME);
@@ -377,6 +386,7 @@ export function mount(root: HTMLElement, given: Partial<AppDeps> = {}): App {
   function photoField(): HTMLElement {
     const file = el('input', { type: 'file', accept: 'image/*' });
     const remove = el('button', { type: 'button', disabled: !st.photo }, 'Remove photo');
+    removePhoto = remove;
     file.addEventListener('change', () => {
       const f = file.files?.[0];
       file.value = '';
@@ -388,7 +398,8 @@ export function mount(root: HTMLElement, given: Partial<AppDeps> = {}): App {
           if (id !== photoSeq) return;
           st.photo = p;
           photoError.textContent = '';
-          remove.disabled = false;
+          // The field may have been rebuilt since the choice (a change of look): enable the button shown now (R1.3-3).
+          if (removePhoto) removePhoto.disabled = false;
           redraw();
         },
         () => {
