@@ -1,13 +1,21 @@
-// "AI replies" (AC-20 to AC-25): the note, the person's own key, "Suggest replies", and up to three replies to edit
-// and use. Nothing is added to the chat without a press of "Use this one".
+// "AI replies" (AC-20 to AC-30): the note, free replies or the person's own key, "Suggest replies", and up to three
+// replies to edit and use. Nothing is added to the chat without a press of "Use this one". Free replies are offered
+// only when the build switches them on (AC-26); without that, nothing here mentions them or asks for them.
 import { cleanKey, forgetKey, keepKey, readKey, type Outcome, type Why } from '../ai';
 import type { Chat } from '../chat';
+import { startsAgain } from '../free';
 import { NOTE_MAX, canSuggest, cutCodePoints, replyInput, type ReplyInput } from '../replies';
 import { el } from './dom';
 
 export const AI_TEXT = {
   heading: 'AI replies',
   sends: 'Asking for replies sends the messages in this chat and your note to Anthropic. Your photo is never sent.',
+  /** AC-30: added to the sentence above when free replies are offered. */
+  freeSends:
+    "A free reply sends them through this app's server and the HintWise gateway to Anthropic, after a Cloudflare check runs first. Neither this app nor the gateway stores the words; the gateway keeps the number of calls and what they cost.",
+  choice: 'Replies from',
+  free: 'Free replies',
+  ownKey: 'My own Anthropic key',
   note: 'How should they sound?',
   noteHint: 'Optional, up to 200 characters.',
   keyLabel: 'Your Anthropic API key',
@@ -30,15 +38,35 @@ export const AI_TEXT = {
   full: 'A chat holds at most 200 messages. Delete one to use a reply.',
 } as const;
 
-/** AC-24: a plain sentence for each way a request can fail. A cancel says nothing. */
-export const WHY_TEXT: Readonly<Record<Exclude<Why, 'cancelled'>, string>> = {
+/** AC-24, AC-28 and S2-3: a plain sentence for each way a request can fail. A cancel says nothing; a cap's sentence has
+ * a time in it (capText). */
+export const WHY_TEXT: Readonly<Record<Exclude<Why, 'cancelled' | 'cap'>, string>> = {
   key: 'Anthropic did not accept this key. Check it, or forget it and paste another.',
   limit: 'Your key has reached a rate or credit limit at Anthropic. Wait a little, or check your plan and credit.',
+  // CR-6: failures that come back the same on every try.
+  model: "This key cannot use the model Made-Up Chat asks for. The key's workspace may not allow it, or the model may have been retired.",
+  refused: 'Anthropic refused this request. Try a shorter chat or note, or check your key.',
   connection: 'The connection was lost before the replies came. Check your connection and try again.',
   unreadable: 'The answer could not be read. Try again.',
   declined: 'Anthropic declined to write replies for this chat. Change the chat or the note and try again.',
   other: 'Anthropic could not answer just now. Try again in a moment.',
+  // S2-3: a 403 from the function, or the check's own error.
+  check: 'The check did not go through. Try again.',
+  // AC-28.
+  off: 'Free replies are not switched on. You can use your own key.',
 };
+
+/** AC-29: the free replies are used up until the gateway's `resets_at`, said in local time and naming the day when it
+ * is not today. Without a readable time the sentence leaves the time out. */
+export function capText(resetsAt: string | undefined, now: Date, opts?: { locale?: string; timeZone?: string }): string {
+  const when = resetsAt ? ` They start again ${startsAgain(new Date(resetsAt), now, opts)}.` : '';
+  return `The free replies are used up for now.${when} You can use your own key.`;
+}
+
+/** The sentence for a failure. */
+export function failureText(out: { why: Exclude<Why, 'cancelled'>; resetsAt?: string }, now: Date): string {
+  return out.why == 'cap' ? capText(out.resetsAt, now) : WHY_TEXT[out.why];
+}
 
 export interface RepliesDeps {
   /** This browser's localStorage, where the key is kept. */
@@ -48,6 +76,13 @@ export interface RepliesDeps {
   onStorage(listener: () => void): void;
   /** True when the browser refused its storage and the key is kept in memory for this visit only. */
   keyForVisitOnly?: boolean;
+  /**
+   * One free request (AC-26): the bot check in `box`, then `/api/replies`. Given only when the build switches free
+   * replies on; without it the panel offers no free option and makes no such request.
+   */
+  askFree?(input: ReplyInput, signal: AbortSignal, box: HTMLElement): Promise<Outcome>;
+  /** The time now, for AC-29's sentence. */
+  now?(): Date;
 }
 
 export interface RepliesHost {
@@ -69,7 +104,10 @@ export function repliesPanel(host: RepliesHost, deps: RepliesDeps): RepliesPanel
   let seq = 0;
   let message = '';
 
-  const sendsNote = el('p', { class: 'note', id: 'ai-sends' }, AI_TEXT.sends);
+  const free = deps.askFree;
+  const now = deps.now ?? (() => new Date());
+  // AC-30: with free replies offered, the note beside the press says where a free reply goes.
+  const sendsNote = el('p', { class: 'note', id: 'ai-sends' }, free ? `${AI_TEXT.sends} ${AI_TEXT.freeSends}` : AI_TEXT.sends);
   const note = el('input', {
     type: 'text',
     autocomplete: 'off',
@@ -92,11 +130,22 @@ export function repliesPanel(host: RepliesHost, deps: RepliesDeps): RepliesPanel
     el('p', { class: 'note', id: 'ai-key-hint' }, AI_TEXT.keyHint),
   );
   const forgetButton = el('button', { type: 'button', onclick: () => forget() }, AI_TEXT.forget);
-  const kept = el('div', { class: 'key row' }, el('p', {}, deps.keyForVisitOnly ? AI_TEXT.keyForVisit : AI_TEXT.keyKept), forgetButton);
+  // R2.3-2: "Keep my key" puts the focus on this sentence, not on a button that acts, so a second Enter does nothing.
+  const keptLine = el('p', { tabindex: '-1' }, deps.keyForVisitOnly ? AI_TEXT.keyForVisit : AI_TEXT.keyKept);
+  const kept = el('div', { class: 'key row' }, keptLine, forgetButton);
+
+  // AC-26: free replies or the person's own key; free is the choice when no key is kept.
+  let useFree = !!free && readKey(deps.storage) === null;
+  const radio = (value: 'free' | 'own', label: string) =>
+    el('label', { class: 'c' }, el('input', { type: 'radio', name: 'ai-from', value, checked: (value == 'free') == useFree, onchange: () => choose(value == 'free') }), label);
+  const choice = free ? el('fieldset', { class: 'choice' }, el('legend', {}, AI_TEXT.choice), radio('free', AI_TEXT.free), radio('own', AI_TEXT.ownKey)) : null;
+  // The bot check's widget goes here on the first free press (shown by Cloudflare only when it needs the person).
+  const checkBox = el('div', { class: 'check' });
 
   const suggest = el('button', { type: 'button', 'aria-describedby': 'ai-sends', onclick: () => ask() }, AI_TEXT.suggest);
   const cancel = el('button', { type: 'button', hidden: true, onclick: () => stop() }, AI_TEXT.cancel);
-  const status = el('p', { class: 'ai-status', role: 'status' });
+  // R2.3-1: the focus may be put here after a failure when the press cannot take it.
+  const status = el('p', { class: 'ai-status', role: 'status', tabindex: '-1' });
 
   const list = el('ol', { class: 'replies-list', 'aria-label': 'Replies' });
   const again = el('button', { type: 'button', onclick: () => ask() }, AI_TEXT.tryAgain);
@@ -108,9 +157,11 @@ export function repliesPanel(host: RepliesHost, deps: RepliesDeps): RepliesPanel
     { class: 'ai', 'aria-labelledby': 'ai-h' },
     el('h2', { id: 'ai-h' }, AI_TEXT.heading),
     noteField,
+    ...(choice ? [choice] : []),
     askKey,
     kept,
     el('div', { class: 'row' }, suggest, cancel),
+    ...(free ? [checkBox] : []),
     sendsNote,
     status,
     replies,
@@ -118,8 +169,14 @@ export function repliesPanel(host: RepliesHost, deps: RepliesDeps): RepliesPanel
 
   function renderKey(): void {
     const has = readKey(deps.storage) !== null;
-    askKey.hidden = has;
-    kept.hidden = !has;
+    askKey.hidden = has || useFree;
+    kept.hidden = !has || useFree;
+  }
+
+  function choose(toFree: boolean): void {
+    useFree = toFree;
+    renderKey();
+    say('');
   }
 
   function update(): void {
@@ -142,7 +199,8 @@ export function repliesPanel(host: RepliesHost, deps: RepliesDeps): RepliesPanel
   /** Keeps the typed key. "Keep my key" then puts the focus on "Forget my key"; "Suggest replies" leaves it on the
    * press, so the replies can take it and a second Enter cannot forget the key just pasted (R2.2-2). */
   function keep(moveFocus = true): boolean {
-    if (!keyInput.value.trim()) {
+    // Spaces, quotes or zero-width characters alone are no key at all (Manager's observation 1 at db404ae).
+    if (!keyInput.value.replace(/["'`‘’“”«»\s\u200b-\u200d\u2060\ufeff]/g, '')) {
       say(AI_TEXT.needKey);
       keyInput.focus();
       return false;
@@ -161,7 +219,7 @@ export function repliesPanel(host: RepliesHost, deps: RepliesDeps): RepliesPanel
     keyInput.value = '';
     renderKey();
     say('');
-    if (moveFocus) forgetButton.focus();
+    if (moveFocus) keptLine.focus();
     return true;
   }
 
@@ -189,11 +247,15 @@ export function repliesPanel(host: RepliesHost, deps: RepliesDeps): RepliesPanel
   /** Where the focus may be taken from when replies arrive: the press that asked, or nowhere (R2.1-2). */
   function focusIsOurs(): boolean {
     const a = document.activeElement;
-    return !a || a === document.body || a === suggest || a === again || a === cancel || list.contains(a);
+    return !a || a === document.body || a === suggest || a === again || a === cancel || list.contains(a) || checkBox.contains(a);
   }
 
   function ask(): void {
     if (waiting || !canSuggest(host.chat().m)) return;
+    if (free && useFree) {
+      start((signal) => free(replyInput(host.chat(), note.value), signal, checkBox));
+      return;
+    }
     // A key typed but not yet kept is kept by the press; the kept key is read at every press (AC-21).
     if (keyInput.value.trim() && !keep(false)) return;
     const key = readKey(deps.storage);
@@ -207,19 +269,32 @@ export function repliesPanel(host: RepliesHost, deps: RepliesDeps): RepliesPanel
       say(AI_TEXT.badKey);
       return;
     }
+    start((signal) => deps.askReplies(key, replyInput(host.chat(), note.value), signal));
+  }
+
+  function start(request: (signal: AbortSignal) => Promise<Outcome>): void {
     const id = ++seq;
     const ctrl = new AbortController();
     waiting = ctrl;
     message = '';
     update();
-    void deps.askReplies(key, replyInput(host.chat(), note.value), ctrl.signal).then((out) => {
+    void request(ctrl.signal).then((out) => {
       if (id !== seq) return;
       waiting = null;
       if (out.kind == 'replies') {
         showReplies(out.replies);
         say(AI_TEXT.ready);
-      } else if (out.why == 'cancelled') say('');
-      else say(WHY_TEXT[out.why]);
+        return;
+      }
+      if (out.why == 'cancelled') {
+        say('');
+        return;
+      }
+      // R2.3-1: the press gave up the focus while it was disabled; a failure gives it back to the press (or to the
+      // sentence, when the chat no longer allows a press), unless the person is busy elsewhere.
+      const take = focusIsOurs();
+      say(failureText({ why: out.why, resetsAt: out.resetsAt }, now()));
+      if (take) (suggest.disabled ? status : suggest).focus();
     });
   }
 

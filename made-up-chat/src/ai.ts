@@ -74,9 +74,13 @@ export function forgetKey(storage: Storage): void {
   }
 }
 
-/** Why no replies came: each has its own sentence (AC-24), except a cancel, which says nothing. */
-export type Why = 'key' | 'limit' | 'connection' | 'unreadable' | 'declined' | 'other' | 'cancelled';
-export type Outcome = { kind: 'replies'; replies: string[] } | { kind: 'failed'; why: Why };
+/**
+ * Why no replies came: each has its own sentence (AC-24), except a cancel, which says nothing. `model` and `refused` are
+ * CR-6's (a 404, and any other 4xx but 408 and 409); `check`, `off` and `cap` are the free path's (AC-26, AC-28, AC-29).
+ */
+export type Why = 'key' | 'limit' | 'model' | 'refused' | 'connection' | 'unreadable' | 'declined' | 'other' | 'check' | 'off' | 'cap' | 'cancelled';
+/** A failure; a cap carries the time the gateway says it resets (`resets_at`, AC-29), when it gave a readable one. */
+export type Outcome = { kind: 'replies'; replies: string[] } | { kind: 'failed'; why: Why; resetsAt?: string };
 
 export type SdkModule = typeof Sdk;
 
@@ -99,6 +103,12 @@ export function classify(e: unknown, sdk: SdkModule, signal?: AbortSignal): Why 
   if (e instanceof sdk.RateLimitError || e instanceof sdk.PaymentRequiredError) return 'limit';
   // Anthropic answers a credit balance that is too low with 400 and this sentence (D-30).
   if (e instanceof sdk.BadRequestError && /credit balance/i.test(e.message)) return 'limit';
+  // CR-6: a failure that comes back the same on every try does not say "Try again in a moment". A 404: the key cannot
+  // use the app's model. Any other 4xx but 408 and 409, which a later try may pass: the request was refused.
+  if (e instanceof sdk.APIError && typeof e.status == 'number' && e.status >= 400 && e.status < 500) {
+    if (e.status == 404) return 'model';
+    if (e.status != 408 && e.status != 409) return 'refused';
+  }
   return 'other';
 }
 

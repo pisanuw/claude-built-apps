@@ -15,7 +15,7 @@
     "test": "vitest run",
     "coverage": "vitest run --coverage",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "lint": "eslint src test e2e scripts",
+    "lint": "eslint src test e2e scripts netlify",
     "e2e": "playwright test"
   },
   "devDependencies": {

@@ -97,6 +97,11 @@ label.c { display: flex; gap: 8px; align-items: center; min-height: 44px; }
 .ai .key.row p { flex: 1 1 auto; }
 .ai > .row { margin: 12px 0 0; }
 .ai-status { min-height: 1.45em; margin: 8px 0 0; }
+.ai .choice { border: 0; padding: 0; margin: 12px 0 0; display: flex; flex-wrap: wrap; gap: 0 16px; }
+.ai .choice legend { padding: 0; font-size: 14px; color: var(--muted); }
+.ai .choice input[type="radio"] { min-height: 0; width: 20px; height: 20px; margin: 0; }
+.ai .check:empty { display: none; }
+.ai .check { margin: 12px 0 0; max-width: 100%; overflow: hidden; }
 .ai-status:empty { min-height: 0; }
 .replies[hidden] { display: none; }
 .replies-list { list-style: none; padding: 0; margin: 8px 0 0; }

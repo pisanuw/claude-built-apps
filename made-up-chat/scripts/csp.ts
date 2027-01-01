@@ -8,7 +8,10 @@
  * - the deploy's footer style (FOOTER_STYLE_CSP of the monorepo's scripts/site-footer.mjs, kept here as a constant so
  *   the app builds without the monorepo; the test compares them inside it);
  * - pictures from the page itself, `blob:` (the picture to press and hold, a photo's fallback decode) and `data:`;
- * - auth.hintwise.org (the platform's analytics beacon) and api.anthropic.com (replies with the person's own key).
+ * - auth.hintwise.org (the platform's analytics beacon) and api.anthropic.com (replies with the person's own key);
+ * - only in a build with free replies switched on (AC-26, S2-4, D-44): Cloudflare's bot check, `challenges.cloudflare.com`
+ *   and `*.challenges.cloudflare.com`, in `script-src`, `frame-src` and `connect-src`, as the platform's other pages
+ *   that run it allow it. `/api/replies` is the page's own origin.
  * Scripts and chunks are the app's own ('self'); no 'unsafe-inline' and no 'unsafe-eval' anywhere.
  */
 import { createHash } from 'node:crypto';
@@ -17,6 +20,13 @@ import { createHash } from 'node:crypto';
 export const FOOTER_STYLE_CSP = "'sha256-4VDViIffTKl8oDDJg58VHCVBOHSQm7GPM7eZ1fAKuzc='";
 export const AUTH_ORIGIN = 'https://auth.hintwise.org';
 export const ANTHROPIC_ORIGIN = 'https://api.anthropic.com';
+/** Cloudflare Turnstile's script and its widget's frame (shared knowledge, 2026-11-19 and 2026-11-28). */
+export const TURNSTILE_HOSTS = ['https://challenges.cloudflare.com', 'https://*.challenges.cloudflare.com'];
+
+export interface PolicyOptions {
+  /** The build has `VITE_FREE_REPLIES=on`. */
+  free?: boolean;
+}
 
 export const hash = (s: string): string => `'sha256-${createHash('sha256').update(s).digest('base64')}'`;
 
@@ -25,14 +35,16 @@ export function inlineScriptHashes(html: string): string[] {
   return [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => hash(m[1]));
 }
 
-export function contentSecurityPolicy(indexHtml: string): string {
+export function contentSecurityPolicy(indexHtml: string, opts: PolicyOptions = {}): string {
+  const check = opts.free ? TURNSTILE_HOSTS : [];
   const directives: [string, string[]][] = [
     ['default-src', ["'self'"]],
-    ['script-src', ["'self'", ...inlineScriptHashes(indexHtml)]],
+    ['script-src', ["'self'", ...inlineScriptHashes(indexHtml), ...check]],
     ['style-src', ["'self'", FOOTER_STYLE_CSP]],
     ['img-src', ["'self'", 'blob:', 'data:']],
     ['font-src', ["'self'"]],
-    ['connect-src', ["'self'", AUTH_ORIGIN, ANTHROPIC_ORIGIN]],
+    ['connect-src', ["'self'", AUTH_ORIGIN, ANTHROPIC_ORIGIN, ...check]],
+    ...(opts.free ? ([['frame-src', check]] as [string, string[]][]) : []),
     ['object-src', ["'none'"]],
     ['base-uri', ["'self'"]],
     ['form-action', ["'self'"]],
@@ -42,11 +54,11 @@ export function contentSecurityPolicy(indexHtml: string): string {
 }
 
 /** Netlify's `_headers` file: the policy on every path. */
-export function headersFile(indexHtml: string): string {
+export function headersFile(indexHtml: string, opts: PolicyOptions = {}): string {
   return [
     '# Written by the build from scripts/csp.ts (AC-25). Do not edit: change scripts/csp.ts or index.html.',
     '/*',
-    `  Content-Security-Policy: ${contentSecurityPolicy(indexHtml)}`,
+    `  Content-Security-Policy: ${contentSecurityPolicy(indexHtml, opts)}`,
     '',
   ].join('\n');
 }
@@ -57,8 +69,8 @@ export interface HeadersEmitter {
 }
 export type BuiltFiles = Record<string, { type: string; fileName: string; source?: string | Uint8Array }>;
 
-export function emitHeaders(ctx: HeadersEmitter, bundle: BuiltFiles): void {
+export function emitHeaders(ctx: HeadersEmitter, bundle: BuiltFiles, opts: PolicyOptions = {}): void {
   const page = bundle['index.html'];
   if (!page || typeof page.source !== 'string') throw new Error('The build has no index.html to write the policy for.');
-  ctx.emitFile({ type: 'asset', fileName: '_headers', source: headersFile(page.source) });
+  ctx.emitFile({ type: 'asset', fileName: '_headers', source: headersFile(page.source, opts) });
 }

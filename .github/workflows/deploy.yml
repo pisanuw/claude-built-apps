@@ -178,3 +178,8 @@ jobs:
           COOKIE_SECRET: ${{ secrets.COOKIE_SECRET }}
           # delivery-canary: encrypts stored shop credentials (owner, 12 Nov); passed via its target.yml envPassthrough.
           DELIVERY_CANARY_KEY: ${{ secrets.DELIVERY_CANARY_KEY }}
+          # made-up-chat: the app key its function /api/replies sends to the LLM gateway (app-key mode), added by the
+          # owner (made-up-chat SPEC Q3); the runner skips it while it is not set. Like every secret in this step's
+          # env, it is in the environment of every app's build command (the runner builds with the whole process
+          # env); it reaches a Netlify site only through that app's target.yml envPassthrough.
+          MADE_UP_CHAT_APP_KEY: ${{ secrets.MADE_UP_CHAT_APP_KEY }}
