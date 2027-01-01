@@ -87,6 +87,11 @@ for (const vp of [
       await inside(`${route} control`, await control.boundingBox());
       await inside(`${route} box`, await box.boundingBox());
       await inside(`${route} button`, await go.boundingBox());
+      // RD.1-3: the box and the button also stay inside the panel's own edge, not only the screen's.
+      const edge = await panel.evaluate((el) => el.getBoundingClientRect().right);
+      for (const [what, el] of [['box', box], ['button', go]] as const) {
+        expect(await el.evaluate((e) => e.getBoundingClientRect().right), `${route} ${what}, the panel's edge`).toBeLessThanOrEqual(edge);
+      }
       await box.fill('DELETE');
       await expect(go).toBeEnabled();
       expect(await sideways(page), route).toBe(0);

@@ -5,6 +5,7 @@
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { DELETE_ACCOUNT_WORKS } from '../src/release';
 
 const read = (p: string) => readFileSync(p, 'utf8');
 const MONOREPO = existsSync('../platform/supabase.json') && existsSync('../.github/mirrors.txt');
@@ -47,6 +48,8 @@ describe('AC-44 the README, for a player or a teacher', () => {
     expect(flat).not.toMatch(/your sign-in and your solved cases all go/);
     expect(flat).toContain('"Delete my account", on **My data** and in your account\'s panel, deletes your HintWise account and what HintWise apps keep for it, this one included. It does not reach UpvoteMe, PasteMD, YPai, Chess TD or MeetMe: delete what you made there first.');
     expect(flat).not.toMatch(/does not work here yet|Until that service is set up/);
+    // RD.1-1: the README promises the control, so the switch that shows it cannot go back to false on its own.
+    expect(DELETE_ACCOUNT_WORKS).toBe(true);
   });
 
   it('CR-13: agrees with P-1 and P-7 on what "Clear progress on this device" clears', () => {

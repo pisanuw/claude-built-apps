@@ -834,12 +834,14 @@ select {
   gap: 0.5rem 0.75rem;
 }
 .hw-account-delete label {
+  max-width: 100%;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem;
 }
 .hw-account-delete input {
+  max-width: 100%;
   min-height: 44px;
   padding: 0.4rem 0.6rem;
   font: inherit;
