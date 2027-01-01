@@ -4,6 +4,7 @@ import { blockedReason, extractFacts } from '../src/core/extract';
 import { firstInside, inOneTag, labelText, readPage } from '../src/core/html';
 import { addressesIn, cleanEmail, findAddresses, findEmails, findNames, nameFromCopyright } from '../src/core/identity';
 import { readProducts } from '../src/core/products';
+import { cleanUrl } from '../src/core/urls';
 
 /**
  * The readers that look for something in a page's text or raw HTML: they find
@@ -58,6 +59,21 @@ describe('what the readers find', () => {
     expect(f.links).toEqual([{ url: 'https://shop.com/returns', text: 'Returns policy' }]);
   });
 
+  it('the sale price of a WooCommerce product, only when it is in an ins in a p.price', () => {
+    const amount = (n: number) => `<span><bdi class="a woocommerce-Price-amount">$${n}</bdi></span>`;
+    const price = (html: string) => readProducts(readPage(html).root, []).offers[0]?.price;
+    const sale = `<p class="x price"><del>${amount(90)}</del> <ins>${amount(70)}</ins></p>`;
+    expect(price(sale)).toBe(70);
+    // The first one in page order, past an ins with no amount in it.
+    expect(price(`<p class="price"><ins>new</ins></p>${sale}<p class="price"><ins>${amount(60)}</ins></p>`)).toBe(70);
+    expect(price(`<p class="price"><del>${amount(90)}</del><b><ins><i><ins>${amount(65)}</ins></i></ins></b></p>`)).toBe(65);
+    // An ins around the p.price, in another kind of price, or an amount that is the ins itself: the first amount counts.
+    expect(price(`<ins><p class="price">${amount(90)}${amount(70)}</p></ins>`)).toBe(90);
+    expect(price(`<div class="price">${amount(90)}<ins>${amount(70)}</ins></div>`)).toBe(90);
+    expect(price(`<p class="price">${amount(90)}<ins class="woocommerce-Price-amount">$70</ins></p>`)).toBe(90);
+    expect(price(`<ins>${amount(50)}</ins><p><ins>${amount(60)}</ins></p><p class="price">${amount(90)}</p>`)).toBe(90);
+  });
+
   it('the text of an element that several price selectors match once', () => {
     const text = vi.spyOn(TextNode.prototype, 'text', 'get');
     const { root } = readPage('<div class="price product-price product__price">Ask us</div><div class="price">$5</div>');
@@ -65,6 +81,20 @@ describe('what the readers find', () => {
     expect(readProducts(root, []).offers).toMatchObject([{ price: 5 }]);
     expect(text).toHaveBeenCalledTimes(2);
     text.mockRestore();
+  });
+
+  it('a link without its tracking parameters, the others as they were', () => {
+    const clean = (query: string) => cleanUrl(`https://shop.com/a${query}`);
+    // Nothing to drop: the query is not touched.
+    for (const query of ['', '?', '?a', '?a=&b', '?a=b+c&a=b%20c&%7E=~', '?&&a=1']) expect(clean(query)).toBe(`https://shop.com/a${query}`);
+    expect(clean('?utm_source=x&a=2&b&a=1&fbclid=1&UTM_X&c=d%20e+f&é=%26#top')).toBe('https://shop.com/a?a=2&b=&a=1&c=d+e+f&%C3%A9=%26');
+    expect(clean('?gclid=1&gclid=2')).toBe('https://shop.com/a');
+  });
+
+  it('a street written as one word, up to 60 letters before its ending', () => {
+    const found = (text: string) => findAddresses(readPage(`<address>${text}</address>`).root, [], []).map((a) => a.text);
+    for (const street of ['Hauptstraße 5', 'Königstraße 12', 'Übergasse 1', 'Bürgermeisterschmidtstrasse 101', 'Schlossplatz 2', 'Steinweg 7', `B${'a'.repeat(60)}allee 3`]) expect(found(street)).toEqual([street]);
+    for (const other of ['Weg 5', 'Xweg 5', 'Hauptstraße', `B${'a'.repeat(61)}allee 3`]) expect(found(other)).toEqual([]);
   });
 
   it('an address with a percent sign that starts no escape', () => {
@@ -136,5 +166,45 @@ describe('pages built against a reader', () => {
     // Not cut: it is the reader that has to be quick here, not the page limits.
     expect(f).toMatchObject({ title: 'Shop', emails: ['hi@shop.com'], partial: undefined });
     expect(ms).toBeLessThan(BOUND_MS);
+  }, 60_000);
+});
+
+describe('time in proportion to the page', () => {
+  /**
+   * The time of `work` on an input of four times the size, over the time of four
+   * runs on the small one: about 1 when the time follows the size, about 4 when
+   * it follows its square. The best of a few rounds, so that a busy machine does
+   * not count, and no limit in seconds.
+   */
+  const growth = <T>(make: (size: number) => T, work: (input: T) => unknown, size: number) => {
+    const small = make(size);
+    const large = make(size * 4);
+    const time = (run: () => void) => {
+      const t = performance.now();
+      run();
+      return performance.now() - t;
+    };
+    const best = { small: Infinity, large: Infinity };
+    for (let round = 0; round < 7; round++) {
+      best.small = Math.min(best.small, time(() => [1, 2, 3, 4].forEach(() => work(small))));
+      best.large = Math.min(best.large, time(() => work(large)));
+    }
+    return best.large / best.small;
+  };
+
+  it('a link', () => {
+    const make = (n: number) => `https://shop.com/?${Array.from({ length: n }, (_, i) => `utm_${i}=1`).join('&')}`;
+    expect(cleanUrl(make(3))).toBe('https://shop.com/');
+    expect(growth(make, (url) => cleanUrl(url), 1_500)).toBeLessThan(2);
+  }, 60_000);
+
+  it('an address block', () => {
+    const make = (n: number) => readPage(`<address>${'aé'.repeat(n)}</address>`).root;
+    expect(growth(make, (root) => findAddresses(root, [], []), 8_000)).toBeLessThan(2);
+  }, 60_000);
+
+  it('a sale price', () => {
+    const make = (n: number) => readPage('<ins>'.repeat(n) + '<b class="woocommerce-Price-amount">x</b>'.repeat(300) + '</ins>'.repeat(n)).root;
+    expect(growth(make, (root) => readProducts(root, []), 150)).toBeLessThan(2);
   }, 60_000);
 });

@@ -173,8 +173,13 @@ export function postcodeOf(text: string): string | undefined {
   return n ? (n[1] ?? n[2]) : undefined;
 }
 
+/**
+ * A street written as one word ("Hauptstraße 5") has at most 60 letters between
+ * its first and its ending: the longest such names have under 40. The limit
+ * keeps the time in proportion to the text.
+ */
 const STREET =
-  /\b\d{1,5}[a-z]?\s+(?:[A-Za-zÀ-ÿ.'-]+\s+){0,4}(?:street|st\.?|avenue|ave\.?|road|rd\.?|boulevard|blvd\.?|lane|ln\.?|drive|dr\.?|way|court|ct\.?|place|pl\.?|highway|hwy\.?|parkway|pkwy\.?|square|sq\.?)(?=[\s,.]|$)|\b[A-ZÀ-Ý][a-zà-ÿ]+(?:straße|strasse|weg|gasse|platz|allee)\s+\d+|\bp\.?\s?o\.?\s+box\s+\d+/i;
+  /\b\d{1,5}[a-z]?\s+(?:[A-Za-zÀ-ÿ.'-]+\s+){0,4}(?:street|st\.?|avenue|ave\.?|road|rd\.?|boulevard|blvd\.?|lane|ln\.?|drive|dr\.?|way|court|ct\.?|place|pl\.?|highway|hwy\.?|parkway|pkwy\.?|square|sq\.?)(?=[\s,.]|$)|\b[A-ZÀ-Ý][a-zà-ÿ]{1,60}(?:straße|strasse|weg|gasse|platz|allee)\s+\d+|\bp\.?\s?o\.?\s+box\s+\d+/i;
 
 function ldAddress(a: unknown): { text: string; postcode?: string } | null {
   if (typeof a === 'string') return a.trim() ? { text: a.trim(), postcode: postcodeOf(a) } : null;
