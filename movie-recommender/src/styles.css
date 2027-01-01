@@ -1,0 +1,274 @@
+/* Movie Recommender. World: two cinema ticket stubs kept in a drawer. Signature: the torn stub, your half and the
+   other's half, joined once both of you have rated. Near-neutral paper, one deep teal accent for the main action
+   only, system fonts; dark mode chosen on its own (a warm charcoal drawer, not the light set inverted).
+   Keep body a block: the deploy adds a footer after #app. */
+
+:root {
+  color-scheme: light;
+  --bg: #f4f2ee;
+  --surface: #fffdf9;
+  --text: #1f1d1a;
+  --muted: #5b5750;
+  --border: #d8d3c9;
+  --field-border: #7d786e;
+  --accent: #0d5c59;
+  --on-accent: #ffffff;
+  --focus: #0d5c59;
+  --error: #a32118;
+  --stub: #fbf6ea;
+  --stub-edge: #b9b09d;
+  --pressed: #e7e1d4;
+  --g-fill: #ffffff;
+  --g-stroke: #747775;
+  --g-text: #1f1f1f;
+  --g-hover: #f7f8f8;
+}
+@media screen {
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #171614;
+    --surface: #211f1c;
+    --text: #edeae4;
+    --muted: #b1aca3;
+    --border: #3d3a35;
+    --field-border: #8f8a80;
+    --accent: #5ec4bd;
+    --on-accent: #0b1b1a;
+    --focus: #5ec4bd;
+    --error: #f4a39b;
+    --stub: #2a2723;
+    --stub-edge: #6b655b;
+    --pressed: #36332e;
+    --g-fill: #131314;
+    --g-stroke: #8e918f;
+    --g-text: #e3e3e3;
+    --g-hover: #1e1f20;
+  }
+}
+@media screen and (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #171614;
+    --surface: #211f1c;
+    --text: #edeae4;
+    --muted: #b1aca3;
+    --border: #3d3a35;
+    --field-border: #8f8a80;
+    --accent: #5ec4bd;
+    --on-accent: #0b1b1a;
+    --focus: #5ec4bd;
+    --error: #f4a39b;
+    --stub: #2a2723;
+    --stub-edge: #6b655b;
+    --pressed: #36332e;
+    --g-fill: #131314;
+    --g-stroke: #8e918f;
+    --g-text: #e3e3e3;
+    --g-hover: #1e1f20;
+  }
+}
+@media print {
+  hw-theme-toggle { display: none !important; }
+  .nav, .signin-slot, .button { display: none !important; }
+}
+
+body {
+  margin: 0;
+  font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  color: var(--text);
+  background: var(--bg);
+}
+#app {
+  max-width: 64rem;
+  margin: 0 auto;
+  padding: 0 1rem 2rem;
+  min-height: 100vh;
+  box-sizing: border-box;
+}
+a { color: inherit; }
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+h1 { font-size: 1.6rem; line-height: 1.25; margin: 1rem 0 0.75rem; }
+h2 { font-size: 1.25rem; margin: 1rem 0 0.5rem; }
+h3 { font-size: 1.05rem; margin: 1.5rem 0 0.5rem; }
+p { margin: 0.5rem 0; }
+.muted { color: var(--muted); }
+.small { font-size: 0.875rem; }
+.error { color: var(--error); font-weight: 600; }
+.lead { font-size: 1.125rem; max-width: 40rem; }
+code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.95em; overflow-wrap: anywhere; }
+
+/* The top bar: name at the left, the theme switch and sign-in at the right. */
+.top-bar {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  padding: 0.75rem 0;
+  border-bottom: 1px solid var(--border);
+}
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-weight: 700;
+  font-size: 1.125rem;
+  text-decoration: none;
+  margin-right: auto;
+  min-width: 0;
+}
+.brand-mark {
+  width: 1.5rem;
+  height: 1rem;
+  border-radius: 3px;
+  background: var(--stub-edge);
+  -webkit-mask: radial-gradient(circle at 50% 0, transparent 3px, #000 3.5px) top / 100% 51% no-repeat, radial-gradient(circle at 50% 100%, transparent 3px, #000 3.5px) bottom / 100% 51% no-repeat;
+  mask: radial-gradient(circle at 50% 0, transparent 3px, #000 3.5px) top / 100% 51% no-repeat, radial-gradient(circle at 50% 100%, transparent 3px, #000 3.5px) bottom / 100% 51% no-repeat;
+}
+hw-theme-toggle:not([hidden]) { display: inline-flex; flex: none; width: var(--hw-theme-toggle-size, 44px); height: var(--hw-theme-toggle-size, 44px); }
+.top-bar .signin-slot { position: static; flex: none; }
+.top-bar .hw-signin-panel { right: 0; }
+
+/* The template's sign-in panel in this page's theme; Google's dark values on the dark page (AC-24). */
+.hw-signin-button { background: var(--g-fill); border-color: var(--g-stroke); color: var(--g-text); }
+.hw-signin-button:hover { background: var(--g-hover); }
+.hw-signin-google-logo svg > path:first-of-type { fill: var(--g-fill); }
+.hw-signin-google-logo svg > path:nth-of-type(2) { stroke: var(--g-stroke); }
+.hw-signin-glyph { color: var(--muted); }
+.hw-signin-panel { background: var(--surface); color: var(--text); border-color: var(--border); }
+.hw-signin-panel input[type='email'],
+.hw-signin-panel input.hw-signin-code-input,
+.hw-account-delete input { background: var(--surface); color: var(--text); border-color: var(--field-border); }
+.hw-signin-hint { color: var(--muted); }
+.hw-signin-error { color: var(--error); }
+.hw-signin-text { color: var(--text); }
+
+.nav { display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; padding: 0.5rem 0; border-bottom: 1px solid var(--border); }
+.nav[hidden] { display: none; }
+.nav-link { padding: 0.5rem 0.25rem; min-height: 44px; box-sizing: border-box; display: inline-flex; align-items: center; text-decoration: none; }
+.nav-link[aria-current="page"] { font-weight: 700; text-decoration: underline; text-underline-offset: 0.3em; text-decoration-thickness: 2px; }
+
+/* Buttons: one accent for the main action; everything else is quiet. */
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0.5rem 1rem;
+  border: 1px solid var(--field-border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+  box-sizing: border-box;
+  transition: background-color 120ms;
+}
+.button:hover { background: var(--pressed); }
+.button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.button.primary:hover { filter: brightness(1.08); }
+.button.quiet { border-color: var(--border); }
+.button.danger { border-color: var(--error); color: var(--error); }
+.button[aria-disabled="true"] { opacity: 0.6; cursor: progress; }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; margin: 0.75rem 0; }
+
+.panel { max-width: 40rem; }
+.notice { border-left: 0; padding: 0.5rem 0; font-weight: 600; }
+.code-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.5rem; margin: 0.75rem 0 1rem; }
+.code-form label, .panel label { display: block; width: 100%; font-weight: 600; }
+input[type='text'] {
+  min-height: 44px;
+  box-sizing: border-box;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--field-border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  max-width: 100%;
+}
+.invite-link { width: 100%; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.875rem; }
+.start { margin: 1rem 0; }
+
+.tabs, .modes { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.5rem 0; }
+.tab { min-height: 44px; padding: 0.4rem 1rem; border: 1px solid var(--border); border-radius: 999px; background: transparent; color: var(--text); font: inherit; cursor: pointer; }
+.tab[aria-pressed="true"] { background: var(--pressed); border-color: var(--field-border); font-weight: 700; }
+.tab[aria-pressed="true"]::before { content: "\2713\00a0"; }
+.mode { min-height: 44px; display: inline-flex; align-items: center; padding: 0 0.25rem; }
+.mode[aria-current="page"] { font-weight: 700; text-decoration-thickness: 2px; text-underline-offset: 0.3em; }
+.mode:not([aria-current]) { color: var(--muted); }
+
+/* The grid of posters: a tap marks "seen" (aria-pressed), shown by a frame, a tick and the word. */
+.grid { list-style: none; margin: 0.75rem 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr)); gap: 0.75rem; }
+.grid li { min-width: 0; }
+.poster {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  width: 100%;
+  padding: 0.25rem;
+  border: 2px solid transparent;
+  border-radius: 10px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.poster[aria-pressed="true"] { border-color: var(--text); background: var(--pressed); }
+.poster-img { display: block; width: 100%; height: auto; aspect-ratio: 2 / 3; border-radius: 6px; background: var(--pressed); object-fit: cover; }
+.poster-img.none { display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 0.875rem; }
+.poster-name { font-size: 0.875rem; line-height: 1.3; overflow-wrap: anywhere; }
+.year { color: var(--muted); }
+.seen-badge:not(:empty) { position: absolute; top: 0.5rem; left: 0.5rem; padding: 0.1rem 0.5rem; border-radius: 999px; background: var(--text); color: var(--bg); font-size: 0.8rem; font-weight: 700; }
+.seen-badge:not(:empty)::before { content: "\2713\00a0"; }
+li.poster.placeholder { aspect-ratio: 2 / 3; background: var(--pressed); border-radius: 6px; }
+.sticky { position: sticky; bottom: 0; background: var(--bg); padding: 0.5rem 0; border-top: 1px solid var(--border); }
+
+/* The rating card: one poster, your half of the stub, the buttons. */
+.rating-card { display: grid; grid-template-columns: minmax(0, 14rem) minmax(0, 1fr); gap: 1rem 1.5rem; align-items: start; max-width: 44rem; padding: 1rem; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.rating-card.placeholder { min-height: 12rem; color: var(--muted); }
+.rating-card h2 { margin-top: 0; overflow-wrap: anywhere; }
+.poster-img.big { max-width: 14rem; }
+.rate-buttons { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.75rem 0; }
+.rate-buttons .button { flex: 1 1 8rem; }
+.stub-half { position: relative; }
+.rating-card .stub-half { padding: 0.5rem 0.75rem; border: 1px dashed var(--stub-edge); border-radius: 6px; background: var(--stub); }
+@media (max-width: 36rem) {
+  .rating-card { grid-template-columns: minmax(0, 1fr); }
+  .poster-img.big { max-width: 9rem; }
+}
+
+/* The stubs: two halves joined by a perforation; the other half is blank until both have rated. */
+.stubs { list-style: none; margin: 0.75rem 0; padding: 0; display: grid; gap: 0.75rem; max-width: 40rem; }
+.stub { border: 1px solid var(--stub-edge); border-radius: 8px; background: var(--stub); padding: 0.5rem 0.75rem; }
+.stub.placeholder { min-height: 4.5rem; }
+.stub-title { font-weight: 700; overflow-wrap: anywhere; }
+.stub-halves { display: grid; grid-template-columns: 1fr 1fr; margin-top: 0.4rem; }
+.stub-halves .stub-half { display: flex; flex-direction: column; padding: 0.25rem 0.75rem; min-width: 0; }
+.stub-halves .mine { border-right: 2px dashed var(--stub-edge); padding-left: 0; }
+.stub-halves .mine::after, .stub-halves .mine::before { content: ""; position: absolute; right: -7px; width: 12px; height: 6px; background: var(--bg); }
+.stub-halves .mine::before { top: -0.9rem; border-radius: 0 0 6px 6px; border: 1px solid var(--stub-edge); border-top: 0; }
+.stub-halves .mine::after { bottom: -0.9rem; border-radius: 6px 6px 0 0; border: 1px solid var(--stub-edge); border-bottom: 0; }
+.who { font-size: 0.8rem; color: var(--muted); overflow-wrap: anywhere; }
+.what { font-weight: 700; min-height: 1.5em; }
+.sample { margin: 1.25rem 0; }
+.sample-tag { margin-left: 0.5rem; padding: 0 0.4rem; border: 1px solid var(--field-border); border-radius: 4px; font-size: 0.75rem; font-weight: 600; color: var(--muted); }
+.hero { max-width: 44rem; }
+.partner strong { overflow-wrap: anywhere; }
+
+/* About. */
+.about { max-width: 48rem; }
+.tmdb { display: flex; gap: 1rem; align-items: flex-start; margin: 1rem 0; }
+.tmdb-logo { flex: none; width: 83px; height: 60px; }
+.table-wrap { overflow-x: auto; max-width: 100%; }
+.data-table { border-collapse: collapse; font-size: 0.875rem; min-width: 40rem; }
+.data-table caption { text-align: left; font-weight: 700; padding: 0.5rem 0; }
+.data-table th, .data-table td { border-top: 1px solid var(--border); padding: 0.5rem; text-align: left; vertical-align: top; }
+
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
+}

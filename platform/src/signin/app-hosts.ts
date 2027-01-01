@@ -42,6 +42,7 @@ export const DEPLOYED_APP_LABELS: readonly string[] = [
   'migration-diff-narrator',
   'misrepresentation-preflight',
   'modulo-bias-microscope',
+  'movie-recommender',
   'mult-streak',
   'net-units',
   'nobody-said-that',

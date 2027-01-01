@@ -178,3 +178,5 @@ jobs:
           COOKIE_SECRET: ${{ secrets.COOKIE_SECRET }}
           # delivery-canary: encrypts stored shop credentials (owner, 12 Nov); passed via its target.yml envPassthrough.
           DELIVERY_CANARY_KEY: ${{ secrets.DELIVERY_CANARY_KEY }}
+          # movie-recommender: TMDB's API read access token, for its /api function only; passed via its target.yml envPassthrough.
+          TMDB_READ_TOKEN: ${{ secrets.TMDB_READ_TOKEN }}
