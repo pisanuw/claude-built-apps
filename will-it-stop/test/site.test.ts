@@ -45,7 +45,7 @@ describe('the platform layout rules on the built page', () => {
     expect(html).toMatch(/<link rel="stylesheet"[^>]*assets\/index-[^>]+\.css">/);
   });
 
-  it('the book face: two files of one open-licensed font, served from the page\'s own address with the licence, asked for early, and light', () => {
+  it('the book face: two files of one open-licensed font, served from the page\'s own address with the licence, and light', () => {
     // As published in @fontsource/charis-sil 6.0.2 (files/charis-sil-latin-<weight>-normal.woff2), unchanged.
     const FONTS = {
       'charis-sil-latin-400-normal.woff2': 'a43660ec86eff8d630b68ddf19af2a4f49dfad2ba7951aa8be74af43895658ce',
@@ -64,11 +64,17 @@ describe('the platform layout rules on the built page', () => {
     const html = read(path.join(dist, 'index.html'));
     const css = walk(dist).filter((f) => f.endsWith('.css')).map(read).join('\n');
     const faces = [...css.matchAll(/@font-face\s*\{([^}]*)\}/g)].map((m) => m[1]);
-    expect(faces).toHaveLength(2);
-    for (const f of faces) expect(f).toMatch(/font-display:\s*swap/);
-    for (const name of Object.keys(FONTS)) {
-      expect(html).toMatch(new RegExp(`<link rel="preload" href="\\./fonts/${name}" as="font" type="font/woff2" crossorigin`));
-      expect(faces.filter((f) => f.includes(`../fonts/${name}`))).toHaveLength(1);
+    const own = faces.filter((f) => f.includes('.woff2'));
+    expect(own).toHaveLength(2);
+    for (const f of own) expect(f).toMatch(/font-display:\s*swap/);
+    for (const name of Object.keys(FONTS)) expect(own.filter((f) => f.includes(`../fonts/${name}`))).toHaveLength(1);
+    // The regular weight is asked for with the page; the bold one when the stylesheet names it (R196.1-3).
+    expect([...html.matchAll(/<link rel="preload" href="([^"]+)" as="font" type="font\/woff2" crossorigin/g)].map((m) => m[1])).toEqual(['./fonts/charis-sil-latin-400-normal.woff2']);
+    // The other faces are the device's own serifs, scaled to this one; they load nothing.
+    for (const f of faces.filter((x) => !own.includes(x))) {
+      expect(f).toMatch(/src:\s*local\(/);
+      expect(f).not.toMatch(/url\(/);
+      for (const d of ['size-adjust', 'ascent-override', 'descent-override', 'line-gap-override']) expect(f).toContain(`${d}:`);
     }
     expect(read('package.json')).not.toMatch(/fontsource/);
   });

@@ -107,7 +107,7 @@
 
 /* The book face, served with the page so that the lettering and the line breaks are the same on every device: Charis SIL,
    two weights, Latin part, unchanged from @fontsource/charis-sil 6.0.2 (public/fonts/FONTS.txt, with its licence).
-   index.html asks for both files early; the named fallbacks show until they arrive. */
+   index.html asks for the regular one early; the faces after them show until they arrive. */
 @font-face {
   font-family: 'Charis SIL';
   font-style: normal;
@@ -123,11 +123,105 @@
   src: url('/fonts/charis-sil-latin-700-normal.woff2') format('woff2');
 }
 
+/* What shows until the files arrive: the serif a device has (Windows, Apple, Android, Linux), its letters scaled to
+   Charis SIL's average width over the words of the first screen and its line to Charis SIL's, so that the change moves little.
+   Each is used only where the device has that font. Charter, on Apple's devices, is as wide as it is. */
+@font-face {
+  font-family: 'Charis like Cambria';
+  font-weight: 400;
+  src: local('Cambria');
+  size-adjust: 108.5%;
+  ascent-override: 110.3%;
+  descent-override: 40.5%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: 'Charis like Cambria';
+  font-weight: 700;
+  src: local('Cambria Bold'), local('Cambria-Bold');
+  size-adjust: 107.4%;
+  ascent-override: 111.4%;
+  descent-override: 40.9%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: 'Charis like Georgia';
+  font-weight: 400;
+  src: local('Georgia');
+  size-adjust: 100.8%;
+  ascent-override: 118.7%;
+  descent-override: 43.6%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: 'Charis like Georgia';
+  font-weight: 700;
+  src: local('Georgia Bold'), local('Georgia-Bold');
+  size-adjust: 93.7%;
+  ascent-override: 127.7%;
+  descent-override: 46.9%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: 'Charis like Noto Serif';
+  font-weight: 400;
+  src: local('Noto Serif'), local('NotoSerif'), local('Noto Serif Regular'), local('NotoSerif-Regular');
+  size-adjust: 93.3%;
+  ascent-override: 128.2%;
+  descent-override: 47.1%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: 'Charis like Noto Serif';
+  font-weight: 700;
+  src: local('Noto Serif Bold'), local('NotoSerif-Bold');
+  size-adjust: 94.7%;
+  ascent-override: 126.3%;
+  descent-override: 46.4%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: 'Charis like Times';
+  font-weight: 400;
+  src: local('Times New Roman'), local('Liberation Serif');
+  size-adjust: 109.7%;
+  ascent-override: 109.1%;
+  descent-override: 40.1%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: 'Charis like Times';
+  font-weight: 700;
+  src: local('Times New Roman Bold'), local('Liberation Serif Bold');
+  size-adjust: 111.3%;
+  ascent-override: 107.5%;
+  descent-override: 39.5%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: 'Charis like DejaVu Serif';
+  font-weight: 400;
+  src: local('DejaVu Serif');
+  size-adjust: 87.3%;
+  ascent-override: 137.0%;
+  descent-override: 50.3%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: 'Charis like DejaVu Serif';
+  font-weight: 700;
+  src: local('DejaVu Serif Bold');
+  size-adjust: 84.5%;
+  ascent-override: 141.6%;
+  descent-override: 52.0%;
+  line-gap-override: 0%;
+}
+
 body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font: 16px/1.45 'Charis SIL', Charter, Cambria, Georgia, serif;
+  font: 16px/1.45 'Charis SIL', Charter, 'Charis like Cambria', 'Charis like Georgia', 'Charis like Noto Serif', 'Charis like Times', 'Charis like DejaVu Serif', serif;
 }
 
 b,
@@ -799,6 +893,7 @@ main .result .next {
   .table:has(> .stake):has(> .jars > :only-child) {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
+    align-content: start;
     gap: 0.75rem 1.25rem;
   }
   .table:has(> .stake):has(> .jars > :only-child) > * {
@@ -820,6 +915,84 @@ main .result .next {
   }
   .table:has(> .stake):has(> .jars > :only-child) > .first-turn-button {
     justify-self: start;
+  }
+}
+
+/* Two or three jars on a phone: each name and number under its jar, and the stake beside them too. */
+@media (min-width: 22rem) and (max-width: 47.99rem) {
+  .table:has(> .stake):has(> .jars > :nth-child(2)) {
+    display: grid;
+    grid-template-columns: auto auto;
+    justify-content: space-between;
+    align-items: end;
+    gap: 0.5rem;
+  }
+  .table:has(> .stake):has(> .jars > :nth-child(2)) > * {
+    grid-column: 1 / -1;
+    margin: 0;
+  }
+  .table:has(> .stake) > .jars:has(> :nth-child(2)) {
+    grid-column: 1;
+    flex-wrap: nowrap;
+    gap: 0.5rem;
+  }
+  .table:has(> .stake) > .jars:has(> :nth-child(2)) > .jar {
+    flex-direction: column;
+    align-items: center;
+    gap: 0;
+  }
+  .table:has(> .stake) > .jars:has(> :nth-child(2)) .jar-picture {
+    width: 2.5rem;
+  }
+  .table:has(> .stake) > .jars:has(> :nth-child(2)) .jar-label {
+    font-size: 0.875rem;
+    white-space: nowrap;
+  }
+  .table:has(> .stake) > .jars:has(> :nth-child(2)) .jar-value {
+    display: inline;
+    font-size: 1rem;
+  }
+  .table:has(> .jars > :nth-child(2)) > .stake {
+    grid-column: 2;
+    display: grid;
+    grid-template-columns: repeat(3, 2.75rem);
+    justify-self: end;
+    gap: 0.25rem;
+  }
+  .table:has(> .jars > :nth-child(2)) > .stake legend {
+    grid-column: 1 / -1;
+  }
+  .table:has(> .jars > :nth-child(2)) > .stake > .stake-option {
+    width: 2.75rem;
+    height: 2.75rem;
+  }
+  .table:has(> .stake):has(> .jars > :nth-child(2)) > .first-turn-button {
+    justify-self: start;
+  }
+}
+
+/* A phone's first screen: a longer program is set closer, from five sentences on also smaller, and "The house lends
+   you" takes one plain line, so that the program and both calls fit. */
+@media (max-width: 47.99rem) {
+  .play {
+    row-gap: 0.375rem;
+  }
+  .play > .loan {
+    padding: 0;
+    background: none;
+  }
+  .play > .table:has(> .sides) {
+    padding-block: 0.625rem;
+  }
+  .play .program:has(> :nth-child(4)) > li {
+    margin: 0;
+  }
+  .play .program:has(> :nth-child(5)) {
+    font-size: 1rem;
+    line-height: 1.35;
+  }
+  .play .program:has(> :nth-child(6)) {
+    font-size: 0.9375rem;
   }
 }
 
@@ -887,6 +1060,9 @@ main button.first-turn-button {
   .places {
     display: none;
   }
+  .intro {
+    margin-bottom: 0.25rem;
+  }
   .card {
     padding: 0.5rem 0.75rem;
   }
@@ -953,10 +1129,7 @@ main button.first-turn-button {
     padding: 1.25rem;
   }
   .table .jar-picture {
-    width: 5rem;
-  }
-  .table .jar-value {
-    font-size: 2rem;
+    width: 4rem;
   }
   /* Three of them stand closer, their numbers below. */
   .table .jars:has(> :nth-child(3)) {
@@ -982,9 +1155,11 @@ main button.first-turn-button {
   .table .jars {
     gap: 1rem 1.5rem;
   }
-  .table .jar-picture,
-  .table .jars:has(> :nth-child(3)) .jar-picture {
+  .table .jar-picture {
     width: 6.5rem;
+  }
+  .table .jar-value {
+    font-size: 2rem;
   }
   .table .jars:has(> :nth-child(3)) .jar-picture {
     width: 5.5rem;
@@ -1538,7 +1713,13 @@ main button.delete-confirm {
   text-align: left;
   padding: 0.375rem 0.75rem 0.375rem 0;
   border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+/* A long address or name breaks; a date and a heading do not. The table scrolls in its own box. */
+.admin-people td:nth-child(-n + 2) {
+  min-width: 9rem;
   overflow-wrap: anywhere;
+  white-space: normal;
 }
 .admin-people th {
   color: var(--muted);
