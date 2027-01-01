@@ -23,3 +23,9 @@ it('no sentence says a deletion reaches every HintWise app without naming the fi
   expect(claimed).toEqual(expect.arrayContaining(['src/lib/account.ts', ...PLACES]));
   for (const f of PLACES) expect(flat(f), f).toContain('It does not reach those five: if you used any of them, delete what you made there, or email support@hintwise.org.');
 });
+
+/** The sign-in is kept when another app on the same sign-in service still uses it (`data-deleted`), so each place says that case too. */
+it('says the sign-in goes unless another app on the same sign-in still uses it', () => {
+  const sentence = 'deletes your data in every HintWise app but UpvoteMe, PasteMD, YPai, Chess TD and MeetMe, and your sign-in unless another app on the same sign-in still uses it (it tells you).';
+  for (const f of PLACES) expect(flat(f), f).toContain(sentence);
+});
