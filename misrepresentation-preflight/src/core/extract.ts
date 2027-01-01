@@ -1,6 +1,6 @@
 import { classify } from './classify';
 import { findRiskyClaims } from './claims';
-import { decodeEntities, inOneTag, jsonLd, labelText, readPage, sentences } from './html';
+import { decodeEntities, inOneTag, jsonLd, labelReader, readPage, sentences } from './html';
 import { findAddresses, findEmails, findNames, findPhones } from './identity';
 import { readProducts } from './products';
 import type { PageFacts, Platform } from './types';
@@ -43,6 +43,7 @@ export function detectPlatform(html: string): Platform | undefined {
 export function extractFacts(page: string, url: string, status: number): PageFacts {
   const doc = readPage(page);
   const ld = jsonLd(doc.root);
+  const labelText = labelReader();
   const said = sentences(doc.lines);
   const links: PageFacts['links'] = [];
   const seen = new Set<string>();
@@ -55,7 +56,7 @@ export function extractFacts(page: string, url: string, status: number): PageFac
     links.push({ url: clean, text: decodeEntities(labelText(a)).replace(/\s+/g, ' ').trim().slice(0, 80) });
     if (links.length >= MAX_LINKS) break;
   }
-  const products = readProducts(doc.root, ld);
+  const products = readProducts(doc.root, ld, labelText);
   const kind = classify(url, doc.title);
   return {
     url,
@@ -64,7 +65,7 @@ export function extractFacts(page: string, url: string, status: number): PageFac
     title: doc.title,
     links,
     emails: findEmails(doc.root, doc.lines),
-    phones: findPhones(doc.root, doc.lines),
+    phones: findPhones(doc.root, doc.lines, labelText),
     names: findNames(doc.root, doc.footerLines, doc.lines, ld),
     addresses: findAddresses(doc.root, doc.lines, ld),
     shipping: findShipping(said),

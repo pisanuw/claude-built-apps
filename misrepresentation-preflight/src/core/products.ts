@@ -1,5 +1,5 @@
 import type { HTMLElement, Node } from 'node-html-parser';
-import { decodeEntities, firstInside, hasType, labelText, meta } from './html';
+import { decodeEntities, firstInside, hasType, labelReader, meta, type LabelReader } from './html';
 import type { Availability, Offer } from './types';
 
 /**
@@ -78,7 +78,7 @@ export interface ProductRead {
   productSchemaCount: number;
 }
 
-export function readProducts(root: HTMLElement, ld: Array<Record<string, unknown>>): ProductRead {
+export function readProducts(root: HTMLElement, ld: Array<Record<string, unknown>>, labelText = labelReader()): ProductRead {
   const offers: Offer[] = [];
   const structuredPrices: number[] = [];
   const products = ld.filter((n) => hasType(n, 'Product', 'ProductGroup'));
@@ -128,7 +128,7 @@ export function readProducts(root: HTMLElement, ld: Array<Record<string, unknown
     });
   }
 
-  const visible = visibleOffer(root);
+  const visible = visibleOffer(root, labelText);
   if (visible) offers.push(visible);
   return { offers, structuredPrices, productSchemaCount: products.length + micro.length };
 }
@@ -156,7 +156,7 @@ function saleAmounts(root: HTMLElement): HTMLElement[] {
 }
 
 /** What a shopper sees: the first price on the page and the cart button's wording. */
-function visibleOffer(root: HTMLElement): Offer | null {
+function visibleOffer(root: HTMLElement, labelText: LabelReader): Offer | null {
   let price: { amount: number; currency?: string } | null = null;
   // One element can match several selectors: its text is read once.
   const noPrice = new Set<HTMLElement>();

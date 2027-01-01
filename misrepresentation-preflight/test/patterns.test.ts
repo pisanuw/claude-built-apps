@@ -1,8 +1,8 @@
 import { TextNode } from 'node-html-parser';
 import { describe, expect, it, vi } from 'vitest';
 import { blockedReason, extractFacts } from '../src/core/extract';
-import { firstInside, inOneTag, labelText, readPage } from '../src/core/html';
-import { addressesIn, cleanEmail, findAddresses, findEmails, findNames, nameFromCopyright } from '../src/core/identity';
+import { firstInside, inOneTag, labelReader, readPage } from '../src/core/html';
+import { addressesIn, cleanEmail, findAddresses, findEmails, findNames, findPhones, nameFromCopyright } from '../src/core/identity';
 import { readProducts } from '../src/core/products';
 import { cleanUrl } from '../src/core/urls';
 
@@ -38,11 +38,43 @@ describe('what the readers find', () => {
 
   it('the text of a label, or its start when it is longer than a label can be', () => {
     const { root } = readPage('<a>One &amp; two<br><b>three</b><script>4 &amp; 5</script></a><button>' + 'word '.repeat(20_000) + '</button>');
+    const labelText = labelReader();
     const [a] = root.querySelectorAll('a');
     expect(labelText(a)).toBe('One & two\nthree4 &amp; 5');
     expect(labelText(a)).toBe(a.text);
     const [button] = root.querySelectorAll('button');
     expect(labelText(button)).toBe(button.text.slice(0, 50_000));
+  });
+
+  it('labels up to 50,000 characters, and less of each once millions of a page are read', () => {
+    const { root } = readPage(`<b>${' '.repeat(60_000)}</b><i>${' '.repeat(6_000)}</i><u>${'<s></s>'.repeat(50_000)}</u>`);
+    const [b, i, u] = ['b', 'i', 'u'].map((tag) => root.querySelectorAll(tag)[0]);
+    const labelText = labelReader();
+    const reads: Record<number, number> = {};
+    for (let n = 0; n < 5_200; n++) {
+      const { length } = labelText(b);
+      reads[length] = (reads[length] ?? 0) + 1;
+    }
+    // 100 reads of 50,000 and the two nodes, then 25 million at 5,000 and the two nodes.
+    expect(reads).toEqual({ 50_000: 100, 5_000: 4_998, 500: 102 });
+    expect(labelText(i)).toHaveLength(500);
+    // Another page starts again, and elements with no text in them count as well.
+    const other = labelReader();
+    expect(other(i)).toHaveLength(6_000);
+    for (let n = 0; n < 100; n++) expect(other(u)).toBe('');
+    expect(other(i)).toHaveLength(5_000);
+  });
+
+  it('one budget for all the labels of a page', () => {
+    // The number in the link stands after 6,000 spaces: with the budget spent, the link's address is shown.
+    const phone = `<a href="tel:+18285550147">${' '.repeat(6_000)}(828) 555-0147</a>`;
+    const long = ' '.repeat(50_000);
+    const shown = (before: string) => extractFacts(`<p>Shop</p>${before}${phone}`, 'https://shop.com/', 200).phones[0].text;
+    expect(shown('')).toBe('(828) 555-0147');
+    expect(shown('<button>'.repeat(90) + long + '</button>'.repeat(90))).toBe('(828) 555-0147');
+    expect(shown('<button>'.repeat(110) + long + '</button>'.repeat(110))).toBe('+18285550147');
+    expect(shown('<b class="price">'.repeat(110) + long + '</b>'.repeat(110))).toBe('+18285550147');
+    expect(shown(Array.from({ length: 110 }, (_, n) => `<a href="/${n}">`).join('') + long + '</a>'.repeat(110))).toBe('+18285550147');
   });
 
   it('every offer of a product and its variants, in page order, however many there are', () => {
@@ -222,6 +254,21 @@ describe('time in proportion to the page', () => {
   it('a sale price', () => {
     const make = (n: number) => readPage('<ins>'.repeat(n) + '<b class="woocommerce-Price-amount">x</b>'.repeat(300) + '</ins>'.repeat(n)).root;
     expect(growth(make, (root) => readProducts(root, []), 150)).toBeLessThan(2);
+  }, 60_000);
+
+  // Many labels on one page: the budget of label text holds for all of them.
+  const labels = (open: string, close: string, text: string) => (n: number) => readPage((open.repeat(n) + text.repeat((n * 125) / text.length) + close.repeat(n)).repeat(4)).root;
+
+  it('phone links', () => {
+    expect(growth(labels('<a href="tel:1">', '</a>', '12-34 word'), (root) => findPhones(root, []), 100)).toBeLessThan(2);
+  }, 60_000);
+
+  it('prices', () => {
+    expect(growth(labels('<b class="price">', '</b>', 'no 1 '), (root) => readProducts(root, []), 100)).toBeLessThan(2);
+  }, 60_000);
+
+  it('buttons', () => {
+    expect(growth(labels('<button>', '</button>', '&amp;'), (root) => readProducts(root, []), 100)).toBeLessThan(2);
   }, 60_000);
 
   it('product data with variants', () => {

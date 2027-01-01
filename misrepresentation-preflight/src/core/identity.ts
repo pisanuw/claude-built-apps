@@ -1,5 +1,5 @@
 import type { HTMLElement } from 'node-html-parser';
-import { clip, decodeEntities, hasType, labelText, meta } from './html';
+import { clip, decodeEntities, hasType, labelReader, meta } from './html';
 import type { PageFacts } from './types';
 
 /**
@@ -75,7 +75,7 @@ export function phoneKey(raw: string): string | null {
 const PHONE = /(?:\+\d{1,3}[\s.-]?)?(?:\(\d{1,4}\)[\s.-]?)?\d{2,4}(?:[\s.-]\d{2,4}){1,3}/g;
 const PHONE_WORD = /\b(phone|tel|telephone|call|text us|whats\s?app|mobile|hotline|fax)\b|☎|📞/i;
 
-export function findPhones(root: HTMLElement, lines: string[]): Array<{ digits: string; text: string }> {
+export function findPhones(root: HTMLElement, lines: string[], labelText = labelReader()): Array<{ digits: string; text: string }> {
   const out = new Map<string, string>();
   for (const a of root.querySelectorAll('a[href^="tel:"]')) {
     const href = a.getAttribute('href') ?? '';
