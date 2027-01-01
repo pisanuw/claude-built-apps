@@ -59,7 +59,10 @@ describe('index.html', () => {
   });
 
   it('loads nothing from another host', () => {
-    expect(html).not.toMatch(/(?:src|href)="(?:https?:)?\/\//);
+    // The canonical link (the link preview) names this app's own address and loads nothing; no other tag may hold one.
+    const canonical = '<link rel="canonical" href="https://sorting-network-golf.hintwise.org/" />';
+    expect(html.split(canonical)).toHaveLength(2);
+    expect(html.replace(canonical, '')).not.toMatch(/(?:src|href)="(?:https?:)?\/\//);
   });
 });
 
