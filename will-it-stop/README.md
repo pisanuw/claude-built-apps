@@ -154,3 +154,8 @@ fixed seed; `node scripts/gen-bank.mjs --lock` adds a release's new ids to
 `src/data/bank.lock.json`, which a test holds every released id to.
 The database tests need nothing; the race tests run when `WIS_PG_URL` points
 at a throwaway Postgres (see `test/schema-race.test.ts`).
+
+The lettering is Charis SIL (SIL International, SIL Open Font License 1.1), two
+weights served from `public/fonts/`, with the licence and the source in
+`FONTS.txt` beside them. `node scripts/make-social.mjs` draws the link preview,
+`public/social.png`, from `scripts/social.html`.
