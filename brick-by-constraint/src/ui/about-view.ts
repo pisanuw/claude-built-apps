@@ -53,7 +53,7 @@ export const ABOUT: readonly { heading: string; paragraphs: readonly string[] }[
     heading: 'How to delete',
     paragraphs: [
       'On My models, "Export my data" downloads everything your account keeps, and "Delete all my data" removes your saved models, their links and the record of your visits. Your account stays.',
-      '"Delete my account", in the sign-in panel, removes what every HintWise app keeps for you, and your sign-in unless another app on the same sign-in still uses it (it tells you).',
+      '"Delete my account", in the sign-in panel, removes your data in every HintWise app but UpvoteMe, PasteMD, YPai, Chess TD and MeetMe, and your sign-in unless another app on the same sign-in still uses it (it tells you). It does not reach those five: if you used any of them, delete what you made there, or email support@hintwise.org.',
     ],
   },
 ];
