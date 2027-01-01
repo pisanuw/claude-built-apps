@@ -163,6 +163,25 @@ export function sf(g: G, f: Face, y: number): void {
   font(g, f[0], (y & 2 ? 'italic ' : '') + (y & 1 ? 600 : 400), f[1]);
 }
 
+/** A text cut into words, each with the one whitespace character after it: the sketch's `split(/(?<=\s)/)`. */
+export const words = (s: string): string[] => s.match(/\S*\s|\S+$/g) ?? [];
+
+/**
+ * The largest n in 1..len for which `fits(n)` holds, or 1 when none does: the sketch's count down from len, found by
+ * halving instead, since a longer prefix is never narrower. The sketch's way measured every prefix of a word longer
+ * than a line, which made each keystroke slow for a long word with no space (R1.1-2).
+ */
+export function longestFit(len: number, fits: (n: number) => boolean): number {
+  let lo = 1,
+    hi = len;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (fits(mid)) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo;
+}
+
 export function wrap(g: G, t: string, max: number, f: Face, rich?: boolean): Line[] {
   const out: Run[][] = [];
   let y = 0;
@@ -187,12 +206,13 @@ export function wrap(g: G, t: string, max: number, f: Face, rich?: boolean): Lin
         continue;
       }
       if (!seg) continue;
-      for (let wd of seg.split(/(?<=\s)/)) {
+      // The sketch splits with a lookbehind, /(?<=\s)/; this match gives the same words (each with the one space after
+      // it) and also parses on browsers without lookbehind (R1.1-6).
+      for (let wd of words(seg)) {
         if (w + mw(wd.trimEnd(), y) > max && w) push();
         while (mw(wd.trimEnd(), y) > max) {
           const gr = [...wd];
-          let n = gr.length;
-          while (n > 1 && mw(gr.slice(0, n).join(''), y) > max) n--;
+          const n = longestFit(gr.length, (k) => mw(gr.slice(0, k).join(''), y) <= max);
           L.push([gr.slice(0, n).join(''), y]);
           push();
           wd = gr.slice(n).join('');

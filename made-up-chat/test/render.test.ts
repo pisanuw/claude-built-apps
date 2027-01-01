@@ -2,7 +2,7 @@
 // (AC-7). The pixels themselves are compared with the sketch in Playwright (AC-1).
 import { beforeAll, describe, expect, it } from 'vitest';
 import { applyExample, defaultChat, type Chat, type Kind, type Message } from '../src/chat';
-import { CS, SF, clamp, cut, font, isApple, wrap, type G } from '../src/render/common';
+import { CS, SF, clamp, cut, font, isApple, longestFit, words, wrap, type G } from '../src/render/common';
 import { layCode } from '../src/render/code';
 import { D, doodles, place } from '../src/render/doodles';
 import { drawPicture, MAX_H_2X, MAX_H_3X, MAX_PIXELS, plan, pixelSize } from '../src/render/picture';
@@ -51,6 +51,37 @@ describe('the shared helpers', () => {
     const L = wrap(a, 'aaaa bbbb cccc\n\nz' + 'x'.repeat(30), 100, [17, CS]);
     expect(L.map((l) => l.runs.map((r) => r[0]).join(''))).toEqual(['aaaa bbbb', 'cccc', '', 'zxxxxxxxxxx', 'xxxxxxxxxxx', 'xxxxxxxxx']);
     expect(L[0].w).toBe(9 * 8.5);
+  });
+
+  it('R1.1-6: cuts words as the sketch\'s lookbehind split does', () => {
+    const chars = ['a', 'b', ' ', '\t', '\u00a0', '\u2003', 'é', '😀', '\n'];
+    let seed = 11;
+    const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    for (let i = 0; i < 20000; i++) {
+      let t = '';
+      for (let j = 0, n = 1 + Math.floor(rand() * 8); j < n; j++) t += chars[Math.floor(rand() * chars.length)];
+      expect(words(t), JSON.stringify(t)).toEqual(t.split(new RegExp('(?<=\\s)')));
+    }
+  });
+
+  it('R1.1-2: finds the same cut as the sketch\'s count-down, by halving', () => {
+    const countDown = (len: number, fits: (n: number) => boolean) => {
+      let n = len;
+      while (n > 1 && !fits(n)) n--;
+      return n;
+    };
+    for (let len = 1; len < 60; len++) for (let cap = 0; cap <= len + 1; cap++) expect(longestFit(len, (n) => n <= cap)).toBe(countDown(len, (n) => n <= cap));
+  });
+
+  it('R1.1-2: a 2,000-character word takes a few thousand measurements, not hundreds of thousands, and wraps as before', () => {
+    const a = g();
+    let calls = 0;
+    const measure = a.fake.measureText.bind(a.fake);
+    a.fake.measureText = (t: string) => (calls++, measure(t));
+    const L = wrap(a, 'x'.repeat(2000), 280, [17, CS]);
+    expect(calls).toBeLessThan(6000);
+    // 280 wide at 8.5 a character holds 32; 2000 = 62 lines of 32 and one of 16.
+    expect(L.map((l) => l.runs[0][0].length)).toEqual([...Array(62).fill(32), 16]);
   });
 
   it('draws **bold** and *italic* as runs of their own, only where asked (AC-7)', () => {
