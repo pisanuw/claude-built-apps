@@ -78,7 +78,7 @@ estimated impact.
 ```bash
 npm install
 npm run dev        # local dev server
-npm run test       # vitest (102 tests)
+npm run test       # vitest (114 tests)
 npm run coverage   # enforces ≥85% on src/core (currently 100% statements)
 npm run lint
 npm run typecheck

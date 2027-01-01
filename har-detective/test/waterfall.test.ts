@@ -9,6 +9,13 @@ describe('tickStep', () => {
     expect(tickStep(6000)).toBe(1000);
     expect(tickStep(600000)).toBe(120000);
   });
+
+  it('grows with the session, so that one entry with a wrong clock does not ask for millions of gridlines', () => {
+    const years = Date.UTC(2027, 0, 1);
+    expect(years / tickStep(years)).toBeLessThanOrEqual(8);
+    const svg = waterfallSvg(makeEntries([{ url: 'https://a.test/1970', start: 0 }, { url: 'https://a.test/2027', start: years }]));
+    expect(svg.match(/class="wf-grid"/g)!.length).toBeLessThanOrEqual(9);
+  });
 });
 
 describe('waterfallSvg', () => {
@@ -83,6 +90,14 @@ describe('waterfallSvg', () => {
     expect(groups).toHaveLength(1);
     for (const part of ['class="wf-hl"', '>/b 500</text>', 'class="p-wait"']) expect(groups![0]).toContain(part);
     expect(waterfallSvg(entries)).not.toContain('wf-marked');
+  });
+
+  it('leaves out every second time on a narrow drawing, where two would touch, and keeps every line', () => {
+    const entries = makeEntries([{ url: 'https://a.test/a', start: 0, time: 5680 }]);
+    const times = (width: number): string[] => [...waterfallSvg(entries, { labelWidth: 0, width }).matchAll(/class="wf-tick"[^>]*>([^<]+)</g)].map((m) => m[1]);
+    expect(times(692)).toEqual(['0 ms', '1.00 s', '2.00 s', '3.00 s', '4.00 s', '5.00 s']);
+    expect(times(286)).toEqual(['0 ms', '2.00 s', '4.00 s']);
+    expect(waterfallSvg(entries, { labelWidth: 0, width: 286 }).match(/class="wf-grid"/g)).toHaveLength(6);
   });
 
   it('caps rows and reports the omission count', () => {

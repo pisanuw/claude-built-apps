@@ -11,6 +11,7 @@ import { detectSlowRequests } from '../src/core/detect/slowRequests';
 import { detectDuplicates } from '../src/core/detect/duplicates';
 import { detectProtocolOverhead } from '../src/core/detect/protocol';
 import { pathTemplate } from '../src/core/detect/shared';
+import { analyze } from '../src/core/analyze';
 
 describe('pathTemplate', () => {
   it('collapses numeric, uuid, and hash-like segments', () => {
@@ -286,5 +287,14 @@ describe('detectProtocolOverhead', () => {
       [0, 1, 2, 3].map((i) => ({ url: `https://b.test/${i}`, httpVersion: 'http/1.1', phases: { connect: i === 0 ? 40 : 0, dns: 0 } })),
     );
     expect(detectProtocolOverhead(reused)).toHaveLength(0);
+  });
+});
+
+describe('a very long session', () => {
+  it('runs every rule on 150,000 requests (the longest time of a group was spread into one call, which failed)', () => {
+    const entries = makeEntries(Array.from({ length: 150_000 }, (_, i) => ({ url: `https://a.test/api/items/${i}`, start: i * 60 })));
+    const { findings } = analyze(entries);
+    expect(findings.map((f) => f.detector)).toEqual(expect.arrayContaining(['repeated-calls', 'sequential-chain']));
+    expect(findings.find((f) => f.detector === 'sequential-chain')!.entries).toHaveLength(150_000);
   });
 });

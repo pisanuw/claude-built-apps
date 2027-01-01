@@ -73,16 +73,19 @@ export function initApp(root: HTMLElement): void {
           <p class="intro">A HAR file is your browser’s own record of every request a page made. Drop one here and get
           a waterfall plus a ranked, plain-English performance report.</p>
           <div class="dropzone" id="dropzone" role="button" tabindex="0">
-            <p><strong>Drop a .har file here</strong> or click to choose one</p>
+            <p><span class="short">Choose a .har file</span> <span class="full"><strong>Drop a .har file here</strong> or click to choose one</span></p>
             <p class="hint">To get one: DevTools&nbsp;→ Network&nbsp;→ right-click&nbsp;→ “Save&nbsp;all&nbsp;as&nbsp;HAR”</p>
           </div>
-          <p class="note" id="reading" role="status"></p>
-          <div id="error" role="alert"></div>
+          <div class="said">
+            <p class="note" id="reading" role="status"></p>
+            <div id="error" role="alert"></div>
+          </div>
           <div class="actions">
             <button class="primary" id="sample-btn">Try the sample session</button>
-            <span class="note">A synthetic e-commerce session that trips every detector.</span>
+            <span class="note" data-sample>A synthetic e-commerce session that trips every detector.</span>
           </div>
           <input type="file" id="file-input" accept=".har,application/json" hidden />
+          <p class="how">To get a HAR file, on a computer: DevTools&nbsp;→ Network&nbsp;→ right-click&nbsp;→ “Save&nbsp;all&nbsp;as&nbsp;HAR”</p>
           <p class="privacy">Fully client-side: the HAR file is parsed in your browser and never uploaded anywhere.
           Every finding comes from deterministic rules, so the same file always yields the same report.</p>
         </div>
@@ -124,6 +127,8 @@ export function initApp(root: HTMLElement): void {
     fileInput.value = '';
   });
   el<HTMLButtonElement>('#sample-btn').addEventListener('click', () => {
+    latest++;
+    el<HTMLElement>('#reading').textContent = '';
     loadText(sampleHarText(), 'sample-session.har');
   });
 
@@ -171,7 +176,7 @@ function renderPreview(): void {
       <div aria-hidden="true">${svg}</div>
       <div class="preview-note">
         <p>${esc(f.title.replace(entries[f.entries[0]].origin, ''))}</p>
-        <p class="note">Finding ${rank + 1} of ${findings.length}, ${impactText(f)}</p>
+        <p class="note"><span class="count">Finding ${rank + 1} of ${findings.length},</span> ${impactText(f)}</p>
       </div>
     </div>
     <p class="preview-fix"><strong>Fix:</strong> ${rich(f.remediation)}</p>`;
@@ -179,7 +184,39 @@ function renderPreview(): void {
   const note = box.querySelector<HTMLElement>('.preview-note')!;
   note.style.top = `${AXIS_HEIGHT + f.entries[0] * rowHeight}px`;
   note.style.height = `${f.entries.length * rowHeight}px`;
+  fitNote();
+  noteSize?.disconnect();
+  for (const p of note.children) noteSize?.observe(p);
 }
+
+/**
+ * The note lies on the marker while it clears the marked bars and the marker's edges. With a wide system font, or
+ * the reader's own text size or spacing, it may not: then it is said shorter, and if that does not fit either, it
+ * goes above the chart on a marker of its own.
+ */
+function fitNote(): void {
+  const note = el<HTMLElement>('.preview-note');
+  // Measured with the note on the marker: above the chart it moves the bars down.
+  note.classList.remove('short', 'apart');
+  const bars = [...document.querySelectorAll('#preview .wf-marked g rect')].map((r) => r.getBoundingClientRect());
+  const fits = (): boolean => {
+    const band = note.getBoundingClientRect();
+    return [...note.children].every((p) => {
+      const t = p.getBoundingClientRect();
+      return (
+        t.top >= band.top - 1 &&
+        t.bottom <= band.bottom + 1 &&
+        bars.every((b) => t.right + 4 < b.left || t.left > b.right || t.bottom <= b.top || t.top >= b.bottom)
+      );
+    });
+  };
+  if (fits()) return;
+  note.classList.add('short');
+  if (!fits()) note.classList.replace('short', 'apart');
+}
+
+/** Sees the reader change the text's size or spacing after the page is drawn. */
+const noteSize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(fitNote);
 
 /** What fixing a finding could save, as the rules estimate it. */
 function impactText(f: Finding): string {
@@ -189,18 +226,42 @@ function impactText(f: Finding): string {
   return parts.length > 0 ? `${parts.join(' · ')} avoidable` : '';
 }
 
+/** Counts the files opened, so that a slow one cannot replace, or speak over, one chosen after it. */
+let latest = 0;
+
 async function loadFile(file: File): Promise<void> {
+  const mine = ++latest;
   const reading = el<HTMLElement>('#reading');
   // A large file takes a moment; the line says which one and how large.
   reading.textContent = `Reading ${file.name} (${formatBytes(file.size)})…`;
+  let text: string | null = null;
   try {
-    loadText(await file.text(), file.name);
+    text = await file.text();
   } catch {
-    // A folder, or a file moved or locked since it was chosen: the browser cannot read it at all.
-    showError(file.name, 'The browser could not open it. Choose the .har file itself, not a folder.');
-  } finally {
-    reading.textContent = '';
+    // A folder, a file moved or locked since it was chosen, or one too large for the browser to hold as text.
   }
+  if (mine !== latest) return;
+  reading.textContent = '';
+  if (text !== null) return loadText(text, file.name);
+  showError(
+    file.name,
+    file.size > LARGE_FILE
+      ? `The browser could not open it. At ${formatBytes(file.size)} it may be too large: record a shorter session.`
+      : 'The browser could not open it. Choose the .har file itself, not a folder.',
+  );
+}
+
+/** From here a file that fails may simply be too large (a browser's own limit for one text is about 512 MB). */
+const LARGE_FILE = 200 * 1024 * 1024;
+/** And so may a session of this many requests. */
+const LARGE_SESSION = 50_000;
+
+/** What to say when reading fails for a reason of ours, not of the file's. */
+function unexpected(text: string): string {
+  const count = state.parsed?.entries.length ?? 0;
+  if (count < LARGE_SESSION && text.length < LARGE_FILE) return 'Unexpected error while reading this file.';
+  const size = count > 0 ? `${count} requests (${formatBytes(text.length)})` : formatBytes(text.length);
+  return `This session may be too large for the page: ${size}. Record a shorter one and try again.`;
 }
 
 /** The page's length changes with a report or an error: on a phone the new thing could end up off the screen. */
@@ -216,7 +277,6 @@ function showError(name: string, message: string): void {
   el<HTMLDivElement>('#results').innerHTML = '';
   const app = el<HTMLElement>('#app');
   app.classList.remove('has-report');
-  app.classList.add('has-error');
   renderPreview();
   el<HTMLDivElement>('#error').innerHTML =
     `<div class="error"><p><strong>${esc(name)} was not read.</strong></p><p>${esc(message)}</p></div>`;
@@ -225,7 +285,7 @@ function showError(name: string, message: string): void {
 
 function loadText(text: string, name: string): void {
   el<HTMLDivElement>('#error').innerHTML = '';
-  el<HTMLElement>('#app').classList.remove('has-error');
+  state.parsed = null;
   try {
     state.parsed = parseHar(text);
     state.analysis = analyze(state.parsed.entries);
@@ -236,7 +296,7 @@ function loadText(text: string, name: string): void {
     renderResults();
     bringIntoView(el('.report-title'));
   } catch (err) {
-    showError(name, err instanceof HarParseError ? err.message : 'Unexpected error while reading this file.');
+    showError(name, err instanceof HarParseError ? err.message : unexpected(text));
   }
 }
 

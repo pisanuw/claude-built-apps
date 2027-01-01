@@ -55,13 +55,16 @@ function esc(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
-/** Pick a round tick step so the axis shows 4-8 gridlines. */
+/** Pick a round tick step so the axis shows at most 8 gridlines, however long the session. */
 export function tickStep(totalMs: number): number {
   const steps = [10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 30000, 60000];
   for (const s of steps) {
     if (totalMs / s <= 8) return s;
   }
-  return 120000;
+  // One entry with a wrong clock can make a session years long: the step grows with it.
+  let step = 120000;
+  while (totalMs / step > 8) step *= 2;
+  return step;
 }
 
 export function waterfallSvg(entries: Entry[], opts: WaterfallOptions = {}): string {
@@ -90,12 +93,14 @@ export function waterfallSvg(entries: Entry[], opts: WaterfallOptions = {}): str
 
   // Time axis with gridlines.
   const step = tickStep(totalMs);
+  // On a narrow drawing every second (or third) line has its time, so that two times never touch.
+  const room = Math.ceil(((formatMs(totalMs).length + 2) * 7.2) / ((step / totalMs) * chartWidth));
   for (let t = 0; t <= totalMs; t += step) {
     const px = x(t);
     parts.push(`<line x1="${px.toFixed(1)}" y1="${AXIS_HEIGHT}" x2="${px.toFixed(1)}" y2="${height}" class="wf-grid" stroke-width="1"/>`);
     // Without the names' column the first time would be cut at the left edge.
     const anchor = px < 20 ? 'start' : px > width - 20 ? 'end' : 'middle';
-    parts.push(`<text x="${px.toFixed(1)}" y="14" class="wf-tick" text-anchor="${anchor}">${formatMs(t)}</text>`);
+    if (Math.round(t / step) % room === 0) parts.push(`<text x="${px.toFixed(1)}" y="14" class="wf-tick" text-anchor="${anchor}">${formatMs(t)}</text>`);
   }
 
   visible.forEach((e, row) => {

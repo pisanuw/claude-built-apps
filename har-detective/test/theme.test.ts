@@ -273,6 +273,19 @@ describe('the switch in the header', () => {
     }
   });
 
+  it('gives each request type, and each phase, a colour no other of its key has', () => {
+    const colour = (cls: string): string => rules(`.${cls}`).match(/fill:\s*var\((--c-[a-z]+)\)/)![1];
+    const types = ['document', 'script', 'stylesheet', 'image', 'font', 'xhr', 'media', 'other'].map((t) => colour(`t-${t}`));
+    const phases = ['blocked', 'dns', 'connect', 'send', 'wait', 'receive'].map((p) => colour(`p-${p}`));
+    expect(new Set(types).size).toBe(types.length);
+    expect(new Set(phases).size).toBe(phases.length);
+  });
+
+  it('lets a long figure wrap at its unit instead of leaving its cell', () => {
+    expect(rules('.stat .value')).toMatch(/overflow-wrap:\s*break-word/);
+    expect(rules('.stat .value')).not.toMatch(/nowrap/);
+  });
+
   it('highlights a finding\'s rows with the token, and keeps the waterfall a named region in the tab order', () => {
     root().querySelector<HTMLButtonElement>('button[data-highlight="0"]')!.click();
     expect(root().querySelector('#waterfall svg .wf-hl')).not.toBeNull();

@@ -10,6 +10,9 @@ const app = (): HTMLElement => document.getElementById('app')!;
 const text = (sel: string): string => app().querySelector(sel)!.textContent!.replace(/\s+/g, ' ').trim();
 const { entries } = parseHar(sampleHarText());
 const { findings } = analyze(entries);
+const css = readFileSync('src/ui/styles.css', 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+const rulesIn = (selector: string): string =>
+  [...css.matchAll(/([^{}@]+)\{([^{}]*)\}/g)].filter(([, s]) => s.split(',').some((x) => x.trim() === selector)).map((m) => m[2]).join(';');
 
 beforeEach(() => {
   document.body.innerHTML = '<div id="app"></div>';
@@ -99,6 +102,55 @@ describe('the drop box by keyboard', () => {
   });
 });
 
+describe('the note on the marker', () => {
+  /** jsdom measures nothing, so the test gives the sizes: the marker, one bar on it, and the note's two lines. */
+  const sized = (note: (short: boolean) => number): string => {
+    const real = Element.prototype.getBoundingClientRect;
+    const box = (left: number, top: number, right: number, bottom: number): DOMRect => ({ left, top, right, bottom }) as DOMRect;
+    Element.prototype.getBoundingClientRect = function (this: Element) {
+      const at = this.closest('.preview-note');
+      if (this === at) return box(0, 100, 180, 172);
+      if (at) return box(12, 110, note(at.classList.contains('short')), 160);
+      // The chart moves down when the note is above it, so a bar measured then is in the wrong place.
+      if (this.closest('.wf-marked')) return app().querySelector('.preview-note.apart') ? box(200, 400, 220, 406) : box(200, 120, 220, 126);
+      return real.call(this);
+    };
+    try {
+      window.innerWidth += 1;
+      window.dispatchEvent(new Event('resize'));
+      return app().querySelector('.preview-note')!.className;
+    } finally {
+      Element.prototype.getBoundingClientRect = real;
+    }
+  };
+
+  it('stays whole while it clears the bars, is said shorter when it does not, and goes above the chart after that', () => {
+    expect(sized(() => 190)).toBe('preview-note');
+    expect(sized((short) => (short ? 190 : 210))).toBe('preview-note short');
+    expect(sized(() => 210)).toBe('preview-note apart');
+    expect(rulesIn('.preview-note.short .count')).toMatch(/display:\s*none/);
+    expect(rulesIn('.preview-note.apart')).toMatch(/position:\s*static/);
+  });
+});
+
+describe('the first screen of a phone', () => {
+  it('has the two ways in before the sample in the page, so the keyboard meets them in the order they are seen', () => {
+    const all = [...app().querySelectorAll('#dropzone, #sample-btn, #preview')].map((n) => n.id);
+    expect(all).toEqual(['dropzone', 'sample-btn', 'preview']);
+    expect(app().querySelectorAll('#preview :is(a, button, input, [tabindex])')).toHaveLength(0);
+    // What CSS moves below the sample is never focused.
+    expect(app().querySelectorAll(':is(.intro, .how, .privacy, .said) :is(a, button, input, [tabindex])')).toHaveLength(0);
+  });
+
+  it('gives the sample a later place than the ways in, which keep theirs', () => {
+    const narrow = css.slice(css.indexOf('@media (max-width: 860px)'), css.indexOf('@media (max-width: 640px)'));
+    expect(narrow).toMatch(/\.preview \{\s*order: 2;/);
+    expect(narrow).toMatch(/\.intro,\s*\.how,\s*\.privacy \{\s*order: 3;/);
+    expect(css).not.toMatch(/(?:\.dropzone|\.actions|#sample-btn)[^{}]*\{[^}]*\border:\s*-?\d/);
+    expect(text('#dropzone .short')).toBe('Choose a .har file');
+  });
+});
+
 describe('a file that cannot be read', () => {
   it('names the file and the reason in an alert, and goes back to the first screen', async () => {
     app().querySelector<HTMLButtonElement>('#sample-btn')!.click();
@@ -106,7 +158,6 @@ describe('a file that cannot be read', () => {
     expect(app().querySelector('#error')!.getAttribute('role')).toBe('alert');
     expect(text('#error strong')).toBe('<b>notes</b>.har was not read.');
     expect(text('#error')).toContain('has no log.entries array');
-    expect(app().classList.contains('has-error')).toBe(true);
     expect(app().classList.contains('has-report')).toBe(false);
     expect(app().querySelector('#results')!.innerHTML).toBe('');
   });
@@ -117,8 +168,91 @@ describe('a file that cannot be read', () => {
     expect(text('#reading')).toBe('');
     await open('good.har', har(3));
     expect(text('#error')).toBe('');
-    expect(app().classList.contains('has-error')).toBe(false);
     expect(text('.report-title')).toBe('Report on good.har');
+  });
+});
+
+describe('a session that is too large, and a file that is', () => {
+  it('says the size of a file the browser could not open, instead of guessing at a folder', async () => {
+    await choose('huge.har', () => Promise.reject(new Error('no')), 900 * 1024 * 1024);
+    expect(text('#error')).toMatch(/At 900\.00 MB it may be too large: record a shorter session\.$/);
+    expect(text('#error')).not.toMatch(/folder/);
+  });
+
+  it('says how many requests and megabytes a session has when reading it fails', async () => {
+    const spy = vi.spyOn(Map.prototype, 'values').mockImplementationOnce(() => {
+      throw new RangeError('Maximum call stack size exceeded');
+    });
+    try {
+      await open('long.har', har(50_000));
+    } finally {
+      spy.mockRestore();
+    }
+    expect(text('#error')).toMatch(/may be too large for the page: 50000 requests \(\d+\.\d+ MB\)\. Record a shorter one/);
+  });
+});
+
+describe('two files, one slow', () => {
+  it('keeps the newer report, and the line about the newer file', async () => {
+    const wait: ((t: string) => void)[] = [];
+    const slow = (): Promise<string> => new Promise((done) => wait.push(done));
+    await choose('first.har', slow);
+    await choose('second.har', slow);
+    wait[0](har(3));
+    await new Promise((done) => setTimeout(done));
+    expect(text('#reading')).toMatch(/^Reading second\.har/);
+    expect(app().querySelector('.report-title')).toBeNull();
+    wait[1](har(3));
+    await vi.waitFor(() => expect(text('.report-title')).toBe('Report on second.har'));
+    expect(text('#reading')).toBe('');
+    await choose('third.har', slow);
+    app().querySelector<HTMLButtonElement>('#sample-btn')!.click();
+    expect(text('#reading')).toBe('');
+    wait[2]('{}');
+    await new Promise((done) => setTimeout(done));
+    expect(text('.report-title')).toBe('Report on sample-session.har');
+    expect(text('#error')).toBe('');
+  });
+});
+
+describe('a file full of markup', () => {
+  const X = '<img src=x onerror=alert(1)>';
+  const hostile = JSON.stringify({
+    log: {
+      entries: [
+        ...[1, 2, 3].map((i) => ({
+          startedDateTime: new Date(Date.UTC(2027, 0, 1) + i * 100).toISOString(),
+          time: 20,
+          timings: { wait: 20 },
+          request: { method: X, url: `${X} bad address`, headers: [] },
+          response: { status: 500, statusText: `${X}\`${X}\``, headers: [], content: { size: 10, mimeType: 'application/json' } },
+        })),
+        {
+          startedDateTime: new Date(Date.UTC(2027, 0, 1)).toISOString(),
+          time: 20,
+          timings: { wait: 20 },
+          request: { method: 'GET', url: 'https://a.test/app.js', headers: [] },
+          response: { status: 200, headers: [{ name: 'Cache-Control', value: `max-age=0, ${X}` }], content: { size: 900, mimeType: 'text/javascript' } },
+        },
+      ],
+    },
+  });
+
+  it('shows it all as text, in every place that shows something of the file', async () => {
+    await open(`${X}.har`, hostile);
+    expect(app().querySelectorAll('img, script, [onerror]')).toHaveLength(0);
+    const shown = text('#results');
+    expect(text('.report-title')).toBe(`Report on ${X}.har`);
+    const places = {
+      title: [...app().querySelectorAll('.finding-title')],
+      explanation: [...app().querySelectorAll('.finding .body > p')],
+      request: [...app().querySelectorAll('.requests .req')],
+      label: [...app().querySelectorAll('#waterfall .wf-label')],
+      tooltip: [...app().querySelectorAll('#waterfall title')],
+    };
+    for (const [name, nodes] of Object.entries(places)) expect(nodes.some((n) => /<img /i.test(n.textContent!)), name).toBe(true);
+    expect(app().querySelector('.finding .body code')?.textContent).toBe(X);
+    expect(shown).not.toContain('&lt;');
   });
 });
 

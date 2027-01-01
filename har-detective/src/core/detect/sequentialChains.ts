@@ -21,7 +21,7 @@ export function detectSequentialChains(entries: Entry[]): Finding[] {
       const first = chain[0];
       const last = chain[chain.length - 1];
       const elapsed = last.start + last.time - first.start;
-      const slowest = Math.max(...chain.map((e) => e.time));
+      const slowest = chain.reduce((most, e) => Math.max(most, e.time), 0);
       const wastedMs = Math.max(0, elapsed - slowest);
       findings.push({
         detector: 'sequential-chain',
