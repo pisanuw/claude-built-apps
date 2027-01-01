@@ -11,6 +11,7 @@
  */
 import { transitText } from '../core/canary';
 import { cadenceText, fromUtc, hourText, nextSlot, placementTrend, toUtc, WEEKDAYS, JOB_EVERY_MIN, NO_EMAIL_AFTER_MIN, type Cadence, type TrendCanary, type TrendCheck, type TrendWeek } from '../core/schedule';
+import { isMoved } from '../lib/person-client';
 import type { CanaryRow, ScheduleRow, ShopRow, Stores } from '../store/stores';
 import { clear, h, when } from './dom';
 import { ShopifyCallFailed, type ShopClient } from './shopclient';
@@ -18,7 +19,8 @@ import { ShopifyCallFailed, type ShopClient } from './shopclient';
 export interface ScheduleCardDeps {
   stores: () => Stores;
   shop: () => ShopRow | null;
-  token: () => Promise<string | null>;
+  /** The session token of the person `at` is for, or null when signed out; throws SessionMoved when the session is not theirs. */
+  token: (at: Stores) => Promise<string | null>;
   /** Null in previews (then only the sample runs). */
   client: ShopClient | null;
   /** The canary product picked in the Shopify card, if any. */
@@ -270,6 +272,7 @@ export function mountSchedule(deps: ScheduleCardDeps): { el: HTMLElement; refres
 
   function reset(): void {
     generation++;
+    busy = false;
     shown = null;
     row = undefined;
     ready = { connected: false, seedKept: false };
@@ -294,10 +297,14 @@ export function mountSchedule(deps: ScheduleCardDeps): { el: HTMLElement; refres
       say(stop);
       return;
     }
+    const at = deps.stores();
+    /** Whether the page still shows the person who pressed. */
+    const here = () => deps.stores() === at;
     busy = true;
     render();
     try {
-      const token = await deps.token();
+      const token = await deps.token(at);
+      if (!here()) return;
       if (!token) {
         say('Your session has ended. Sign in again.');
         return;
@@ -305,18 +312,22 @@ export function mountSchedule(deps: ScheduleCardDeps): { el: HTMLElement; refres
       const utc = toUtc(Number(daySel.value), Number(hourSel.value), offset());
       const p = product();
       say('Saving the schedule…');
-      row = await deps.client.schedule(
+      const saved = await deps.client.schedule(
         { shopId: shop.id, enabled: onBox.checked, cadence: cadence(), weekday: utc.weekday, hour: utc.hour, variantId: p?.id ?? null, variantTitle: p?.title ?? '', alerts: alertsBox.checked, digest: digestBox.checked },
         token,
       );
+      if (!here()) return;
+      row = saved;
       renderSummary(row);
       shown = `${row.shop_id}/${row.updated_at}`;
       say(row.enabled ? `Saved.${row.next_run_at ? ` The next canary is placed ${when(row.next_run_at)}.` : ''}` : 'Saved. The schedule is off.');
     } catch (e) {
-      say(e instanceof ShopifyCallFailed ? e.message : 'The schedule could not be saved.');
+      if (here()) say(isMoved(e) ? `The schedule was not saved. ${e.message}` : e instanceof ShopifyCallFailed ? e.message : 'The schedule could not be saved.');
     } finally {
-      busy = false;
-      render();
+      if (here()) {
+        busy = false;
+        render();
+      }
     }
   }
 

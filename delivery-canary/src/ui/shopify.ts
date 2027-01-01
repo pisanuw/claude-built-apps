@@ -13,6 +13,7 @@ import { SLOW_TRANSIT_S, transitText, variantId, WAIT_SCHEDULE_S } from '../core
 import type { ImportResult } from '../core/orders';
 import { WHERE_TEXT, type SeedWhere } from '../core/seedwhere';
 import type { Placement } from '../core/types';
+import { isMoved, SESSION_MOVED, shopMade } from '../lib/person-client';
 import { newId } from '../lib/repository';
 import { MemoryCanaryStore, type CanaryRow, type SeedInboxRow, type ShopConnectionRow, type ShopRow, type Stores } from '../store/stores';
 import { clear, h, when } from './dom';
@@ -22,17 +23,19 @@ import { ShopifyCallFailed, type ShopClient, type Variant } from './shopclient';
 export interface ShopifyCardDeps {
   stores: () => Stores;
   shop: () => ShopRow | null;
-  ensureShop: () => Promise<ShopRow>;
-  token: () => Promise<string | null>;
+  /** The shop of the person `at` is for, made on first use; refused once the page shows someone else. */
+  ensureShop: (at: Stores, onMade?: (shop: ShopRow) => void) => Promise<ShopRow>;
+  /** The session token of the person `at` is for, or null when signed out; throws SessionMoved when the session is not theirs. */
+  token: (at: Stores) => Promise<string | null>;
   /** The Shopify routes; null in previews (then only the sample runs). */
   client: ShopClient | null;
   seedCheck: (req: SeedRequest, token: string) => Promise<SeedResponse>;
   /** Runs the delivery-email check on the found message; the saved check's id, or null. */
-  runEmail: (raw: ArrayBuffer, placement: Placement, seed: { where: SeedWhere; receivedAt: string }) => Promise<string | null>;
+  runEmail: (raw: ArrayBuffer, placement: Placement, seed: { where: SeedWhere; receivedAt: string }, at: Stores) => Promise<string | null>;
   /** The sample email as the canary would find it (signed out). */
-  runSample: () => Promise<string | null>;
+  runSample: (at: Stores) => Promise<string | null>;
   /** Scans orders read from Shopify in the late orders card. */
-  scanOrders: (imp: ImportResult, label: string) => Promise<boolean>;
+  scanOrders: (imp: ImportResult, label: string, at: Stores) => Promise<boolean>;
   /** The seed inbox card's state changed (a check ran from here). */
   seedChanged?: () => Promise<void>;
   /** The schedule card should redraw: the canary product picked here changed, or the shop was disconnected. */
@@ -165,6 +168,8 @@ export function mountShopify(deps: ShopifyCardDeps): { el: HTMLElement; refresh:
   );
 
   const signedIn = () => deps.stores().saved;
+  /** Whether the page still shows the person `at` is for. Once it does not, a flow that is still running stops and draws nothing. */
+  const here = (at: Stores) => deps.stores() === at;
 
   function setChosen(c: { id: string; title: string } | null): void {
     const changed = (chosen?.id ?? null) !== (c?.id ?? null);
@@ -211,7 +216,7 @@ export function mountShopify(deps: ShopifyCardDeps): { el: HTMLElement; refresh:
     scanBtn.disabled = busy;
   }
 
-  function renderList(rows: CanaryRow[]): void {
+  function renderList(rows: CanaryRow[], at: Stores): void {
     clear(list);
     if (!rows.length) {
       list.append(h('p', { class: 'empty' }, signedIn() ? 'No canaries yet. Each one is listed here with how long its email took.' : 'A sample canary is listed here when you run it.'));
@@ -230,7 +235,7 @@ export function mountShopify(deps: ShopifyCardDeps): { el: HTMLElement; refresh:
       );
       if (r.status === 'placed' && r.placed_at && signedIn()) {
         const again = h('button', { type: 'button', class: 'link', 'data-look': r.id }, 'Look for its email now');
-        again.addEventListener('click', () => void lookOnce(r));
+        again.addEventListener('click', () => void lookOnce(r, at));
         li.append(again);
       }
       ul.append(li);
@@ -246,6 +251,7 @@ export function mountShopify(deps: ShopifyCardDeps): { el: HTMLElement; refresh:
     let c: ShopConnectionRow | undefined;
     let sr: SeedInboxRow | undefined;
     let failed = '';
+    let moved = false;
     try {
       if (shop) {
         rows = await stores.canaries.list(shop.id);
@@ -256,8 +262,12 @@ export function mountShopify(deps: ShopifyCardDeps): { el: HTMLElement; refresh:
       }
     } catch (e) {
       failed = (e as Error).message;
+      moved = isMoved(e);
     }
     if (mine !== generation) return;
+    const failure = () => list.replaceChildren(h('p', { class: 'empty' }, `Could not load your Shopify connection: ${failed}`));
+    // Refused for the person: what is known of their connection stays, so a wait for a canary's email can say why it stops.
+    if (moved) return failure();
     conn = c;
     seedRow = sr;
     if (!chosen) {
@@ -265,17 +275,16 @@ export function mountShopify(deps: ShopifyCardDeps): { el: HTMLElement; refresh:
       if (last) setChosen({ id: last.variant_id, title: last.variant_title });
     }
     render();
-    if (failed) {
-      clear(list);
-      list.append(h('p', { class: 'empty' }, `Could not load your Shopify connection: ${failed}`));
-      return;
-    }
-    renderList(rows);
+    if (failed) return failure();
+    renderList(rows, stores);
   }
 
   function reset(): void {
     generation++;
     stopRequested = true;
+    busy = false;
+    connectBtn.disabled = false;
+    stopBtn.hidden = true;
     conn = undefined;
     seedRow = undefined;
     setChosen(null);
@@ -289,20 +298,20 @@ export function mountShopify(deps: ShopifyCardDeps): { el: HTMLElement; refresh:
     render();
   }
 
-  async function withToken(): Promise<string | null> {
-    const t = await deps.token();
-    if (!t) say('Sign in to use your Shopify connection.');
+  async function withToken(at: Stores): Promise<string | null> {
+    const t = await deps.token(at);
+    if (!t && here(at)) say('Sign in to use your Shopify connection.');
     return t;
   }
 
   /** Waits ms in steps of a second, so "Stop waiting" takes effect at once. */
-  async function waitFor(ms: number): Promise<void> {
+  async function waitFor(ms: number, at: Stores): Promise<void> {
     const until = deps.now().getTime() + ms;
-    for (let left = ms; left > 0 && !stopRequested; left = until - deps.now().getTime()) await sleep(Math.min(left, 1000));
+    for (let left = ms; left > 0 && !stopRequested && here(at); left = until - deps.now().getTime()) await sleep(Math.min(left, 1000));
   }
 
   function failText(e: unknown, what: string): string {
-    return e instanceof ShopifyCallFailed ? e.message : `Could not ${what}: ${(e as Error).message}`;
+    return e instanceof ShopifyCallFailed || isMoved(e) ? e.message : `Could not ${what}: ${(e as Error).message}`;
   }
 
   async function connect(): Promise<void> {
@@ -318,24 +327,31 @@ export function mountShopify(deps: ShopifyCardDeps): { el: HTMLElement; refresh:
       (req.clientId ? clientSecret : clientId).focus();
       return;
     }
+    const at = deps.stores();
+    let made = '';
     busy = true;
     connectBtn.disabled = true;
     try {
-      const token = await withToken();
-      if (!token) return;
-      const shop = await deps.ensureShop();
+      if (!(await withToken(at))) return;
+      const shop = await deps.ensureShop(at, (s) => (made = shopMade(s)));
+      // Asked again after the shop: the token sent is of the session as it is now.
+      const token = await withToken(at);
+      if (!token || !here(at)) return;
       say(`Connecting to ${req.domain}…`);
       const c = await deps.client.connect({ ...req, shopId: shop.id }, token);
+      if (!here(at)) return;
       clientSecret.value = '';
       say(`Connected to ${c.shopName || c.domain}.${c.canaryEmail ? ` Canaries will go to ${c.canaryEmail}.` : ' Set up the seed inbox, then connect again, before placing canaries.'}${c.products ? '' : ' The app cannot read products, so paste the canary product\'s variant ID.'}`);
       await refresh();
-      product.focus();
+      if (here(at)) product.focus();
     } catch (e) {
-      say(failText(e, 'connect the shop'));
+      if (here(at)) say(`${failText(e, 'connect the shop')}${isMoved(e) ? ` The client secret was not sent or saved.${made}` : ''}`);
     } finally {
-      busy = false;
-      connectBtn.disabled = false;
-      render();
+      if (here(at)) {
+        busy = false;
+        connectBtn.disabled = false;
+        render();
+      }
     }
   }
 
@@ -349,20 +365,24 @@ export function mountShopify(deps: ShopifyCardDeps): { el: HTMLElement; refresh:
       say('Variant ID set as the canary product.');
       return;
     }
+    const at = deps.stores();
     busy = true;
     try {
-      const token = await withToken();
-      if (!token) return;
-      const shop = await deps.ensureShop();
+      const shop = await deps.ensureShop(at);
+      const token = await withToken(at);
+      if (!token || !here(at)) return;
       say('Searching your products…');
       const found = await deps.client.products({ shopId: shop.id, q: text }, token);
+      if (!here(at)) return;
       showResults(found);
       say(found.length ? `${found.length} product variant${found.length === 1 ? '' : 's'} found. Pick the canary product.` : 'No products match. Try another word, or paste the variant ID.');
     } catch (e) {
-      say(failText(e, 'search the products'));
+      if (here(at)) say(failText(e, 'search the products'));
     } finally {
-      busy = false;
-      render();
+      if (here(at)) {
+        busy = false;
+        render();
+      }
     }
   }
 
@@ -380,33 +400,46 @@ export function mountShopify(deps: ShopifyCardDeps): { el: HTMLElement; refresh:
     }
   }
 
-  /** One look in the seed inbox for the canary's email; true when found (and recorded). */
-  async function look(r: { id: string; placed_at: string }): Promise<boolean | 'stop'> {
-    if (!seedRow) return 'stop';
-    // A fresh token for every look: the wait outlasts a session token's refresh (code review).
-    const token = await withToken();
-    if (!token) return 'stop';
+  /**
+   * One look in the seed inbox, for the person `at` is for; true when the canary's email was found (and recorded).
+   * 'moved' when the page shows someone else or the session is another person's: nothing more may be sent.
+   */
+  async function look(r: { id: string; placed_at: string; name: string }, at: Stores): Promise<boolean | 'stop' | 'moved'> {
+    if (!here(at)) return 'moved';
+    const seed = seedRow;
     const shop = deps.shop();
-    if (!shop) return 'stop';
+    if (!seed || !shop) return 'stop';
+    // A fresh token for every look: the wait outlasts a session token's refresh (code review).
+    let token: string | null;
+    try {
+      token = await withToken(at);
+    } catch {
+      if (here(at)) say(`${r.name} was placed and stays in the list, but its email was not looked for. ${SESSION_MOVED}`);
+      return 'moved';
+    }
+    if (!here(at)) return 'moved';
+    if (!token) return 'stop';
     let res: SeedResponse;
     try {
-      res = await deps.seedCheck({ shopId: shop.id, address: seedRow.address, sender: seedRow.sender, subject: seedRow.subject_hint, password: '', remember: true, after: r.placed_at }, token);
+      res = await deps.seedCheck({ shopId: shop.id, address: seed.address, sender: seed.sender, subject: seed.subject_hint, password: '', remember: true, after: r.placed_at }, token);
     } catch (e) {
+      if (!here(at)) return 'moved';
       const msg = e instanceof SeedCheckFailed ? e.message : 'The seed inbox check could not run.';
       say(`Could not look in the seed inbox: ${msg}`);
-      await deps
-        .stores()
-        .canaries.update(r.id, { error: `the seed inbox check failed (${msg.slice(0, 200)})` })
-        .catch(() => undefined);
-      return 'stop';
+      return at.canaries.update(r.id, { error: `the seed inbox check failed (${msg.slice(0, 200)})` }).then(
+        () => 'stop',
+        (x) => (isMoved(x) ? 'moved' : 'stop'),
+      );
     }
+    if (!here(at)) return 'moved';
     if (!res.found) return false;
     const transit = Math.max(0, Math.round((Date.parse(res.receivedAt) - Date.parse(r.placed_at)) / 1000));
     say(`The canary's email arrived after ${Number.isFinite(transit) ? transitText(transit) : 'an unknown time'}, in ${WHERE_TEXT[res.where]}. The full check is in the first card.`);
-    const checkId = await deps.runEmail(res.raw, res.placement, { where: res.where, receivedAt: res.receivedAt });
-    await deps
-      .stores()
-      .canaries.update(r.id, {
+    const checkId = await deps.runEmail(res.raw, res.placement, { where: res.where, receivedAt: res.receivedAt }, at);
+    if (!here(at)) return 'moved';
+    let end: true | 'moved' = true;
+    await at.canaries
+      .update(r.id, {
         status: 'arrived',
         arrived_at: res.receivedAt || null,
         transit_seconds: Number.isFinite(transit) ? transit : null,
@@ -415,25 +448,29 @@ export function mountShopify(deps: ShopifyCardDeps): { el: HTMLElement; refresh:
         check_id: checkId,
         error: '',
       })
-      .catch((e: Error) => say(`The email was found, but the canary could not be updated: ${e.message}`));
-    return true;
+      .catch((e: Error) => {
+        if (isMoved(e)) end = 'moved';
+        if (here(at)) say(`The email was found, but the canary could not be updated: ${e.message}`);
+      });
+    return end;
   }
 
-  async function lookOnce(r: CanaryRow): Promise<void> {
-    if (busy || !r.placed_at) return;
+  async function lookOnce(r: CanaryRow, at: Stores): Promise<void> {
+    if (busy || !r.placed_at || !here(at)) return;
+    let got: Awaited<ReturnType<typeof look>> = 'stop';
     busy = true;
     render();
     try {
-      const token = await withToken();
-      if (!token) return;
       say(`Looking for the email of ${r.order_name || 'the canary'}…`);
-      const got = await look({ id: r.id, placed_at: r.placed_at });
+      got = await look({ id: r.id, placed_at: r.placed_at, name: `Canary ${r.order_name}`.trim() }, at);
       if (got === false) say(`No email from ${seedRow?.sender ?? 'the sender'} since the canary was placed.`);
-      await deps.seedChanged?.();
+      if (got !== 'moved' && here(at)) await deps.seedChanged?.();
     } finally {
-      busy = false;
-      render();
-      await refresh();
+      if (here(at)) {
+        busy = false;
+        render();
+        if (got !== 'moved') await refresh();
+      }
     }
   }
 
@@ -452,80 +489,98 @@ export function mountShopify(deps: ShopifyCardDeps): { el: HTMLElement; refresh:
       product.focus();
       return;
     }
+    const at = deps.stores();
+    let moved = false;
     busy = true;
     stopRequested = false;
     render();
     try {
-      const token = await withToken();
-      if (!token) return;
-      const shop = await deps.ensureShop();
-      say('Placing the canary order in Shopify…');
       let placed;
       try {
+        const shop = await deps.ensureShop(at);
+        const token = await withToken(at);
+        if (!token || !here(at)) return;
+        say('Placing the canary order in Shopify…');
         placed = await deps.client.canary({ shopId: shop.id, variantId: pick.id, variantTitle: pick.title }, token);
       } catch (e) {
-        say(failText(e, 'place the canary order'));
+        moved = isMoved(e);
+        if (here(at)) say(moved ? `No canary order was placed. ${SESSION_MOVED}` : failText(e, 'place the canary order'));
         return;
       }
+      if (!here(at)) return;
       await refresh();
+      if (!here(at)) return;
       stopBtn.hidden = false;
       const start = Date.parse(placed.placedAt);
-      for (const at of WAIT_SCHEDULE_S) {
-        const wait = start + at * 1000 - deps.now().getTime();
+      for (const after of WAIT_SCHEDULE_S) {
+        const wait = start + after * 1000 - deps.now().getTime();
         say(`Canary ${placed.orderName} placed for ${placed.seedAddress}. Looking for its download email (next look in ${transitText(Math.max(0, wait / 1000))}). You can leave this page open and keep working.`);
-        await waitFor(wait);
+        await waitFor(wait, at);
+        if (!here(at)) return;
         if (stopRequested) {
           say(`Stopped waiting. ${placed.orderName} stays in the list: use "Look for its email now" later.`);
           return;
         }
-        const got = await look({ id: placed.canaryId, placed_at: placed.placedAt });
-        if (got === true || got === 'stop') return;
+        const got = await look({ id: placed.canaryId, placed_at: placed.placedAt, name: `Canary ${placed.orderName}`.trim() }, at);
+        moved = got === 'moved';
+        if (got !== false) return;
       }
       say(NO_EMAIL_TEXT);
-      await deps
-        .stores()
-        .canaries.update(placed.canaryId, { status: 'no-email', error: NO_EMAIL_TEXT })
-        .catch(() => undefined);
+      await at.canaries.update(placed.canaryId, { status: 'no-email', error: NO_EMAIL_TEXT }).catch((e: Error) => {
+        moved = isMoved(e);
+        if (moved && here(at)) say(`${NO_EMAIL_TEXT} This result was not saved. ${SESSION_MOVED}`);
+      });
     } finally {
-      busy = false;
-      stopBtn.hidden = true;
-      render();
-      await deps.seedChanged?.();
-      await refresh();
+      if (here(at)) {
+        busy = false;
+        stopBtn.hidden = true;
+        render();
+        if (!moved) {
+          await deps.seedChanged?.();
+          if (here(at)) await refresh();
+        }
+      }
     }
   }
 
   async function scan(): Promise<void> {
     if (busy || !deps.client) return;
+    const at = deps.stores();
     busy = true;
     render();
     try {
-      const token = await withToken();
-      if (!token) return;
-      const shop = await deps.ensureShop();
+      const shop = await deps.ensureShop(at);
+      const token = await withToken(at);
+      if (!token || !here(at)) return;
       say('Reading the last 30 days of orders from Shopify…');
       const imp = await deps.client.orders({ shopId: shop.id, days: 30 }, token);
+      if (!here(at)) return;
       busy = false;
-      const scanned = await deps.scanOrders(imp, `Shopify, last ${imp.days} days`);
+      const scanned = await deps.scanOrders(imp, `Shopify, last ${imp.days} days`, at);
+      if (!here(at)) return;
       const read = `Read ${imp.orders.length} order${imp.orders.length === 1 ? '' : 's'} from Shopify${imp.partial ? ' (the newest only: the shop has more than one request can read)' : ''}`;
       say(scanned ? `${read}. The scan is in the late orders card.` : `${read}, but the late orders card is busy with another scan. Try again when it finishes.`);
     } catch (e) {
-      say(failText(e, 'read the orders'));
+      if (here(at)) say(failText(e, 'read the orders'));
     } finally {
-      busy = false;
-      render();
+      if (here(at)) {
+        busy = false;
+        render();
+      }
     }
   }
 
   async function sample(): Promise<void> {
     if (busy) return;
+    const at = deps.stores();
     busy = true;
     try {
-      const shop = await deps.ensureShop();
+      const shop = await deps.ensureShop(at);
       const now = deps.now();
       const placedAt = new Date(now.getTime() - 102_000).toISOString();
-      const checkId = await deps.runSample();
-      const store = deps.stores().canaries;
+      const checkId = await deps.runSample(at);
+      if (!here(at)) return;
+      const store = at.canaries;
       if (store instanceof MemoryCanaryStore) {
         store.add({
           id: newId(),
@@ -547,9 +602,9 @@ export function mountShopify(deps: ShopifyCardDeps): { el: HTMLElement; refresh:
       say('Sample: canary #1042 was placed and its download email arrived in the seed inbox 1 min 42 s later, in the Promotions tab. The full check is in the first card.');
       await refresh();
     } catch (e) {
-      say(`The sample could not run: ${(e as Error).message}`);
+      if (here(at)) say(`The sample could not run: ${(e as Error).message}`);
     } finally {
-      busy = false;
+      if (here(at)) busy = false;
     }
   }
 
@@ -576,18 +631,22 @@ export function mountShopify(deps: ShopifyCardDeps): { el: HTMLElement; refresh:
   sampleBtn.addEventListener('click', () => void sample());
   disconnectBtn.addEventListener('click', () => {
     void (async () => {
+      const at = deps.stores();
       const shop = deps.shop();
       if (!shop) return;
       try {
-        await deps.stores().connections.remove(shop.id);
+        await at.connections.remove(shop.id);
+        if (!here(at)) return;
         conn = undefined;
         // The database removes the shop's schedule with the connection (migration 0005).
         say('Shop disconnected and its kept secret deleted, and its schedule removed. To be sure, uninstall the app or rotate its secret in Shopify too.');
         await deps.chosenChanged?.();
       } catch (e) {
+        if (!here(at)) return;
         say(`Could not disconnect: ${(e as Error).message}`);
+        if (isMoved(e)) return;
       }
-      await refresh();
+      if (here(at)) await refresh();
     })();
   });
 

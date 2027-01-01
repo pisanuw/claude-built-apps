@@ -9,6 +9,7 @@
  */
 import { WHERE_TEXT, type SeedWhere } from '../core/seedwhere';
 import type { Placement } from '../core/types';
+import { isMoved, shopMade } from '../lib/person-client';
 import type { SeedInboxRow, ShopRow, Stores } from '../store/stores';
 import { clear, h, when } from './dom';
 import { SeedCheckFailed, type SeedRequest, type SeedResponse } from './seedclient';
@@ -16,14 +17,15 @@ import { SeedCheckFailed, type SeedRequest, type SeedResponse } from './seedclie
 export interface SeedCardDeps {
   stores: () => Stores;
   shop: () => ShopRow | null;
-  ensureShop: () => Promise<ShopRow>;
-  /** The session token, or null when signed out. */
-  token: () => Promise<string | null>;
+  /** The shop of the person `at` is for, made on first use; refused once the page shows someone else. */
+  ensureShop: (at: Stores, onMade?: (shop: ShopRow) => void) => Promise<ShopRow>;
+  /** The session token of the person `at` is for, or null when signed out; throws SessionMoved when the session is not theirs. */
+  token: (at: Stores) => Promise<string | null>;
   check: (req: SeedRequest, token: string) => Promise<SeedResponse>;
   /** Whether the server can keep app passwords. */
   keepAvailable: () => Promise<boolean>;
   /** Runs the delivery-email check on the found message, with Gmail's placement. */
-  runEmail: (raw: ArrayBuffer | string, placement: Placement, seed: { where: SeedWhere; receivedAt: string }) => Promise<unknown>;
+  runEmail: (raw: ArrayBuffer | string, placement: Placement, seed: { where: SeedWhere; receivedAt: string }, at: Stores) => Promise<unknown>;
   /** The sample, as a seed inbox check would find it. */
   runSample: () => Promise<unknown>;
   /** A sender to suggest (the From address of the last checked email), or ''. */
@@ -110,6 +112,14 @@ export function mountSeed(deps: SeedCardDeps): { el: HTMLElement; refresh: () =>
     last,
   );
 
+  /** Whether the page still shows the person `at` is for. Once it does not, a call that is still out ends quietly. */
+  const here = (at: Stores) => deps.stores() === at;
+
+  function free(): void {
+    busy = false;
+    checkBtn.disabled = false;
+  }
+
   function signedIn(): boolean {
     return deps.stores().saved;
   }
@@ -137,21 +147,31 @@ export function mountSeed(deps: SeedCardDeps): { el: HTMLElement; refresh: () =>
   }
 
   async function refresh(fill = true): Promise<void> {
-    row = undefined;
+    const at = deps.stores();
     const shop = deps.shop();
-    if (signedIn()) {
+    let kept: SeedInboxRow | undefined;
+    if (at.saved) {
       canKeep = await deps.keepAvailable();
       if (shop) {
         try {
-          row = await deps.stores().seeds.get(shop.id);
+          kept = await at.seeds.get(shop.id);
         } catch (e) {
+          if (!here(at)) return;
+          if (isMoved(e)) {
+            // What a press before this has done stays said.
+            if (!status.textContent) say(e.message);
+            return;
+          }
           say(`Could not load the seed inbox: ${(e as Error).message}`);
         }
       }
     }
+    if (!here(at)) return;
+    row = kept;
     render(fill);
   }
 
+  /** Forgets what is typed and shown (sign-in changes, or the inbox was forgotten). */
   function reset(): void {
     remember.checked = false;
     row = undefined;
@@ -181,25 +201,32 @@ export function mountSeed(deps: SeedCardDeps): { el: HTMLElement; refresh: () =>
       password.focus();
       return;
     }
+    const at = deps.stores();
+    let made = '';
+    let moved = false;
     busy = true;
     checkBtn.disabled = true;
     try {
-      const token = await deps.token();
-      if (!token) {
+      if (!(await deps.token(at))) {
         say('Sign in to check your seed inbox.');
         return;
       }
-      const shop = await deps.ensureShop();
+      const shop = await deps.ensureShop(at, (s) => (made = shopMade(s)));
+      // Asked again after the shop: the token sent is of the session as it is now.
+      const token = await deps.token(at);
+      if (!token || !here(at)) return;
       say(`Signing in to ${req.address} and looking for the newest email from ${req.sender}…`);
       let res: SeedResponse;
       try {
         res = await deps.check({ ...req, shopId: shop.id }, token);
       } catch (e) {
+        if (!here(at)) return;
         say(e instanceof SeedCheckFailed ? e.message : 'The seed inbox check could not run. Try again in a minute.');
         if (e instanceof SeedCheckFailed && e.outcome === 'no-password') password.focus();
         await refresh(false);
         return;
       }
+      if (!here(at)) return;
       password.value = '';
       const keptNote = res.kept ? ' The app password is kept, encrypted.' : '';
       const savedNote = res.saved ? '' : ' (The inbox settings could not be saved.)';
@@ -207,15 +234,19 @@ export function mountSeed(deps: SeedCardDeps): { el: HTMLElement; refresh: () =>
         say(`No email from ${req.sender} in the last ${DAYS} days in ${req.address}: not in the inbox, its tabs, All Mail or Spam. Place a test order to that address, wait a minute, and check again.${keptNote}${savedNote}`);
       } else {
         say(`Found it: Gmail put the newest email from ${req.sender} in ${WHERE_TEXT[res.where]}${res.receivedAt ? ` (arrived ${when(res.receivedAt)})` : ''}. The full check is above.${res.truncated ? ' The email was very large, so only its start was read.' : ''}${keptNote}${savedNote}`);
-        await deps.runEmail(res.raw, res.placement, { where: res.where, receivedAt: res.receivedAt });
+        await deps.runEmail(res.raw, res.placement, { where: res.where, receivedAt: res.receivedAt }, at);
+        if (!here(at)) return;
       }
       await refresh(false);
     } catch (e) {
-      say(`Could not check the seed inbox: ${(e as Error).message}`);
+      if (!here(at)) return;
+      moved = isMoved(e);
+      say(moved ? `${(e as Error).message}${req.password ? ' The app password was not sent or saved.' : ''}${made}` : `Could not check the seed inbox: ${(e as Error).message}`);
     } finally {
-      busy = false;
-      checkBtn.disabled = false;
-      await deps.onChange?.();
+      if (here(at)) {
+        free();
+        if (!moved) await deps.onChange?.();
+      }
     }
   }
 
@@ -226,17 +257,21 @@ export function mountSeed(deps: SeedCardDeps): { el: HTMLElement; refresh: () =>
 
   forgetBtn.addEventListener('click', () => {
     void (async () => {
+      const at = deps.stores();
       const shop = deps.shop();
       if (!shop) return;
       try {
-        await deps.stores().seeds.remove(shop.id);
+        await at.seeds.remove(shop.id);
+        if (!here(at)) return;
         reset();
         say('Seed inbox forgotten, with any kept app password. You can also revoke the app password in that Google Account.');
       } catch (e) {
+        if (!here(at)) return;
         say(`Could not forget the seed inbox: ${(e as Error).message}`);
+        if (isMoved(e)) return;
       }
       await refresh();
-      await deps.onChange?.();
+      if (here(at)) await deps.onChange?.();
     })();
   });
 
@@ -249,5 +284,13 @@ export function mountSeed(deps: SeedCardDeps): { el: HTMLElement; refresh: () =>
 
   clear(status);
   render();
-  return { el, refresh, reset };
+  return {
+    el,
+    refresh,
+    reset: () => {
+      // The earlier person's check may still be running; it ends by itself and holds nobody up.
+      free();
+      reset();
+    },
+  };
 }
