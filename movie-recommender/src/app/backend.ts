@@ -18,13 +18,19 @@ export interface Card {
   stale: boolean;
 }
 
+export interface Partner {
+  name: string;
+  since: string;
+}
+
 export interface Status {
   ok: true;
   me: string;
   member: boolean;
   starter: boolean;
   admin: boolean;
-  partner: { name: string } | null;
+  /** The partner's name and when they joined: two partners are told apart by both (R1.2-1). */
+  partner: Partner | null;
   invite: { expires_at: string } | null;
   has_marks: boolean;
   share: { titles_mine: boolean; titles_on: boolean; loved_mine: boolean; loved_on: boolean };

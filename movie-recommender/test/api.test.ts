@@ -149,6 +149,17 @@ describe('AC-17: /api/titles', () => {
     expect(routeOf('/api')).toBe('/');
     expect(bearerOf({ AUTHORIZATION: 'Bearer abc.def' })).toBe('abc.def');
   });
+
+  it('marks every answer noindex itself, whatever Netlify does with _headers', async () => {
+    const answers = [
+      await handle({ method: 'GET', path: '/api/health' }, deps()),
+      await handle({ method: 'GET', path: '/api/search' }, deps()),
+      await handle({ method: 'GET', path: '/api/titles?kind=movie&decade=1990&page=1' }, deps()),
+      await titles('kind=movie&decade=1990&page=1'),
+    ];
+    expect(answers.map((r) => r.status)).toEqual([200, 404, 401, 200]);
+    for (const r of answers) expect(r.headers['x-robots-tag']).toBe('noindex, nofollow');
+  });
 });
 
 describe('S3-1: the mapping brings every TMDB value inside the title bounds', () => {

@@ -303,6 +303,276 @@ describe('R1.1-1: Both liked after the pair changed elsewhere', () => {
   });
 });
 
+describe('R1.2-1: Both liked is drawn under the partner its own answer names', () => {
+  const D: PersonInfo = { id: uid(4), email: 'person.d@example.com', name: '' };
+  const E: PersonInfo = { id: uid(5), email: 'person.e@example.com', name: '' };
+
+  /** Every drawing of the other half of a stub ("name=rating"), from now on. */
+  function drawings(): string[] {
+    const seen: string[] = [];
+    const look = () => {
+      for (const li of w.root.querySelectorAll('ul.stubs li.stub:not(.placeholder)')) {
+        const d = `${li.querySelector('.theirs .who')?.textContent}=${li.querySelector('.theirs .what')?.textContent}`;
+        if (seen[seen.length - 1] !== d) seen.push(d);
+      }
+    };
+    new MutationObserver(look).observe(w.root, { childList: true, subtree: true, characterData: true });
+    return seen;
+  }
+
+  /** Counts the answers of one function as the page receives them. */
+  function answersOf(fn: string): { n: number } {
+    const c = { n: 0 };
+    const orig = w.client.rpc.bind(w.client);
+    (w.client as unknown as { rpc: unknown }).rpc = async (f: string, args: unknown) => {
+      const r = await orig(f, args as never);
+      if (f === fn) c.n += 1;
+      return r;
+    };
+    return c;
+  }
+
+  const turns = async (n: number) => {
+    for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0));
+  };
+
+  /** A and `first` paired, both rated film 100001 (A Loved, `first` Liked), `second` Loved it; A on Pair. */
+  async function pairThenSwap(first: PersonInfo, second: PersonInfo) {
+    await w.add(A, true);
+    await w.add(first);
+    await w.add(second);
+    await w.rest.rpc(A.id, 'start_group', { p_me: A.id });
+    const inv = await w.rest.rpc<{ code: string }>(A.id, 'create_invite', { p_me: A.id });
+    await w.rest.rpc(first.id, 'accept_invite', { p_me: first.id, p_code: inv.code });
+    await w.rest.su(`insert into ${S}.marks (user_id, media, tmdb_id, seen, rating) values ($1, 'movie', 100001, true, 4), ($2, 'movie', 100001, true, 3), ($3, 'movie', 100001, true, 4)`, [A.id, first.id, second.id]);
+    history.replaceState(null, '', '/#/lists');
+    w.app.start();
+    await w.signIn(A);
+    const firstName = first.name || 'your partner';
+    await until(() => w.root.querySelector('.theirs .who')?.textContent === firstName && w.root.querySelector('.theirs .what')?.textContent === 'Liked', 'the first partner on the list');
+    location.hash = '#/pair';
+    await until(() => w.text().includes(`You and ${firstName}.`));
+    // elsewhere: the first partner leaves, A invites from another device, and the second accepts
+    await w.rest.rpc(first.id, 'leave_group', { p_me: first.id });
+    const inv2 = await w.rest.rpc<{ code: string }>(A.id, 'create_invite', { p_me: A.id });
+    await w.rest.rpc(second.id, 'accept_invite', { p_me: second.id, p_code: inv2.code });
+  }
+
+  it('(a) the new partner\'s rating is never drawn under the old name when the list answers before the status', async () => {
+    await pairThenSwap(B, C);
+    const seen = drawings();
+    const liked = answersOf('both_liked');
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    w.rest.hold = (fn) => (fn === 'my_status' ? gate : undefined);
+    location.hash = '#/lists';
+    await until(() => liked.n > 0, 'both_liked answered');
+    await turns(20);
+    expect(w.root.querySelector('.theirs .what')).toBeNull();
+    release();
+    await until(() => w.root.querySelector('.theirs .who')?.textContent === 'Person C', 'C on the list');
+    expect(w.root.querySelector('.theirs .what')!.textContent).toBe('Loved');
+    // B's own old Liked may show under B's name until the list answers (the same partner, as far as the page knows);
+    // C's Loved under B's name never
+    expect(seen).not.toContain('Person B=Loved');
+    expect(seen.at(-1)).toBe('Person C=Loved');
+  });
+
+  it('(a) and when the status read then fails, the list stays undrawn rather than under the old name', async () => {
+    await pairThenSwap(B, C);
+    const seen = drawings();
+    const liked = answersOf('both_liked');
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    w.rest.hold = async (fn) => {
+      if (fn !== 'my_status') return;
+      await gate;
+      throw new TypeError('fetch failed');
+    };
+    location.hash = '#/lists';
+    await until(() => liked.n > 0, 'both_liked answered');
+    release();
+    await turns(200);
+    expect(seen).not.toContain('Person B=Loved');
+    expect(w.root.querySelector('.theirs .what')).toBeNull();
+    // the next status read that works draws the list under the partner it belongs to
+    w.rest.hold = undefined;
+    window.dispatchEvent(new Event('focus'));
+    await until(() => w.root.querySelector('.theirs .who')?.textContent === 'Person C', 'C on the list');
+  });
+
+  it('(b) two partners with no name: the old partner\'s rating is never drawn as the new partner\'s', async () => {
+    await pairThenSwap(D, E);
+    window.dispatchEvent(new Event('focus'));
+    // both are "your partner"; the status still tells them apart (since), so the list read for D is dropped
+    await turns(200);
+    const seen = drawings();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    w.rest.hold = (fn) => (fn === 'both_liked' ? gate : undefined);
+    location.hash = '#/lists';
+    await until(() => w.text().includes('Both liked'), 'Lists');
+    await turns(50);
+    expect(w.root.querySelector('.theirs .what')).toBeNull();
+    release();
+    await until(() => w.root.querySelector('.theirs .what')?.textContent === 'Loved', 'E\'s Loved');
+    expect(seen).toEqual(['your partner=Loved']);
+  });
+
+  it('a filter pressed after the pair changed elsewhere reads the status again and draws the list under the new partner', async () => {
+    await pairThenSwap(B, C);
+    location.hash = '#/lists';
+    // the page is told nothing; the list comes back to B on entering (no status change seen yet is fine), then a filter
+    await until(() => w.root.querySelector('.theirs .who')?.textContent === 'Person C', 'C after entering Lists');
+    await w.rest.rpc(C.id, 'leave_group', { p_me: C.id });
+    const inv3 = await w.rest.rpc<{ code: string }>(A.id, 'create_invite', { p_me: A.id });
+    await w.rest.rpc(B.id, 'accept_invite', { p_me: B.id, p_code: inv3.code });
+    const seen = drawings();
+    click(button(w.root.querySelector('main')!, 'Films'));
+    await until(() => w.root.querySelector('.theirs .who')?.textContent === 'Person B', 'B again, after the filter');
+    expect(w.root.querySelector('.theirs .what')?.textContent).toBe('Liked');
+    expect(seen).not.toContain('Person C=Liked');
+    expect(seen).not.toContain('Person B=Loved');
+  });
+
+  it('"Show more" computed with another partner than the first page is not added to it', async () => {
+    await w.add(A, true);
+    await w.add(B);
+    await w.add(C);
+    await w.rest.rpc(A.id, 'start_group', { p_me: A.id });
+    const inv = await w.rest.rpc<{ code: string }>(A.id, 'create_invite', { p_me: A.id });
+    await w.rest.rpc(B.id, 'accept_invite', { p_me: B.id, p_code: inv.code });
+    for (const [who, r] of [[A.id, 4], [B.id, 3], [C.id, 4]] as const) await w.rest.su(`insert into ${S}.marks (user_id, media, tmdb_id, seen, rating) select $1, 'movie', g, true, ${r} from generate_series(1, 65) g`, [who]);
+    history.replaceState(null, '', '/#/lists');
+    w.app.start();
+    await w.signIn(A);
+    await until(() => w.root.querySelectorAll('ul.stubs li.stub:not(.placeholder)').length === 60, '60 of B');
+    await w.rest.rpc(B.id, 'leave_group', { p_me: B.id });
+    const inv2 = await w.rest.rpc<{ code: string }>(A.id, 'create_invite', { p_me: A.id });
+    await w.rest.rpc(C.id, 'accept_invite', { p_me: C.id, p_code: inv2.code });
+    const seen = drawings();
+    click(button(w.root.querySelector('main')!, 'Show more'));
+    await until(() => w.root.querySelector('.theirs .who')?.textContent === 'Person C', 'the list read again with C');
+    // neither C's Loved under B's name nor B's Liked under C's
+    expect(seen).not.toContain('Person B=Loved');
+    expect(seen).not.toContain('Person C=Liked');
+    expect(w.root.querySelectorAll('ul.stubs li.stub:not(.placeholder)')).toHaveLength(60);
+  });
+
+  it('a used invitation link does not come back when the partner who used it leaves elsewhere', async () => {
+    await w.add(A, true);
+    await w.add(C);
+    await w.rest.rpc(A.id, 'start_group', { p_me: A.id });
+    history.replaceState(null, '', '/#/pair');
+    w.app.start();
+    await w.signIn(A);
+    await until(() => !!button(w.root.querySelector('main')!, T.invite), 'Invite');
+    click(button(w.root.querySelector('main')!, T.invite));
+    await until(() => !!w.root.querySelector('.invite-code'));
+    const code = w.root.querySelector('.invite-code')!.textContent!;
+    await w.rest.rpc(C.id, 'accept_invite', { p_me: C.id, p_code: code });
+    window.dispatchEvent(new Event('focus'));
+    await until(() => w.text().includes('You and Person C.'));
+    await w.rest.rpc(C.id, 'leave_group', { p_me: C.id });
+    window.dispatchEvent(new Event('focus'));
+    await until(() => w.text().includes('Nobody has joined yet.'));
+    expect(w.root.querySelector('.invite-link')).toBeNull();
+    expect(w.text()).not.toContain(code);
+  });
+
+  it('keeps the same partner\'s list drawn while it is read again on entering Lists', async () => {
+    await w.add(A, true);
+    await w.add(B);
+    await w.rest.rpc(A.id, 'start_group', { p_me: A.id });
+    const inv = await w.rest.rpc<{ code: string }>(A.id, 'create_invite', { p_me: A.id });
+    await w.rest.rpc(B.id, 'accept_invite', { p_me: B.id, p_code: inv.code });
+    await w.rest.su(`insert into ${S}.marks (user_id, media, tmdb_id, seen, rating) values ($1, 'movie', 100001, true, 4), ($2, 'movie', 100001, true, 3)`, [A.id, B.id]);
+    history.replaceState(null, '', '/#/lists');
+    w.app.start();
+    await w.signIn(A);
+    await until(() => w.root.querySelector('.theirs .who')?.textContent === 'Person B' && w.root.querySelector('.theirs .what')?.textContent === 'Liked', 'B on the list');
+    location.hash = '#/pair';
+    await until(() => w.text().includes('You and Person B.'));
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    w.rest.hold = (fn) => (fn === 'both_liked' ? gate : undefined);
+    location.hash = '#/lists';
+    await until(() => w.text().includes('Both liked'), 'Lists');
+    await turns(50);
+    expect(w.root.querySelector('.theirs .who')?.textContent).toBe('Person B');
+    expect(w.root.querySelector('.theirs .what')?.textContent).toBe('Liked');
+    release();
+  });
+});
+
+describe('R1.2-2: the invitation code for at most an hour, whether or not the browser can store it', () => {
+  async function invitation(): Promise<string> {
+    await w.add(A, true);
+    await w.add(B);
+    await w.rest.rpc(A.id, 'start_group', { p_me: A.id });
+    return (await w.rest.rpc<{ code: string }>(A.id, 'create_invite', { p_me: A.id })).code;
+  }
+
+  it('storage working: a sign-in by emailed code in the same tab within the hour shows the invitation', async () => {
+    const code = await invitation();
+    history.replaceState(null, '', `/#invite=${code}`);
+    w.app.start();
+    await until(() => w.text().includes(T.haveInvitation));
+    await w.signIn(B);
+    await until(() => w.text().includes('Person A invites you'));
+  });
+
+  it('storage working: past the hour, a sign-in in the same tab shows no invitation', async () => {
+    const code = await invitation();
+    history.replaceState(null, '', `/#invite=${code}`);
+    w.app.start();
+    await until(() => w.text().includes(T.haveInvitation));
+    const kept = JSON.parse(localStorage.getItem(INVITE_KEY)!) as { code: string; at: number };
+    localStorage.setItem(INVITE_KEY, JSON.stringify({ ...kept, at: Date.now() - INVITE_MAX_MS - 60_000 }));
+    await w.signIn(B);
+    await until(() => w.text().includes(T.privateHeading), 'no invitation');
+    expect(w.text()).not.toContain('Person A invites you');
+    expect(localStorage.getItem(INVITE_KEY)).toBeNull();
+  });
+
+  it('storage working: after "No thanks" in another tab, a sign-in in this tab shows no invitation', async () => {
+    const code = await invitation();
+    history.replaceState(null, '', `/#invite=${code}`);
+    w.app.start();
+    await until(() => w.text().includes(T.haveInvitation));
+    localStorage.removeItem(INVITE_KEY); // the other tab's "No thanks"
+    await w.signIn(B);
+    await until(() => w.text().includes(T.privateHeading), 'no invitation');
+    expect(w.text()).not.toContain('Person A invites you');
+  });
+
+  it('storage blocked: the held code too lasts at most an hour', async () => {
+    let t = Date.now();
+    w.app.stop();
+    w = await makeWorld({ storage: null, now: () => t });
+    const code = await invitation();
+    history.replaceState(null, '', `/#invite=${code}`);
+    w.app.start();
+    await until(() => w.text().includes(T.haveInvitation));
+    t += INVITE_MAX_MS + 60_000;
+    await w.signIn(B);
+    await until(() => w.text().includes(T.privateHeading), 'no invitation');
+    expect(w.text()).not.toContain('Person A invites you');
+  });
+
+  it('storage throwing: the held code is used as with no storage, within the hour', async () => {
+    const throwing = { getItem: () => { throw new Error('blocked'); }, setItem: () => { throw new Error('blocked'); }, removeItem: () => { throw new Error('blocked'); } };
+    w.app.stop();
+    w = await makeWorld({ storage: throwing });
+    const code = await invitation();
+    history.replaceState(null, '', `/#invite=${code}`);
+    w.app.start();
+    await until(() => w.text().includes(T.haveInvitation));
+    await w.signIn(B);
+    await until(() => w.text().includes('Person A invites you'));
+  });
+});
+
 describe('R1.1-5: an invitation in a browser that keeps nothing', () => {
   it('keeps the code the page holds across the first sign-in answer and a sign-in; drops it at a sign-out or another person', async () => {
     w.app.stop();

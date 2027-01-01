@@ -224,8 +224,12 @@ describe('AC-6, AC-7: preview_invite and accept_invite', () => {
     // the invitation is used up
     expect(await count(`select count(*) as n from ${S}.invitations`)).toBe(0);
     // each sees the other's name
-    expect((await d.rpc<{ partner: { name: string } }>(B, 'my_status')).partner).toEqual({ name: 'Person A' });
-    expect((await d.rpc<{ partner: { name: string } }>(A, 'my_status')).partner).toEqual({ name: 'your partner' });
+    // the name, and when that partner joined: two partners are told apart even with the same name (R1.2-1)
+    const joined = async (who: string) => (await d.su<{ t: string }>(`select to_jsonb(joined_at) #>> '{}' as t from ${S}.members where user_id = $1`, [who]))[0].t;
+    expect((await d.rpc<{ partner: { name: string } }>(B, 'my_status')).partner).toEqual({ name: 'Person A', since: await joined(A) });
+    expect((await d.rpc<{ partner: { name: string } }>(A, 'my_status')).partner).toEqual({ name: 'your partner', since: await joined(B) });
+    expect(await joined(A)).not.toBe(await joined(B));
+    expect((await d.rpc<{ partner: unknown }>(A, 'both_liked', [null, 0, 60, null])).partner).toEqual({ name: 'your partner', since: await joined(B) });
   });
 
   it('answers invalid_code for a used, replaced, expired or unknown code, and for text that is no code', async () => {

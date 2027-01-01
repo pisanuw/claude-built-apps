@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { aboutPage, ADMIN_SENTENCE, ABOVE_TABLE, CODE_LOG, DATA_ROWS, TMDB_NOTICE_1, TMDB_NOTICE_2 } from '../src/ui/about';
-import { codeFromHash, forgetCode, INVITE_KEY, INVITE_MAX_MS, inviteLink, keepCode, keptCode, normalizeCode, type KeyStore } from '../src/core/invite';
+import { codeFromHash, forgetCode, freshHeld, INVITE_KEY, INVITE_MAX_MS, inviteLink, keepCode, keptCode, normalizeCode, type KeyStore } from '../src/core/invite';
 import { validTitle } from '../src/core/title';
 import { ratingLabel } from '../src/core/words';
 import { makeBackend, BackendError } from '../src/app/backend';
@@ -187,6 +187,18 @@ describe('AC-5: the invitation code in this browser', () => {
     expect(keptCode(blocked, 0)).toBeNull();
     expect(() => forgetCode(blocked)).not.toThrow();
     expect(keptCode(null, 0)).toBeNull();
+  });
+
+  it('says whether the browser stored the code, and holds a code it could not store for the same hour (R1.2-2)', () => {
+    expect(keepCode(store(), 'ab'.repeat(12), 0)).toBe(true);
+    expect(keepCode(null, 'ab'.repeat(12), 0)).toBe(false);
+    expect(keepCode({ getItem: () => null, setItem: () => { throw new Error('quota'); }, removeItem: () => undefined }, 'ab'.repeat(12), 0)).toBe(false);
+    const held = { code: 'ab'.repeat(12), at: 1000 };
+    expect(freshHeld(held, 1000)).toBe('ab'.repeat(12));
+    expect(freshHeld(held, 1000 + INVITE_MAX_MS - 1)).toBe('ab'.repeat(12));
+    expect(freshHeld(held, 1000 + INVITE_MAX_MS)).toBeNull();
+    expect(freshHeld(held, 999)).toBeNull(); // a time before it was held is not trusted
+    expect(freshHeld(null, 1000)).toBeNull();
   });
 });
 

@@ -66,7 +66,7 @@ export async function until(cond: () => boolean | Promise<boolean>, what = 'the 
   throw new Error(`never: ${what}`);
 }
 
-export async function makeWorld(opts: { titles?: number; rest?: PgRest; storage?: KeyStore | null } = {}): Promise<World> {
+export async function makeWorld(opts: { titles?: number; rest?: PgRest; storage?: KeyStore | null; now?: () => number } = {}): Promise<World> {
   worlds += 1;
   const host = `https://auth${worlds}.example.test`;
   const rest = opts.rest ?? (await PgRest.start());
@@ -102,7 +102,7 @@ export async function makeWorld(opts: { titles?: number; rest?: PgRest; storage?
   const page = () => {
     const root = document.createElement('div');
     document.body.replaceChildren(root);
-    const app = new App({ root, backend, auth: authSource(client), storage: opts.storage === undefined ? window.localStorage : opts.storage, win: window, now: () => Date.now(), copy: async () => undefined, mountSignIn: (slot) => void mountSignIn(slot, { client, profileClient: false, completeFromUrl: false }) });
+    const app = new App({ root, backend, auth: authSource(client), storage: opts.storage === undefined ? window.localStorage : opts.storage, win: window, now: opts.now ?? (() => Date.now()), copy: async () => undefined, mountSignIn: (slot) => void mountSignIn(slot, { client, profileClient: false, completeFromUrl: false }) });
     return { root, app };
   };
   const first = page();

@@ -53,6 +53,8 @@ const HEADERS = {
   'content-type': 'application/json; charset=utf-8',
   'cache-control': 'no-store',
   'x-content-type-options': 'nosniff',
+  // the function's own answers carry the noindex too, whether or not Netlify applies _headers to them
+  'x-robots-tag': 'noindex, nofollow',
 };
 
 const json = (status: number, value: unknown, method = 'GET', extra: Record<string, string> = {}): ApiResponse => ({

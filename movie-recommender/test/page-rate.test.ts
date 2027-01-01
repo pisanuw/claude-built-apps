@@ -163,6 +163,19 @@ describe('R1.1-2, R1.1-4: the grid past marked pages, and a load that fails', ()
     expect(names()[19]).toBe('Invented Film 0021');
   });
 
+  it('R1.2-3: a title on two pages of one load (the list moved between reads) shows once, and Next saves', async () => {
+    await filmsMarked(5);
+    // page 2 lists film 20 again, first, as a vote-ordered list can after a vote between the two reads
+    w.tmdb.override = (media, page) => (page === 2 ? [20, ...Array.from({ length: 19 }, (_, i) => 21 + i)].map((n) => fakeResult(media, n)) : undefined);
+    await open(A);
+    await gridReady();
+    expect(names().filter((n) => n === 'Invented Film 0020')).toHaveLength(1);
+    expect(names()).toEqual(Array.from({ length: 20 }, (_, i) => `Invented Film ${String(i + 6).padStart(4, '0')}`));
+    click(button(main(), 'Next'));
+    await until(() => names()[0] === 'Invented Film 0026', 'the next screen');
+    expect(w.text()).not.toContain(T.notSaved);
+  });
+
   it('says "Could not load this list" when the database cannot answer, and TMDB\'s sentence only for TMDB', async () => {
     w.rest.hold = (fn) => {
       if (fn === 'my_marks') throw new TypeError('fetch failed');

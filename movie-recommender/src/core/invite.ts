@@ -35,13 +35,30 @@ export function codeFromHash(hash: string): string | null | undefined {
   return normalizeCode(raw);
 }
 
-export function keepCode(store: KeyStore | null, code: string, now: number): void {
+/**
+ * Keeps the code with the time; true when the browser stored it. When it could not (storage blocked or missing), the
+ * page holds the code itself, with the same time and the same hour (`HeldCode`, App.setPerson); when it could, the
+ * store alone decides, so a code it no longer holds (past the hour, or used or declined in another tab) stays gone.
+ */
+export function keepCode(store: KeyStore | null, code: string, now: number): boolean {
+  if (!store) return false;
   try {
-    store?.setItem(INVITE_KEY, JSON.stringify({ code, at: now }));
+    store.setItem(INVITE_KEY, JSON.stringify({ code, at: now }));
+    return true;
   } catch {
-    // a blocked store (like a missing one) keeps nothing; the page itself holds the code (App.setPerson) until it is
-    // reloaded, someone signs out, or another person signs in
+    return false;
   }
+}
+
+/** A code the page holds in memory because the browser could not store it, with the time it was taken. */
+export interface HeldCode {
+  code: string;
+  at: number;
+}
+
+/** The held code while it is younger than an hour (the same rule as `keptCode`), else null. */
+export function freshHeld(held: HeldCode | null, now: number): string | null {
+  return held && now - held.at >= 0 && now - held.at < INVITE_MAX_MS ? held.code : null;
 }
 
 /** The kept code if it is younger than an hour; an older or unreadable one is removed. */

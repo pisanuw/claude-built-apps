@@ -375,7 +375,8 @@ begin
     'member', mine.user_id is not null,
     'starter', mine.user_id is not null and g.started_by = me,
     'admin', app_movie_recommender._is_admin(me),
-    'partner', case when other is null then null else pg_catalog.jsonb_build_object('name', app_movie_recommender._name_of(other)) end,
+    -- the partner's name and when they joined: the page tells two partners apart by both, never by the name alone
+    'partner', case when other is null then null else pg_catalog.jsonb_build_object('name', app_movie_recommender._name_of(other), 'since', pg_catalog.to_jsonb(theirs.joined_at) #>> '{}') end,
     'invite', case when inv is null then null else pg_catalog.jsonb_build_object('expires_at', pg_catalog.to_jsonb(inv) #>> '{}') end,
     'has_marks', exists (select 1 from app_movie_recommender.marks m where m.user_id = me),
     'share', pg_catalog.jsonb_build_object(
@@ -639,6 +640,7 @@ declare
   lim integer := least(greatest(coalesce(p_limit, 60), 1), 60);
   got jsonb;
   n integer;
+  since timestamptz;
 begin
   if not exists (select 1 from app_movie_recommender.members m where m.user_id = me) then
     return app_movie_recommender._no('not_member');
@@ -648,6 +650,7 @@ begin
     return app_movie_recommender._no('bad_input');
   end if;
   other := app_movie_recommender._partner_of(me);
+  select m.joined_at into since from app_movie_recommender.members m where m.user_id = other;
   select coalesce(pg_catalog.jsonb_agg(x.card order by x.ord), '[]'::jsonb), count(*) into got, n
   from (
     select app_movie_recommender._card(a.media, a.tmdb_id) || pg_catalog.jsonb_build_object('mine', a.rating, 'theirs', b.rating) as card,
@@ -664,7 +667,9 @@ begin
   if n > lim then
     got := got - lim;  -- the extra row only says that another page exists
   end if;
-  return pg_catalog.jsonb_build_object('ok', true, 'me', me, 'items', got, 'more', n > lim);
+  -- the partner these items were computed with, as my_status gives it, so the page draws them under the right name
+  return pg_catalog.jsonb_build_object('ok', true, 'me', me, 'items', got, 'more', n > lim,
+    'partner', case when other is null then null else pg_catalog.jsonb_build_object('name', app_movie_recommender._name_of(other), 'since', pg_catalog.to_jsonb(since) #>> '{}') end);
 end $$;
 
 -- For HintWise admins (the page is milestone 7): who signed in, newest first, no rating, mark, count or pairing.

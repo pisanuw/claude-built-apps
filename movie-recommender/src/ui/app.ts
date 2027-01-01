@@ -14,8 +14,8 @@
  */
 import { h, type Child } from './dom';
 import { aboutPage } from './about';
-import { BackendError, type Backend, type Card, type Mark, type Status, type TitlePage } from '../app/backend';
-import { codeFromHash, forgetCode, inviteLink, keepCode, keptCode, normalizeCode, type KeyStore } from '../core/invite';
+import { BackendError, type Backend, type Card, type Mark, type Partner, type Status, type TitlePage } from '../app/backend';
+import { codeFromHash, forgetCode, freshHeld, inviteLink, keepCode, keptCode, normalizeCode, type HeldCode, type KeyStore } from '../core/invite';
 import { acceptText, APP_NAME, PROMISE, RATINGS, ratingLabel, SKIP_LABEL, T } from '../core/words';
 import type { Media, TitleItem } from '../core/title';
 
@@ -95,11 +95,13 @@ interface LikedState {
   more: boolean;
   state: 'idle' | 'loading' | 'ok' | 'error';
   busy: boolean;
-  /** The partner's name when the items were read: items read for another partner are never drawn under this one. */
-  partner: string | null;
+  /** The partner the items were computed with, as both_liked's own answer names them (R1.2-1). */
+  partner: Partner | null;
 }
 
 const keyOf = (t: { media: Media; id: number }) => `${t.media}:${t.id}`;
+/** The same partner: the same name and the same time of joining (a name alone can be shared, or "your partner"). */
+const samePartner = (a: Partner | null | undefined, b: Partner | null | undefined) => (a?.name ?? null) === (b?.name ?? null) && (a?.since ?? null) === (b?.since ?? null);
 const kindWord = (k: Media) => (k === 'movie' ? 'Films' : 'Series');
 
 function freshGrid(): GridState {
@@ -130,6 +132,8 @@ export class App {
   private liked: LikedState = freshLiked();
   private invite: { code: string | null; state: 'idle' | 'loading' | 'ok' | 'invalid' | 'error'; name: string; busy: boolean; message: string } = { code: null, state: 'idle', name: '', busy: false, message: '' };
   private made: { code: string; link: string; copied: boolean } | null = null;
+  /** The invitation code, only while the browser could not store it (R1.1-5, R1.2-2); the hour applies to it too. */
+  private held: HeldCode | null = null;
   private pair = { busy: false, message: '', confirm: null as null | 'leave' | 'remove' };
   private typedCode = '';
   private typedMessage = '';
@@ -200,21 +204,39 @@ export class App {
     const before = this.person;
     if (before !== undefined && (before?.id ?? null) === (p?.id ?? null)) return;
     this.authFailed = false;
-    // The code this page holds stays across the first sign-in answer and a sign-in from nobody, so a browser that
-    // keeps nothing (storage blocked) still shows the invitation; a sign-out or another person drops it (R1.1-5).
-    const held = before ? null : this.invite.code;
+    // A code held in memory (storage blocked) stays across the first sign-in answer and a sign-in from nobody, for its
+    // hour; a sign-out or another person drops it (R1.1-5). With storage working, only the stored code counts (R1.2-2).
+    if (before) this.held = null;
     this.reset();
     this.person = p;
     if (!p) {
       // a sign-out (not the first answer of a page that was never signed in) clears the invitation code held
-      if (before) forgetCode(this.d.storage);
-      this.invite = { code: keptCode(this.d.storage, this.d.now()) ?? held, state: 'idle', name: '', busy: false, message: '' };
+      if (before) this.forget();
+      this.invite = { code: this.codeNow(), state: 'idle', name: '', busy: false, message: '' };
       this.render();
       return;
     }
-    this.invite.code = keptCode(this.d.storage, this.d.now()) ?? held;
+    this.invite.code = this.codeNow();
     void this.touch();
     void this.loadStatus();
+  }
+
+  /** The invitation code in this browser: the stored one, or the one held because it could not be stored. */
+  private codeNow(): string | null {
+    const now = this.d.now();
+    return keptCode(this.d.storage, now) ?? freshHeld(this.held, now);
+  }
+
+  /** Forgets the invitation code, stored or held. */
+  private forget(): void {
+    forgetCode(this.d.storage);
+    this.held = null;
+  }
+
+  /** Keeps a code: in the browser if it can, else in this page, with the time. */
+  private keep(code: string): void {
+    const now = this.d.now();
+    this.held = keepCode(this.d.storage, code, now) ? null : { code, at: now };
   }
 
   /** Drops everything of the person shown. */
@@ -272,8 +294,9 @@ export class App {
       if (!r.ok || r.me !== t.me) throw new BackendError('server');
       const first = !this.status;
       const old = this.status;
-      // the pair changed (elsewhere, or here): nothing read for the last pair stays, and an answer in flight is dropped
-      if (old && (old.member !== r.member || (old.partner?.name ?? null) !== (r.partner?.name ?? null))) this.clearShared();
+      // the pair changed (elsewhere, or here): a made invitation (used or voided by now) goes. Both liked needs no
+      // step here: it is drawn only while its own answer names the partner the status names (R1.1-1, R1.2-1)
+      if (old && (old.member !== r.member || !samePartner(old.partner, r.partner))) this.made = null;
       this.status = r;
       this.statusState = 'ok';
       if (first) {
@@ -306,7 +329,7 @@ export class App {
     // the code leaves the address bar at once, whatever it is
     w.history.replaceState(null, '', w.location.pathname + w.location.search);
     if (code) {
-      keepCode(this.d.storage, code, this.d.now());
+      this.keep(code);
       this.invite = { code, state: 'idle', name: '', busy: false, message: '' };
     }
   }
@@ -366,10 +389,10 @@ export class App {
       if (!this.still(t)) return;
       if (r.ok && r.me === t.me) this.invite = { ...this.invite, state: 'ok', name: r.inviter_name };
       else if (!r.ok && r.error === 'invalid_code') {
-        forgetCode(this.d.storage);
+        this.forget();
         this.invite = { ...this.invite, code: null, state: 'invalid' };
       } else if (!r.ok && r.error === 'already_member') {
-        forgetCode(this.d.storage);
+        this.forget();
         this.invite = { ...this.invite, code: null, state: 'idle' };
         void this.loadStatus(true);
       } else this.invite.state = 'error';
@@ -391,7 +414,7 @@ export class App {
       if (!this.still(t)) return;
       this.invite.busy = false;
       if (r.ok || r.error === 'already_member') {
-        forgetCode(this.d.storage);
+        this.forget();
         this.invite = { code: null, state: 'idle', name: '', busy: false, message: '' };
         this.status = null;
         this.route = 'home';
@@ -402,7 +425,7 @@ export class App {
         this.invite.message = T.sessionChanged;
         void this.resync();
       } else if (r.error === 'invalid_code' || r.error === 'group_full') {
-        forgetCode(this.d.storage);
+        this.forget();
         this.invite = { code: null, state: 'invalid', name: '', busy: false, message: '' };
       } else this.invite.message = T.pairError;
     } catch {
@@ -414,7 +437,7 @@ export class App {
   }
 
   private declineInvite(): void {
-    forgetCode(this.d.storage);
+    this.forget();
     this.invite = { code: null, state: 'idle', name: '', busy: false, message: '' };
     this.render();
   }
@@ -427,7 +450,7 @@ export class App {
       return;
     }
     this.typedMessage = '';
-    keepCode(this.d.storage, code, this.d.now());
+    this.keep(code);
     this.invite = { code, state: 'idle', name: '', busy: false, message: '' };
     void this.previewInvite();
   }
@@ -683,17 +706,24 @@ export class App {
     const l = this.liked;
     if (!t || !this.d.backend || l.busy) return;
     const filter = l.filter;
-    const partner = this.status?.partner?.name ?? null;
     l.busy = true;
     if (!more && l.state !== 'ok') l.state = 'loading';
     this.render();
     try {
-      const r = await this.d.backend.rpc<{ me: string; items: LikedItem[]; more: boolean }>('both_liked', { p_media: filter, p_offset: more ? l.items.length : 0, p_limit: 60, p_language: null });
+      const r = await this.d.backend.rpc<{ me: string; items: LikedItem[]; more: boolean; partner: Partner | null }>('both_liked', { p_media: filter, p_offset: more ? l.items.length : 0, p_limit: 60, p_language: null });
       if (!this.still(t) || this.liked !== l || l.filter !== filter) return;
       if (!r.ok || r.me !== t.me) throw new BackendError('server');
+      // a page of "Show more" computed with another partner than the first page is not added to it: the list starts
+      // again, after the status is read again
+      if (more && !samePartner(l.partner, r.partner)) {
+        this.liked = freshLiked(filter);
+        this.render();
+        void this.loadStatus(true);
+        return;
+      }
       l.items = more ? [...l.items, ...r.items] : r.items;
       l.more = r.more;
-      l.partner = partner;
+      l.partner = r.partner;
       l.state = 'ok';
     } catch {
       if (!this.still(t) || this.liked !== l) return;
@@ -701,6 +731,9 @@ export class App {
     }
     l.busy = false;
     this.render();
+    // the list and the status name different partners: one of them is older; read the status again, which reads the
+    // list again after it (loadRoute), until both agree; meanwhile the list is not drawn
+    if (l.state === 'ok' && !samePartner(l.partner, this.status?.partner)) void this.loadStatus(true);
   }
 
   private setFilter(f: Media | null): void {
@@ -923,7 +956,6 @@ export class App {
   private likedScreen(): Child[] {
     const s = this.status!;
     const l = this.liked;
-    const name = s.partner?.name ?? 'your partner';
     const filters = h('div', { class: 'tabs', role: 'group', 'aria-label': 'Show films, series or both' },
       ...([['Both', null], ['Films', 'movie'], ['Series', 'tv']] as [string, Media | null][]).map(([label, f]) =>
         h('button', { type: 'button', class: 'tab', 'data-key': `filter-${label}`, 'aria-pressed': String(l.filter === f), onclick: () => this.setFilter(f) }, label)));
@@ -934,8 +966,9 @@ export class App {
       return out;
     }
     if (l.state === 'error') return [...out, h('p', { class: 'error', role: 'alert' }, T.listError), h('button', { type: 'button', class: 'button', 'data-key': 'retry-liked', onclick: () => { l.state = 'idle'; void this.loadLiked(false); } }, T.tryAgain)];
-    if (l.state !== 'ok' || l.partner !== s.partner.name) return [...out, h('ul', { class: 'stubs', 'aria-hidden': 'true' }, ...Array.from({ length: 3 }, () => h('li', { class: 'stub placeholder' })))];
+    if (l.state !== 'ok' || !l.partner || !samePartner(l.partner, s.partner)) return [...out, h('ul', { class: 'stubs', 'aria-hidden': 'true' }, ...Array.from({ length: 3 }, () => h('li', { class: 'stub placeholder' })))];
     if (!l.items.length) return [...out, h('p', {}, T.nothingYet)];
+    const name = l.partner.name;
     out.push(h('ul', { class: 'stubs' }, ...l.items.map((x) => stub(x.name ?? 'A title whose name is not stored yet', x.year, x.mine, name, x.theirs))));
     if (l.more) out.push(h('button', { type: 'button', class: 'button', 'data-key': 'more', 'aria-disabled': l.busy ? 'true' : null, onclick: () => void this.loadLiked(true) }, 'Show more'));
     return out;
