@@ -3,8 +3,9 @@ import './lib/hw-theme.js';
 import './styles.css';
 import { defaultRedirect, mountSignIn, onAuth, signInWithGoogle } from './lib/auth';
 import { hubClient, supabaseLadder } from './lib/ladder';
-import { supabaseStore, type StoreClient } from './lib/store';
-import { getSupabase, hasSupabase } from './lib/supabase';
+import { personStores } from './lib/person-client';
+import type { StoreClient } from './lib/store';
+import { getSupabase, hasSupabase, supabaseEnv } from './lib/supabase';
 import { openEmailPanel } from './ui/account';
 import { mountApp, type AccountDeps } from './ui/app';
 import { rememberRoute, restoreRoute } from './ui/return-route';
@@ -24,10 +25,12 @@ const root = document.getElementById('app');
 if (!root) throw new Error('index.html needs <div id="app">');
 
 // Sign-in, Save and My bots appear only in a build with the public Supabase values (deploy/target.yml); preview builds stay offline.
-const account: AccountDeps | undefined = hasSupabase()
+const env = supabaseEnv();
+const account: AccountDeps | undefined = env
   ? {
       onPerson: (cb) => void onAuth((u) => cb(u ? { id: u.id, email: u.email ?? null } : null)),
-      storeFor: (id) => supabaseStore(getSupabase() as unknown as StoreClient, id),
+      // `storeFor` and `ladderFor`: each request carries that person's own token or is not sent.
+      ...personStores(getSupabase, env),
       signInWithGoogle: () => {
         rememberRoute(tabStore, location.hash);
         void signInWithGoogle(defaultRedirect());
@@ -36,7 +39,7 @@ const account: AccountDeps | undefined = hasSupabase()
     }
   : undefined;
 
-// The ladders (milestone 5) read the same database, signed out too; the hub's admin routes carry the admin's token.
+// The ladders (milestone 5) as a signed-out visitor reads them: only what is public. The hub's admin routes carry the admin's token.
 const ladder = hasSupabase() ? supabaseLadder(getSupabase() as unknown as StoreClient) : undefined;
 const hub = hasSupabase()
   ? hubClient(async () => {

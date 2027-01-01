@@ -37,6 +37,8 @@ export interface AccountDeps {
   /** Calls back with the person now and on every change (null when signed out). */
   onPerson(cb: (p: Person | null) => void): void;
   storeFor(userId: string): BotStore;
+  /** The ladders as this person, their own calls included; absent: `AppDeps.ladder` serves everyone. */
+  ladderFor?(userId: string): LadderStore;
   signInWithGoogle(): void;
   /** Opens the top bar's "Email code" panel. */
   openEmailCode(): void;
@@ -56,7 +58,7 @@ export interface AppDeps extends Pick<ViewerDeps, 'readToken' | 'raf' | 'cancelR
   download?: (name: string, text: string, type?: string) => void;
   /** The page's address hash and its change event (tests pass their own). */
   location?: { hash: string };
-  /** The ladders (milestone 5), for visitors too; absent in a build without the Supabase values. */
+  /** The ladders (milestone 5) for a signed-out visitor (a person's are `AccountDeps.ladderFor`); absent in a build without the Supabase values. */
   ladder?: LadderStore;
   /** The hub's admin routes ("Run round now", "Authorize the runner"). */
   hub?: Hub;
@@ -320,6 +322,8 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
   let save: SaveFlow | null = null;
   let person: Person | null = null;
   let store: BotStore | null = null;
+  /** The ladders as the person signed in, or as a visitor. */
+  let ladder: LadderStore | null = deps.ladder ?? null;
   /** Counts changes of person: an answer asked for before one is dropped when it arrives (R2.1-1). */
   let epoch = 0;
   /** Counts the pages shown: an answer for a page that has gone, or for another person, is dropped. */
@@ -587,12 +591,13 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
       epoch++;
       person = p;
       store = p ? account.storeFor(p.id) : null;
+      ladder = (p && account.ladderFor?.(p.id)) || (deps.ladder ?? null);
       myBotsLink.hidden = !p;
       classesLink.hidden = !p;
       adminLink.hidden = true;
-      if (p && deps.ladder) {
+      if (p && ladder) {
         const asked = epoch;
-        void deps.ladder.isAdmin().then((r) => {
+        void ladder.isAdmin().then((r) => {
           if (asked === epoch) adminLink.hidden = !(r.ok && r.value);
         });
       }
@@ -702,7 +707,7 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
       const gen = pageGen;
       const asked = epoch;
       const ctx: PageCtx = {
-        ladder: deps.ladder ?? null,
+        ladder,
         person,
         bots: person ? store : null,
         renamedBot: (id, name) => {
@@ -733,7 +738,8 @@ export function mountApp(root: HTMLElement, deps: AppDeps): App {
       else
         mountMyBots(other, {
           store,
-          ladder: deps.ladder && person ? { store: deps.ladder, userId: person.id } : undefined,
+          account: person?.email ?? person?.id ?? '',
+          ladder: ladder && person ? { store: ladder, userId: person.id } : undefined,
           confirm: confirmFn,
           download: deps.download ?? browserDownload,
           open: (source, bot) => still() && openInEditor(source, bot),
