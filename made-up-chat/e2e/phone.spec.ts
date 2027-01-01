@@ -59,6 +59,30 @@ test('AC-14: any other failure shows the picture with "Press and hold the pictur
   await expect(link).toBeFocused();
 });
 
+test('AC-14 as CR-5 words it (D-36): a share that fails after an edit shows nothing, and the next press shares the current picture', async ({ page }) => {
+  await page.addInitScript(SHARE_STUB, 'held');
+  await open(page);
+  await page.locator('button.pri').tap();
+  await page.getByLabel('Message 2', { exact: true }).fill('Edited while the share sheet was open');
+  await page.evaluate(() => (window as unknown as { __failShare: () => void }).__failShare());
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __shared: unknown[] }).__shared.length)).toBe(1);
+  await page.evaluate(() => new Promise((r) => setTimeout(r, 50)));
+  await expect(page.locator('.hold')).toBeHidden();
+  await page.locator('button.pri').tap();
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __shared: unknown[] }).__shared.length)).toBe(2);
+  const b64 = await page.evaluate(async () => {
+    const f = (window as unknown as { __shared: { files: File[] }[] }).__shared[1].files[0];
+    const bytes = new Uint8Array(await f.arrayBuffer());
+    let s = '';
+    for (const b of bytes) s += String.fromCharCode(b);
+    return btoa(s);
+  });
+  expect(await differsFromPreview(page, b64)).toBe(0);
+  // The nearest right case: a failure with no edit in between shows the picture to hold.
+  await page.evaluate(() => (window as unknown as { __failShare: () => void }).__failShare());
+  await expect(page.getByText('Press and hold the picture to save it.')).toBeVisible();
+});
+
 test('S2-6: a touch-first device without file sharing shows the picture to press and hold, with the download link', async ({ page }) => {
   await page.addInitScript(SHARE_STUB, 'no-files');
   await open(page);
