@@ -106,7 +106,7 @@ describe('what the readers find', () => {
 
   it('a street written as one word, up to 60 letters before its ending', () => {
     const found = (text: string) => findAddresses(readPage(`<address>${text}</address>`).root, [], []).map((a) => a.text);
-    for (const street of ['Hauptstraße 5', 'Königstraße 12', 'Übergasse 1', 'Bürgermeisterschmidtstrasse 101', 'Schlossplatz 2', 'Steinweg 7', `B${'a'.repeat(60)}allee 3`]) expect(found(street)).toEqual([street]);
+    for (const street of ['Hauptstraße 5', 'Königstraße 12', 'Übergasse 1', 'Bürgermeisterschmidtstrasse 101', 'Schlossplatz 2', 'Steinweg 7', 'Auweg 5', 'Crééweg 5', `B${'a'.repeat(60)}allee 3`]) expect(found(street)).toEqual([street]);
     for (const other of ['Weg 5', 'Xweg 5', 'Hauptstraße', `B${'a'.repeat(61)}allee 3`]) expect(found(other)).toEqual([]);
   });
 
