@@ -57,7 +57,8 @@ export function replaceDeleteControls(slot: HTMLElement): () => void {
  */
 export function startSignIn(slot: HTMLElement, deleteWorks: boolean = DELETE_ACCOUNT_WORKS, catchUpMs: number = STORAGE_CATCH_UP_MS): AuthLink {
   if (!deleteWorks) replaceDeleteControls(slot);
-  const deleteControl = (client: AuthClient, onDeleted: (message: string) => void) => (deleteWorks ? deleteControlFor(client, onDeleted) : deleteNotice(slot.ownerDocument));
+  const deleteControl = (client: AuthClient, onDeleted: (message: string) => void, personId: string) =>
+    deleteWorks ? deleteControlFor(client, onDeleted, personId) : deleteNotice(slot.ownerDocument);
   if (!hasSupabase()) {
     const client: AuthClient = previewAuthClient();
     mountSignIn(slot, { client, sendLink: previewSendLink, profileClient: false, completeFromUrl: false });
@@ -67,7 +68,7 @@ export function startSignIn(slot: HTMLElement, deleteWorks: boolean = DELETE_ACC
         return () => undefined;
       },
       api: null,
-      deleteControl: (onDeleted) => deleteControl(client, onDeleted),
+      deleteControl: (onDeleted, personId) => deleteControl(client, onDeleted, personId),
     };
   }
   const client = getSupabase();
@@ -81,7 +82,7 @@ export function startSignIn(slot: HTMLElement, deleteWorks: boolean = DELETE_ACC
         callback(user ? { id: user.id, email: user.email ?? null } : null);
       }, client),
     api: supabaseAccountApi(client, tokens.tokenFor),
-    deleteControl: (onDeleted) => deleteControl(client, onDeleted),
+    deleteControl: (onDeleted, personId) => deleteControl(client, onDeleted, personId),
   };
 }
 
@@ -90,8 +91,9 @@ export const onlyDeletions = (onDeleted: (message: string) => void) => (message:
   if (message !== SIGN_IN_AGAIN) onDeleted(message);
 };
 
-export function deleteControlFor(client: AuthClient, onDeleted: (message: string) => void): HTMLElement {
-  return deleteAccountControl({ client, onDone: onlyDeletions(onDeleted) });
+/** `personId` is the person the page shows: nobody else is deleted, whoever is signed in by the press. */
+export function deleteControlFor(client: AuthClient, onDeleted: (message: string) => void, personId: string): HTMLElement {
+  return deleteAccountControl({ client, expectedUserId: personId, onDone: onlyDeletions(onDeleted) });
 }
 
 /** What the token choice needs of a session. */

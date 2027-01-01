@@ -40,8 +40,8 @@ export interface AuthLink {
   subscribe(callback: (person: Person | null) => void): () => void;
   /** The account's data, or null in a build without Supabase env (nobody can sign in there). */
   api: AccountApi | null;
-  /** The template's "Delete my account" control, for `#/data` (AC-36); `onDeleted` runs once the account is deleted. */
-  deleteControl(onDeleted: (message: string) => void): HTMLElement;
+  /** The template's "Delete my account" control, for `#/data` (AC-36), for `personId`, the person the page shows; `onDeleted` runs once the account is deleted. */
+  deleteControl(onDeleted: (message: string) => void, personId: string): HTMLElement;
 }
 
 export type AccountState = 'loading' | 'ready' | 'error';
@@ -550,9 +550,9 @@ export class Account {
     return api.adminUsers(this.person.id);
   }
 
-  /** The template's "Delete my account", once the sign-in library has loaded. */
-  deleteControl(onDeleted: (message: string) => void): HTMLElement | null {
-    return this.link?.deleteControl(onDeleted) ?? null;
+  /** The template's "Delete my account" for `personId`, the person the page shows, once the sign-in library has loaded. */
+  deleteControl(onDeleted: (message: string) => void, personId: string): HTMLElement | null {
+    return this.link?.deleteControl(onDeleted, personId) ?? null;
   }
 
   // ---- A change of person ----

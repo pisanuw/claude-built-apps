@@ -57,7 +57,7 @@ export function renderData(main: HTMLElement, account: Account): { heading: HTML
           farewell = '';
           off();
         });
-      })
+      }, person.id)
     : null;
 
   // While a deletion runs, the buttons do nothing (they stay focusable, so the focus is not lost).

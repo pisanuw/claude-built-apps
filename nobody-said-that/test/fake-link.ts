@@ -133,7 +133,7 @@ export class FakeLink implements AuthLink {
     });
     return () => this.callbacks.delete(callback);
   }
-  deleteControl(_onDeleted: (message: string) => void): HTMLElement {
+  deleteControl(_onDeleted: (message: string) => void, _personId: string): HTMLElement {
     return document.createElement('details');
   }
   /** A sign-in or sign-out in this tab: the storage changes, then the library's event (or the same person again). */

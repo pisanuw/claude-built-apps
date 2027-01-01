@@ -9,6 +9,9 @@ import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PRIVACY } from '../src/core/messages';
 import { PROGRESS_KEY } from '../src/core/progress';
+import { SIGN_IN_CHANGED } from '../src/lib/account';
+import type { AuthClient } from '../src/lib/auth';
+import { deleteControlFor } from '../src/signin';
 import { Account } from '../src/ui/account';
 import { shownTime } from '../src/ui/admin-view';
 import { startApp } from '../src/ui/app';
@@ -57,6 +60,8 @@ afterEach(() => {
   stop();
   stop = () => {};
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
 });
 
 describe('AC-33 the home page signed in', () => {
@@ -358,6 +363,46 @@ describe('AC-36 #/data', () => {
     go('#/cases');
     go('#/data');
     expect(q('[data-testid="data-status"]').textContent).toBe('');
+  });
+
+  it('"Delete my account" on the page deletes the person it shows, and nobody when the session is no longer theirs', async () => {
+    vi.stubEnv('VITE_SUPABASE_URL', 'https://auth.hintwise.org');
+    vi.stubEnv('VITE_SUPABASE_ANON_KEY', 'anon-key');
+    const asked: unknown[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init: RequestInit) => (asked.push(JSON.parse(String(init.body))), new Response(JSON.stringify({ status: 'error', message: 'Not now.' }), { status: 500 }))),
+    );
+    let session = A.id;
+    const client = { auth: { getSession: async () => ({ data: { session: { access_token: `${session}-token`, user: { id: session } } }, error: null }), signOut: async () => ({ error: null }) } } as unknown as AuthClient;
+    link.deleteControl = (onDeleted, personId) => deleteControlFor(client, onDeleted, personId);
+    open('#/data', A);
+    await flush();
+    const press = async () => {
+      const box = q('.hw-account-delete');
+      const word = box.querySelector('input')!;
+      word.value = 'DELETE';
+      word.dispatchEvent(new Event('input'));
+      box.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+      const said = box.querySelector('[role="status"]')!;
+      await vi.waitFor(() => expect(said.textContent).not.toMatch(/^(Deleting\.\.\.)?$/));
+      return said.textContent;
+    };
+    // Another tab signed B in; this page was not told.
+    session = B.id;
+    expect(await press()).toBe(SIGN_IN_CHANGED);
+    expect(asked).toEqual([]);
+    // The same press with A's own session goes out, for A; once the page shows B, for B.
+    session = A.id;
+    expect(await press()).toBe('Not now.');
+    session = B.id;
+    link.emit(B);
+    await flush();
+    expect(await press()).toBe('Not now.');
+    expect(asked).toEqual([
+      { confirm: 'DELETE', expectedUserId: A.id },
+      { confirm: 'DELETE', expectedUserId: B.id },
+    ]);
   });
 
   it('R5.1-6: when the sign-out comes after the callback, the signed-out page it draws says the message; a later visit does not', async () => {

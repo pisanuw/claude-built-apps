@@ -503,7 +503,7 @@ describe('AC-55 "Delete my account" before and after the platform\'s redeploy', 
   it('the switch is one line of src/release.ts, and the page\'s default follows it: the notice while false, the control once true (D-77, R6.1-4)', () => {
     const line = /^export const DELETE_ACCOUNT_WORKS = (true|false);$/m.exec(readFileSync('src/release.ts', 'utf8'));
     expect(line?.[1]).toBe(String(DELETE_ACCOUNT_WORKS));
-    const shipped = startSignIn(document.createElement('div')).deleteControl(() => undefined);
+    const shipped = startSignIn(document.createElement('div')).deleteControl(() => undefined, A.id);
     expect(shipped.getAttribute('data-testid') === 'delete-notice').toBe(!DELETE_ACCOUNT_WORKS);
     expect(shipped.classList.contains('hw-account-delete')).toBe(DELETE_ACCOUNT_WORKS);
   });
@@ -544,11 +544,15 @@ describe('AC-55 "Delete my account" before and after the platform\'s redeploy', 
     const user = { id: A.id, email: A.email, aud: 'authenticated', role: 'authenticated', app_metadata: {}, user_metadata: {} };
     localStorage.setItem('sb-auth-auth-token', JSON.stringify({ access_token: `${b64({ alg: 'HS256' })}.${b64({ sub: A.id, exp })}.c2ln`, token_type: 'bearer', expires_in: 3600, expires_at: exp, refresh_token: 'r', user }));
     const requests: string[] = [];
+    const asked: unknown[] = [];
     vi.stubGlobal(
       'fetch',
-      vi.fn(async (url: string) => {
+      vi.fn(async (url: string, init?: RequestInit) => {
         requests.push(String(url));
-        if (String(url).includes('/functions/v1/delete-account')) return deleteAnswer();
+        if (String(url).includes('/functions/v1/delete-account')) {
+          asked.push(JSON.parse(String(init?.body)));
+          return deleteAnswer();
+        }
         return new Response(JSON.stringify(String(url).includes('/auth/v1/user') ? user : null), { status: 200, headers: { 'content-type': 'application/json' } });
       }),
     );
@@ -556,7 +560,7 @@ describe('AC-55 "Delete my account" before and after the platform\'s redeploy', 
     document.body.append(slot);
     const link = startSignIn(slot, deleteWorks);
     await vi.waitFor(() => expect(slot.querySelector('.hw-signin-person')).not.toBeNull());
-    return { slot, link, requests };
+    return { slot, link, requests, asked };
   }
 
   it('(a) before the redeploy, with a delete request that would be refused: the panel and #/data show the notice, and no request is made', async () => {
@@ -567,7 +571,7 @@ describe('AC-55 "Delete my account" before and after the platform\'s redeploy', 
     expect(panel.querySelector('.hw-account-delete')).toBeNull();
     expect(blocks(panel)).toContain(`${DELETE_NOTICE.title} ${DELETE_NOTICE.text}`);
     expect(panel.querySelectorAll('[data-testid="delete-notice"] input, [data-testid="delete-notice"] button')).toHaveLength(0);
-    const onPage = live.deleteControl(() => undefined);
+    const onPage = live.deleteControl(() => undefined, A.id);
     expect(onPage.getAttribute('data-testid')).toBe('delete-notice');
     expect(onPage.querySelectorAll('input, button, form')).toHaveLength(0);
     expect(requests.filter((u) => u.includes('delete-account'))).toEqual([]);
@@ -575,13 +579,13 @@ describe('AC-55 "Delete my account" before and after the platform\'s redeploy', 
   });
 
   it('(b) after it: both places offer the working control, a confirmed press sends the request, and the notice is nowhere', async () => {
-    const { slot, link: live, requests } = await signedInSlot(true, () => new Response(JSON.stringify({ status: 'deleted', message: 'Your account is deleted.' }), { status: 200 }));
+    const { slot, link: live, requests, asked } = await signedInSlot(true, () => new Response(JSON.stringify({ status: 'deleted', message: 'Your account is deleted.' }), { status: 200 }));
     (slot.querySelector('.hw-signin-person') as HTMLButtonElement).click();
     await flush();
     expect(slot.querySelector('[data-testid="delete-notice"]')).toBeNull();
     expect(slot.querySelector('details.hw-account-delete')).not.toBeNull();
     const heard: string[] = [];
-    const onPage = live.deleteControl((m) => heard.push(m));
+    const onPage = live.deleteControl((m) => heard.push(m), A.id);
     document.body.append(onPage);
     expect(onPage.tagName).toBe('DETAILS');
     const input = onPage.querySelector('input') as HTMLInputElement;
@@ -590,6 +594,8 @@ describe('AC-55 "Delete my account" before and after the platform\'s redeploy', 
     onPage.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
     await vi.waitFor(() => expect(heard).toEqual(['Your account is deleted.']));
     expect(requests.filter((u) => u.includes('delete-account'))).toEqual(['https://auth.hintwise.org/functions/v1/delete-account']);
+    // For the person it was made for: a request that names nobody deletes nothing.
+    expect(asked).toEqual([{ confirm: 'DELETE', expectedUserId: A.id }]);
     expect(slot.querySelector('[data-testid="delete-notice"]')).toBeNull();
   });
 
