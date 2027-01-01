@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { exactForPattern } from '../src/core/drift';
 import { FULL_MESSAGE } from '../src/core/list';
 import { allStrategyForms } from '../src/core/strategy';
+import { deleteAccountControl, SIGN_IN_CHANGED, type AccountClient } from '../src/lib/account';
 import { LIST_KEY } from '../src/lib/device-list';
 import { LAST_KEY } from '../src/lib/last-run';
 import { SERVICES_2, SIGN_IN_SENTENCE, SIGNED_OUT_PATTERNS_AT_SIGN_IN } from '../src/ui/about';
@@ -58,6 +59,8 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
   for (const fn of listeners) dropListener('storage', fn);
   listeners = [];
 });
@@ -563,6 +566,51 @@ describe('AC-33 My data', () => {
     await settle();
     expect($('.data').textContent).toContain('You are not signed in.');
     expect($('.data-status').textContent).toBe('Your account is deleted.');
+  });
+
+  it('"Delete my account" on the screen deletes the person it shows, and nobody when the session is no longer theirs', async () => {
+    vi.stubEnv('VITE_SUPABASE_URL', 'https://auth.hintwise.org');
+    vi.stubEnv('VITE_SUPABASE_ANON_KEY', 'anon-key');
+    const asked: unknown[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init: RequestInit) => (asked.push(JSON.parse(String(init.body))), new Response(JSON.stringify({ status: 'error', message: 'Not now.' }), { status: 500 }))),
+    );
+    let session = ANN.id;
+    const client = { auth: { getSession: async () => ({ data: { session: { access_token: `${session}-token`, user: { id: session } } }, error: null }), signOut: async () => ({ error: null }) } } as unknown as AccountClient;
+    acc.link.deleteAccount = (onDone, personId) => deleteAccountControl({ client, expectedUserId: personId, onDone });
+    acc.startAs(ANN);
+    mount();
+    await settle();
+    await app.route('#/data');
+    await settle();
+    const press = async () => {
+      const box = $('.data .hw-account-delete');
+      const word = box.querySelector('input')!;
+      word.value = 'DELETE';
+      word.dispatchEvent(new Event('input'));
+      box.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+      const said = box.querySelector('[role="status"]')!;
+      await vi.waitFor(() => expect(said.textContent).not.toMatch(/^(Deleting\.\.\.)?$/));
+      return said.textContent;
+    };
+    // Another tab signed Bob in; this page was not told.
+    session = BOB.id;
+    expect(await press()).toBe(SIGN_IN_CHANGED);
+    expect(asked).toEqual([]);
+    // The same press with Ann's own session goes out, for Ann; once the screen shows Bob, for Bob.
+    session = ANN.id;
+    expect(await press()).toBe('Not now.');
+    session = BOB.id;
+    acc.signIn(BOB);
+    await settle();
+    await app.route('#/data');
+    await settle();
+    expect(await press()).toBe('Not now.');
+    expect(asked).toEqual([
+      { confirm: 'DELETE', expectedUserId: ANN.id },
+      { confirm: 'DELETE', expectedUserId: BOB.id },
+    ]);
   });
 
   it('signed out: "You have no saved patterns." with none; with some, "Clear the patterns on this device" asks first and clears them', async () => {

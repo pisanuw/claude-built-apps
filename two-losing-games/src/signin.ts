@@ -62,7 +62,7 @@ export function startSignIn(page: SignInPage): AccountLink {
         if (person) codeAsked = false;
         cb(person);
       }, client),
-    deleteAccount: (onDone) => deleteAccountControl({ client, onDone }),
+    deleteAccount: (onDone, personId) => deleteAccountControl({ client, expectedUserId: personId, onDone }),
   };
 }
 
