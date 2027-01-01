@@ -1,6 +1,6 @@
 /**
  * src/lib/person-client.ts: a call made for one person is sent with that person's token or not at all. The page's own
- * presses are in test/session-moved.test.ts and test/session-heard.test.ts; here are the two layers by themselves,
+ * presses are in test/session-moved.test.ts and the two test/session-heard files; here are the two layers by themselves,
  * over a fake of the shared client's `getSession()`.
  */
 import { beforeEach, describe, expect, it } from 'vitest';

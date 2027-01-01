@@ -29,7 +29,7 @@ export const type = (sel: string, v: string) => {
 const submit = (sel: string) => $(sel).dispatchEvent(new Event('submit', { cancelable: true }));
 const file = (sel: string, name: string, body: string) => {
   const f = new File([body], name, { lastModified: Date.parse('2026-11-05T00:00:00Z') });
-  Object.defineProperty(f, 'arrayBuffer', { value: async () => new TextEncoder().encode(body).buffer });
+  Object.defineProperty(f, 'arrayBuffer', { value: async () => new TextEncoder().encode(body).buffer, configurable: true });
   Object.defineProperty($(sel), 'files', { value: [f], configurable: true, writable: true });
   return () => void Object.defineProperty($(sel), 'files', { value: [], configurable: true, writable: true });
 };
@@ -117,6 +117,8 @@ export interface Flow {
 
 const OLD = '2026-11-05T00:00:00.000Z';
 export const ORDERS_CSV = `Name,Financial Status,Paid at,Fulfillment Status,Created at,Lineitem quantity,Lineitem name,Lineitem requires shipping,Lineitem fulfillment status\n#Ann7,paid,${OLD},unfulfilled,${OLD},1,Fox pattern,false,pending\n`;
+/** An email with a second link that may be the download, so that the result offers to test it. */
+export const TWO_LINKS = RAW.replaceAll('Shop new arrivals', 'Download the chart').replaceAll('https://juniperstitch.example/collections/new', 'https://files.juniperstitch.example/d/abc/chart.pdf');
 const connectFields = { '#shopify-domain': 'annie.myshopify.com', '#shopify-client-id': 'client-typed', '#shopify-client-secret': 'shpss_typed_secret' };
 const seedFields = { '#seed-address': 'typed@gmail.com', '#seed-sender': 'typed.example', '#seed-subject': 'typed words', '#seed-password': 'abcdefghijklmnop' };
 const fill = (fields: Record<string, string>) => () => Object.entries(fields).forEach(([k, v]) => type(k, v));
@@ -127,6 +129,7 @@ export const FLOWS: Flow[] = [
   { name: 'check a pasted email, no shop yet', without: ['shops', 'checks', 'order_scans', 'seed_inboxes', 'shop_connections', 'canary_orders', 'canary_schedules'], before: fill({ '#eml-paste': RAW }), press: () => submit('#check-form'), says: '#check-status' },
   { name: 'check an email file', before: () => void file('#eml-file', 'a.eml', RAW), press: () => submit('#check-form'), says: '#check-status' },
   { name: 'save the baseline', before: async () => { type('#eml-paste', RAW); submit('#check-form'); await quiet(); }, press: () => $('#set-baseline').click(), says: '#check-status' },
+  { name: 'test another link', before: async () => { type('#eml-paste', TWO_LINKS); submit('#check-form'); await quiet(); }, press: () => $('.others button').click(), says: '#check-status' },
   { name: 'open a check', press: () => $('[data-view]').click(), says: '#check-status' },
   { name: 'delete a check', press: () => $('[data-delete]').click(), says: '#check-status' },
   { name: 'scan an orders file', before: () => void file('#orders-file', 'typed.csv', ORDERS_CSV), press: () => submit('#scan-form'), says: '#orders-status' },

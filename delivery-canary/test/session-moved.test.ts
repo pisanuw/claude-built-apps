@@ -226,6 +226,20 @@ describe('an ordinary failure, with Ann signed in', () => {
     const cut = await broken('disconnect the shop', 0);
     expect(cut.says).toBe('Could not disconnect: shop_connections: broken');
     expect(cut.sent).toHaveLength(4);
+    const noShop = flow('connect the shop, no shop yet').without;
+    for (const [name, k, words] of [
+      ['scan an orders file', 1, 'Could not read your earlier scans: order_scans: broken'],
+      ['scan an orders file', 3, 'Scanned, but not saved: order_scans: broken'],
+      ['seed check, password kept', 0, 'broken'],
+    ] as const) {
+      const f = { ...flow(name), without: name.startsWith('scan') ? noShop : undefined };
+      const n = await ready(f);
+      host.breaks = n + k;
+      f.press();
+      await quiet();
+      expect(text(f.says)).toBe(words);
+    }
+    expect((await broken('seed check, password typed, not kept, no shop yet', 0)).says).toBe('Could not check the seed inbox: shops: broken');
     expect((await broken('check a pasted email, no shop yet', 2)).says).toBe('Checked, but not saved: checks: broken');
     expect((await broken('connect the shop, no shop yet', 1)).says).toBe('broken');
     expect((await broken('save the schedule', 0)).says).toBe('broken');
@@ -234,12 +248,54 @@ describe('an ordinary failure, with Ann signed in', () => {
     expect(look.says).toBe('Could not look in the seed inbox: broken');
     expect(look.sent.slice(0, 2)).toEqual(['POST /api/seed-check as Ann', 'PATCH canary_orders as Ann']);
     expect(look.sent.length).toBeGreaterThan(4);
-  }, 30_000);
+    // An email found, or a wait that ended, whose result the database refuses: the cards are read again all the same.
+    const found = await broken("look for an earlier canary's email, found", 4);
+    expect(found.says).toBe('The email was found, but the canary could not be updated: canary_orders: broken');
+    expect(found.sent.length).toBeGreaterThan(6);
+    const end = await broken('place a canary, no email', 10);
+    expect(end.sent[10]).toBe('PATCH canary_orders as Ann');
+    expect(end.sent.length).toBeGreaterThan(12);
+    // A failed look whose own error cannot be written down either.
+    const n = await ready(flow("look for an earlier canary's email"));
+    host.rows.shops = host.rows.shops.filter((x) => x.id !== shopId(ANN));
+    host.breaks = n + 1;
+    flow("look for an earlier canary's email").press();
+    await quiet();
+    expect(host.sent.length).toBeGreaterThan(n + 3);
+    // The connection cannot be read again: the card shows none.
+    await broken("look for an earlier canary's email", 3);
+    expect($('#shopify-connected-box').hidden).toBe(true);
+    expect(text('#canary-list')).toBe('Could not load your Shopify connection: shop_connections: broken');
+  }, 40_000);
 
   it('a history that cannot be read on a visit says what went wrong', async () => {
     await openAs(ANN, [], undefined, () => (host.breaks = 1));
     expect(host.sent[1]).toBe('GET checks as Ann');
     expect(text('#check-status')).toBe('Could not load your history: checks: broken');
+  });
+});
+
+describe('a refused press leaves the other cards as they were', () => {
+  it.each([
+    ['seed check, password kept', -1],
+    ['forget the seed inbox', -1],
+    ['disconnect the shop', -1],
+    ['delete a scan', -1],
+    ['scan an orders file', 1],
+    ["look for an earlier canary's email", -1],
+    ["look for an earlier canary's email, found", 2],
+    ['place a canary, its email arrives', 3],
+    ['place a canary, no email', 9],
+  ])('%s, cut after request %i', async (name, k) => {
+    await cut(name, k);
+    expect(text('#canary-list')).toContain('Ann1');
+    expect(text('#scan-list')).toContain('Ann orders.csv');
+    expect($<HTMLInputElement>('#seed-address').value).toBe('ann.canary@gmail.com');
+    expect($('#seed-forget').hidden).toBe(false);
+    expect(text('#sched-status')).toBe('');
+    if (!name.includes('seed')) expect(text('#seed-status')).toBe('');
+    expect($('#shopify-connected-box').hidden).toBe(false);
+    for (const b of ['#run-check', '#run-scan', '#seed-check', '#canary-place', '#sched-save', '#shopify-connect']) expect($<HTMLButtonElement>(b).disabled, b).toBe(false);
   });
 });
 

@@ -5,9 +5,9 @@
  * page must be the page he gets on a fresh visit, down to its fields, and only its own reads may go out. Like
  * test/session-moved.test.ts, it imports nothing of the fix.
  */
-import { beforeAll, describe, expect, it, vi } from 'vitest';
-import { ANN, BOB, RAW, sessionOf, shopId } from './fake-host';
-import { $, FLOWS, hears, host, late, openAs, quiet, ready, screen, signIn, text, type } from './page-flows';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ANN, BOB, RAW, shopId } from './fake-host';
+import { $, FLOWS, hears, host, openAs, quiet, ready, screen, text, TWO_LINKS, type } from './page-flows';
 
 let fresh = '';
 /** What a fresh page of Bob's reads. */
@@ -19,6 +19,17 @@ beforeAll(async () => {
   expect(fresh).toContain('Bob shop');
 }, 30_000);
 
+/** Where the page put the keyboard focus. */
+const focused: string[] = [];
+beforeEach(() => {
+  vi.spyOn(HTMLElement.prototype, 'focus').mockImplementation(function (this: HTMLElement) {
+    focused.push(this.id);
+  });
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
 const flow = (name: string) => {
   const f = FLOWS.find((x) => x.name === name);
   if (!f) throw new Error(name);
@@ -26,52 +37,30 @@ const flow = (name: string) => {
 };
 
 describe.each(FLOWS)('$name', (f) => {
-  it.each(['answered', 'refused by the server'])('ends when the page hears of Bob after any of its requests (%s): his page, his rows and nothing more', async (how) => {
+  it('ends when the page hears of Bob after any of its requests: his page, his rows and nothing more', async () => {
     const n = await ready(f);
     f.press();
     await quiet();
     const all = host.sent.slice(n);
     const last = all.map((s) => !s.startsWith('GET')).lastIndexOf(true);
     // Most presses read again at their end what every other press reads; these three read more than one card.
-    const whole = how === 'answered' && ['seed check, password kept', 'forget the seed inbox', 'disconnect the shop', "look for an earlier canary's email"].includes(f.name);
+    const whole = ['seed check, password kept', 'forget the seed inbox', 'disconnect the shop', "look for an earlier canary's email"].includes(f.name);
     for (let k = 0; k <= (whole ? all.length - 1 : Math.min(Math.max(last, 0) + 1, all.length - 1)); k += 1) {
       const m = await ready(f);
       const bobs = host.kept(BOB);
       let heard = 0;
-      if (how !== 'answered') host.breaks = m + k;
       host.after = async (i) => {
         if (i !== m + k) return;
         heard = host.sent.length;
         await hears(BOB);
+        focused.length = 0;
       };
       f.press();
       await quiet();
+      expect(focused, `after ${all[k]}`).toEqual([]);
       expect(host.sent.slice(heard).sort(), `after ${all[k]}`).toEqual(reads);
       expect(host.kept(BOB)).toBe(bobs);
       expect(screen(), `after ${all[k]}`).toBe(fresh);
-    }
-  }, 60_000);
-
-  it('ends as quietly when its next request was being refused as the page heard of him', async () => {
-    const n = await ready(f);
-    f.press();
-    await quiet();
-    const all = host.sent.slice(n);
-    const last = all.map((s) => !s.startsWith('GET')).lastIndexOf(true);
-    for (let k = -1; k <= Math.min(Math.max(last, 0), all.length - 2); k += 1) {
-      const m = await ready(f);
-      // Long enough for the page to hear of him before it gives up on her session.
-      late.ms = 8;
-      if (k < 0) signIn(sessionOf(BOB));
-      host.after = (i) => void (i === m + k && signIn(sessionOf(BOB)));
-      f.press();
-      for (let i = 0; i < 400 && host.sent.length <= m + k; i += 1) await new Promise((r) => setTimeout(r, 1));
-      await new Promise((r) => setTimeout(r, 15));
-      const heard = host.sent.length;
-      await hears(BOB);
-      await quiet(250);
-      expect(host.sent.slice(heard).sort(), `after ${all[k] ?? 'the press'}`).toEqual(reads);
-      expect(screen(), `after ${all[k] ?? 'the press'}`).toBe(fresh);
     }
   }, 60_000);
 });
@@ -112,9 +101,20 @@ describe('what Ann left open', () => {
     $('[data-view-scan]').click();
     await quiet();
     expect(text('#scan-result')).toContain('Ann orders.csv');
+    const emptied = [$('#eml-file'), $('#orders-file')].map((e) => {
+      const set = vi.fn();
+      Object.defineProperty(e, 'value', { set, get: () => '', configurable: true });
+      return set;
+    });
+    let atOnce = 'not seen';
+    host.after = (_i, request) => {
+      if (request === 'GET shops as Bob') atOnce = screen();
+    };
     await hears(BOB);
     // At once, before his rows are in.
-    expect(screen()).not.toMatch(/Ann|shpss_|abcdefghijklmnop|Meadow Cardigan/);
+    expect(atOnce).toContain('Canary orders from Shopify');
+    expect(atOnce).not.toMatch(/Ann|shpss_|abcdefghijklmnop|Meadow Cardigan/);
+    for (const set of emptied) expect(set).toHaveBeenCalledWith('');
     await quiet();
     expect(screen()).toBe(fresh);
   });
@@ -122,8 +122,7 @@ describe('what Ann left open', () => {
   it('a button drawn for her, pressed as the page changes, does nothing for him', async () => {
     const buttons = ['[data-view]', '[data-delete]', '[data-view-scan]', '[data-delete-scan]', '[data-look]', '#set-baseline', '.others button'];
     await openAs(ANN);
-    // A second link that may be the download, so that the result offers to test it.
-    type('#eml-paste', RAW.replaceAll('Shop new arrivals', 'Download the chart').replaceAll('https://juniperstitch.example/collections/new', 'https://files.juniperstitch.example/d/abc/chart.pdf'));
+    type('#eml-paste', TWO_LINKS);
     flow('check a pasted email').press();
     await quiet();
     const hers = buttons.map((b) => $(b));
@@ -173,14 +172,20 @@ describe("Bob's own presses while an answer to Ann is still out", () => {
   });
 
   it.each([
-    ['check a pasted email', '#run-check'],
-    ['scan an orders file', '#run-scan'],
-    ['seed check, password kept', '#seed-check'],
-    ['place a canary, its email arrives', '#canary-place'],
-    ['save the schedule', '#sched-save'],
-    ['connect the shop', '#shopify-connect'],
-  ])('%s: his own press goes out at once, and the end of hers does not free his button', async (name, button) => {
+    // Hers, which of its requests is held, his, and his button.
+    ['check a pasted email', 0, 'check a pasted email', '#run-check'],
+    ['test another link', 0, 'check a pasted email', '#run-check'],
+    ['scan an orders file', 0, 'scan an orders file', '#run-scan'],
+    ['scan orders from Shopify', 0, 'scan orders from Shopify', '#shopify-scan'],
+    ['scan orders from Shopify', 1, 'scan an orders file', '#run-scan'],
+    ['seed check, password kept', 0, 'seed check, password kept', '#seed-check'],
+    ['place a canary, its email arrives', 0, 'place a canary, its email arrives', '#canary-place'],
+    ['place a canary, its email arrives', 0, 'find a product', '#canary-place'],
+    ['find a product', 0, 'place a canary, its email arrives', '#canary-place'],
+    ['save the schedule', 0, 'save the schedule', '#sched-save'],
+  ])('%s, held at request %i; then his %s: it goes out at once, and the end of hers does not free it', async (name, at, his, button) => {
     const f = flow(name);
+    const g = flow(his);
     const n = await ready(f);
     let release = () => undefined as void;
     const held = new Promise<void>((r) => (release = r));
@@ -189,21 +194,26 @@ describe("Bob's own presses while an answer to Ann is still out", () => {
     const bobHeld = new Promise<void>((r) => (letBob = r));
     const open = host.open;
     Object.defineProperty(host, 'open', { get: () => open, set: () => undefined, configurable: true });
-    host.after = (i) => (i === n ? held : i === bobsOut ? bobHeld : undefined);
+    host.after = (i) => (i === n + at ? held : i === bobsOut ? bobHeld : undefined);
     f.press();
     await quiet();
+    expect(host.sent).toHaveLength(n + at + 1);
     await hears(BOB);
     await quiet();
-    await f.before?.();
+    host.found = g.found ?? false;
+    await g.before?.();
     bobsOut = host.sent.length;
-    f.press();
+    g.press();
     await quiet();
-    expect(host.sent[bobsOut]).toBe(host.sent[n].replace('as Ann', 'as Bob'));
-    const words = text(f.says);
+    expect(host.sent).toHaveLength(bobsOut + 1);
+    expect(host.sent[bobsOut]).toMatch(/ as Bob$/);
+    const words = text(g.says);
     release();
     await quiet();
-    expect(text(f.says)).toBe(words);
-    expect($<HTMLButtonElement>(button).disabled).toBe(true);
+    expect(text(g.says)).toBe(words);
+    if (his !== 'find a product') expect($<HTMLButtonElement>(button).disabled).toBe(true);
+    g.press();
+    await quiet();
     expect(host.sent).toHaveLength(bobsOut + 1);
     letBob();
     await quiet();
@@ -226,6 +236,73 @@ describe("Bob's own presses while an answer to Ann is still out", () => {
     await quiet();
     expect(host.rows.shops.map((s) => [s.id, s.name])).toEqual([[shopId(ANN), 'Ann shop'], [shopId(BOB), 'Bob renamed']]);
     expect(host.rows.checks.filter((c) => c.user_id === BOB).map((c) => c.shop_id)).toEqual([shopId(BOB), shopId(BOB)]);
+  });
+});
+
+describe('what her browser was still working out', () => {
+  /** Ann presses, `hold` keeps the browser busy, the page hears of Bob, and only then the work ends or fails. */
+  async function slow(name: string, hold: (wait: Promise<void>) => void, fails: boolean) {
+    const f = flow(name);
+    const n = await ready(f);
+    let end = () => undefined as void;
+    hold(new Promise<void>((done, fail) => (end = () => (fails ? fail(new Error('no')) : done()))));
+    f.press();
+    await quiet();
+    const bobs = host.kept(BOB);
+    const heard = host.sent.length;
+    expect(heard).toBeLessThanOrEqual(n + 1);
+    await hears(BOB);
+    await quiet();
+    end();
+    await quiet();
+    expect(host.sent.slice(heard).sort()).toEqual(reads);
+    expect(host.kept(BOB)).toBe(bobs);
+    expect(screen()).toBe(fresh);
+  }
+  const slowFile = (sel: string) => (wait: Promise<void>) => {
+    const f = $<HTMLInputElement>(sel).files![0];
+    const read = f.arrayBuffer.bind(f);
+    Object.defineProperty(f, 'arrayBuffer', { value: () => wait.then(read) });
+  };
+  const slowHash = (wait: Promise<void>) => {
+    const digest = crypto.subtle.digest.bind(crypto.subtle);
+    vi.spyOn(crypto.subtle, 'digest').mockImplementation(async (a, d) => wait.then(() => digest(a, d)));
+  };
+
+  it.each([['it ends', false], ['it fails', true]])('a file, a fingerprint: once %s, nothing is checked, scanned or said for him', async (_how, fails) => {
+    await slow('check an email file', (w) => slowFile('#eml-file')(w), fails);
+    await slow('scan an orders file', (w) => slowFile('#orders-file')(w), fails);
+    await slow('scan an orders file', slowHash, fails);
+    vi.restoreAllMocks();
+    await slow('scan orders from Shopify', slowHash, fails);
+  }, 20_000);
+
+  it("an email that is still being read does not suggest its sender in his seed inbox, or show on his page", async () => {
+    let end = () => undefined as void;
+    const wait = new Promise<void>((r) => (end = r));
+    let hold = false;
+    vi.doMock('../src/core/email', async (original) => {
+      const real = await original<typeof import('../src/core/email')>();
+      return { ...real, analyseEmail: async (raw: string) => (hold && (await wait), real.analyseEmail(raw)) };
+    });
+    try {
+      await ready(flow('check a pasted email'));
+      host.rows.seed_inboxes = host.rows.seed_inboxes.filter((r) => r.user_id === ANN);
+      hold = true;
+      flow('check a pasted email').press();
+      await quiet();
+      await hears(BOB);
+      await quiet();
+      end();
+      await quiet();
+      expect(text('#result')).toBe('');
+      expect(text('#check-status')).toBe('');
+      $('#seed-forget').click(); // reads the seed inbox again, and would fill in the sender
+      await quiet();
+      expect($<HTMLInputElement>('#seed-sender').value).toBe('');
+    } finally {
+      vi.doUnmock('../src/core/email');
+    }
   });
 });
 
@@ -277,6 +354,8 @@ describe('sign-out and sign-in of the same person', () => {
     await quiet();
     expect(host.sent.slice(n).sort()).toEqual(reads);
     expect(host.kept(BOB)).toBe(bobs);
+    expect(text('#shopify-status')).toBe('');
+    expect(text('#result')).toBe('');
     spy.mockRestore();
   });
 
