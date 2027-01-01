@@ -11,16 +11,20 @@
 # gateway for app made-up-chat with the app key. Without its two settings it answers 503 (AC-28), and the page shows
 # no free option at all until `env` below has VITE_FREE_REPLIES: 'on' (AC-26).
 #   envPassthrough: MADE_UP_CHAT_APP_KEY (repository secret, made and added only by the owner, SPEC Q3) reaches the
-#   function's environment only, never the page; until the owner adds it the runner skips it.
-#   TURNSTILE_SECRET_KEY, the platform's bot-check secret (mapped in deploy.yml), is NOT listed yet: whether this app's
-#   function may read it is the owner's answer to Q3 (T3; build/DECISIONS.md D-48).
+#   Netlify site for the function, never the page; until the owner adds it the runner skips it. Mapped in the Deploy
+#   step, it is also in every app's build environment, as that step's other secrets are.
+#   TURNSTILE_SECRET_KEY, the bot-check secret the function reads, is neither mapped in deploy.yml nor listed here yet:
+#   whether this app's function may read the platform's is the owner's answer to Q3 (T3; build/DECISIONS.md D-48, D-51).
 # Switching on (PManager, after the owner's yes to Q3; SPEC section 6, "Steps outside the code"):
 #   1. the gateway row: platform/supabase/ops/made-up-chat-llm-app.sql, then anon-setup made-up-chat
 #      --key-sha256=<hex> --app-key-only;
-#   2. here: add TURNSTILE_SECRET_KEY under envPassthrough (Q3 option 1; option 2, a widget of the app's own, also
-#      needs its secret mapped under that name and its public key as VITE_TURNSTILE_SITE_KEY under env, the platform's
-#      key being the default), and add `env:` with VITE_FREE_REPLIES: 'on'. That edit deploys it;
-#   3. the live check of S2-4: one free reply on made-up-chat.hintwise.org answers 200 from /api/replies with no
+#   2. in .github/workflows/deploy.yml, the Deploy step's env: TURNSTILE_SECRET_KEY mapped to the platform's secret
+#      (Q3 option 1: `${{ secrets.TURNSTILE_SECRET || secrets.TURNSTILE_SECRET_KEY }}`), or to the app's own secret
+#      under that name (option 2, which also sets VITE_TURNSTILE_SITE_KEY under env to its own widget's public key;
+#      the platform's key is the default);
+#   3. here, in the same change: add TURNSTILE_SECRET_KEY under envPassthrough and `env:` with
+#      VITE_FREE_REPLIES: 'on'. This edit deploys it;
+#   4. the live check of S2-4: one free reply on made-up-chat.hintwise.org answers 200 from /api/replies with no
 #      policy violation in the console.
 # The first deploy was made on 2027-01-01, on the owner's yes (SPEC Q1). package-lock.json is force-added (the root .gitignore
 # excludes lockfiles) because `npm ci` needs it.
