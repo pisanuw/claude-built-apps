@@ -355,3 +355,12 @@ test('AC-19: the header button switches the page, is remembered, and leaves the 
   await expect(page.getByRole('button', { name: 'Switch to light mode' })).toBeVisible();
   expect(await pixels(page)).toBe(before);
 });
+
+test('R1.1-6: a browser without the canvas\'s roundRect gets a plain sentence, not a blank picture', async ({ page }) => {
+  await page.addInitScript(() => {
+    delete (CanvasRenderingContext2D.prototype as { roundRect?: unknown }).roundRect;
+  });
+  await page.goto('/');
+  await expect(page.getByText('This browser is too old to draw the picture.')).toBeVisible();
+  await expect(page.locator('canvas')).toHaveCount(0);
+});
