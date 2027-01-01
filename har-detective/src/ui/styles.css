@@ -1,43 +1,56 @@
 :root {
   color-scheme: light;
-  --bg: #f1f5f9;
+  --bg: #f4f5f3;
   --panel: #ffffff;
-  --ink: #0f172a;
-  /* 4.5:1 on the page too (#64748b was 4.34:1 there). */
-  --muted: #5b6b80;
-  --line: #cbd5e1;
-  --line-soft: #e2e8f0;
-  --accent: #2563eb;
-  --accent-soft: #eff6ff;
+  --ink: #1c211e;
+  --muted: #59615c;
+  --line: #d3d8d4;
+  --line-soft: #e7eae7;
+  /* Buttons, links and the focus ring are ink; colour is left to the marker and the waterfall. */
+  --accent: #1c211e;
+  --accent-soft: #fdf6cf;
   --on-accent: #ffffff;
-  /* The severity badges' fills, under white text (#d97706 was 3.19:1). */
-  --high: #dc2626;
-  --medium: #b45309;
-  --low: #64748b;
+  /* The severity badges' fills, under white text. */
+  --high: #b3261e;
+  --medium: #8a5800;
+  --low: #5b645e;
   --on-badge: #ffffff;
   /* A failed request's name in the waterfall. */
-  --danger-text: #c81e1e;
-  --error-bg: #fef2f2;
-  --error-edge: #fecaca;
-  --error-ink: #991b1b;
-  --fix-bg: #f0fdf4;
-  --fix-edge: #bbf7d0;
-  /* The drop zone's dashed edge: 3:1 on the page and the panel (--line was 1.48:1). */
-  --drop-border: #7c8798;
-  /* The waterfall: gridlines, every other row, a highlighted row. */
-  --wf-grid: #e2e8f0;
-  --wf-alt: #f8fafc;
-  --wf-hl: rgba(253, 230, 138, 0.45);
-  /* The waterfall's phases and resource types: 3:1 on its rows, plain and highlighted. */
+  --danger-text: #b3201a;
+  --error-bg: #fdf1f0;
+  --error-edge: #efc4c0;
+  --error-ink: #8f1d17;
+  --fix-bg: #f4f5f3;
+  --fix-edge: #e1e5e1;
+  /* The edge of the drop zone and of the outlined buttons: 3:1 on the page and the panel. */
+  --drop-border: #7b857f;
+  /* The waterfall: gridlines, every other row, and the marker over a finding's requests. */
+  --wf-grid: #e1e5e1;
+  --wf-alt: #f8f9f8;
+  --wf-hl: rgba(255, 221, 51, 0.5);
+  /* What is drawn on the marker, which is bright in both themes: ink, a failed name, and the same phases and types. */
+  --on-marker: #1c211e;
+  --tick: #1c211e;
+  --m-danger: #b3201a;
+  --m-sky: #0277b5;
+  --m-amber: #b45309;
+  --m-violet: #7c4fc4;
+  --m-green: #1a7f4b;
+  --m-pink: #b832a0;
+  --m-rose: #c2415d;
+  --m-blue: #2b62d9;
+  --m-teal: #0f766e;
+  --m-slate: #6b756f;
+  /* The waterfall's phases and resource types: 3:1 on its rows, plain and marked. */
   --c-sky: #0277b5;
   --c-amber: #b45309;
-  --c-violet: #9333ea;
-  --c-green: #15803d;
-  --c-pink: #c026d3;
-  --c-rose: #e11d48;
-  --c-blue: #2563eb;
+  --c-violet: #7c4fc4;
+  --c-green: #1a7f4b;
+  --c-pink: #b832a0;
+  --c-rose: #c2415d;
+  --c-blue: #2b62d9;
   --c-teal: #0f766e;
-  --c-slate: #6b7789;
+  --c-slate: #6b756f;
 }
 
 /* Dark twice, for the switch (data-theme on <html>, set before the first paint) and for the device setting when
@@ -46,76 +59,102 @@
 @media screen {
   :root[data-theme="dark"] {
     color-scheme: dark;
-    --bg: #0b1220;
-    --panel: #131c2e;
-    --ink: #e2e8f0;
-    --muted: #94a3b8;
-    --line: #334155;
-    --line-soft: #1e293b;
-    --accent: #60a5fa;
-    --accent-soft: #172554;
-    --on-accent: #0b1220;
-    --high: #b91c1c;
-    --medium: #a14a0b;
-    --low: #475569;
+    --bg: #131514;
+    --panel: #1b1e1c;
+    --ink: #e9ece9;
+    --muted: #adb4af;
+    --line: #363c38;
+    --line-soft: #292e2b;
+    --accent: #e9ece9;
+    --accent-soft: #33301a;
+    --on-accent: #131514;
+    --high: #b3261e;
+    --medium: #8a5800;
+    --low: #5b645e;
     --on-badge: #ffffff;
-    --danger-text: #fca5a5;
-    --error-bg: #2a1215;
-    --error-edge: #7f1d1d;
-    --error-ink: #fca5a5;
-    --fix-bg: #0f2a1a;
-    --fix-edge: #166534;
-    --drop-border: #64748b;
-    --wf-grid: #243041;
-    --wf-alt: #172033;
-    --wf-hl: rgba(250, 204, 21, 0.16);
-    --c-sky: #38bdf8;
-    --c-amber: #f59e0b;
-    --c-violet: #c084fc;
-    --c-green: #4ade80;
-    --c-pink: #f0abfc;
-    --c-rose: #fb7185;
-    --c-blue: #60a5fa;
-    --c-teal: #2dd4bf;
-    --c-slate: #94a3b8;
+    --danger-text: #ffa79e;
+    --error-bg: #2c1614;
+    --error-edge: #6e2a25;
+    --error-ink: #ffb4ab;
+    --fix-bg: #232725;
+    --fix-edge: #2f3531;
+    --drop-border: #7b857f;
+    --wf-grid: #2b302d;
+    --wf-alt: #1f2321;
+    --wf-hl: rgba(255, 214, 51, 0.92);
+    --on-marker: #1c211e;
+    /* Not the ink: that is the panel's own colour here, and a tick looked like a hole in the marker. */
+    --tick: #6b4a00;
+    --m-danger: #9c1410;
+    --m-sky: #00608f;
+    --m-amber: #974100;
+    --m-violet: #6238ad;
+    --m-green: #0c6238;
+    --m-pink: #932381;
+    --m-rose: #a3264a;
+    --m-blue: #1b4dbd;
+    --m-teal: #075f58;
+    --m-slate: #505a54;
+    --c-sky: #4fb6ea;
+    --c-amber: #f0a13a;
+    --c-violet: #b79af0;
+    --c-green: #4fc08a;
+    --c-pink: #ea9add;
+    --c-rose: #f58ba0;
+    --c-blue: #7aacff;
+    --c-teal: #45cdb9;
+    --c-slate: #97a19b;
   }
 }
 
 @media screen and (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --bg: #0b1220;
-    --panel: #131c2e;
-    --ink: #e2e8f0;
-    --muted: #94a3b8;
-    --line: #334155;
-    --line-soft: #1e293b;
-    --accent: #60a5fa;
-    --accent-soft: #172554;
-    --on-accent: #0b1220;
-    --high: #b91c1c;
-    --medium: #a14a0b;
-    --low: #475569;
+    --bg: #131514;
+    --panel: #1b1e1c;
+    --ink: #e9ece9;
+    --muted: #adb4af;
+    --line: #363c38;
+    --line-soft: #292e2b;
+    --accent: #e9ece9;
+    --accent-soft: #33301a;
+    --on-accent: #131514;
+    --high: #b3261e;
+    --medium: #8a5800;
+    --low: #5b645e;
     --on-badge: #ffffff;
-    --danger-text: #fca5a5;
-    --error-bg: #2a1215;
-    --error-edge: #7f1d1d;
-    --error-ink: #fca5a5;
-    --fix-bg: #0f2a1a;
-    --fix-edge: #166534;
-    --drop-border: #64748b;
-    --wf-grid: #243041;
-    --wf-alt: #172033;
-    --wf-hl: rgba(250, 204, 21, 0.16);
-    --c-sky: #38bdf8;
-    --c-amber: #f59e0b;
-    --c-violet: #c084fc;
-    --c-green: #4ade80;
-    --c-pink: #f0abfc;
-    --c-rose: #fb7185;
-    --c-blue: #60a5fa;
-    --c-teal: #2dd4bf;
-    --c-slate: #94a3b8;
+    --danger-text: #ffa79e;
+    --error-bg: #2c1614;
+    --error-edge: #6e2a25;
+    --error-ink: #ffb4ab;
+    --fix-bg: #232725;
+    --fix-edge: #2f3531;
+    --drop-border: #7b857f;
+    --wf-grid: #2b302d;
+    --wf-alt: #1f2321;
+    --wf-hl: rgba(255, 214, 51, 0.92);
+    --on-marker: #1c211e;
+    /* Not the ink: that is the panel's own colour here, and a tick looked like a hole in the marker. */
+    --tick: #6b4a00;
+    --m-danger: #9c1410;
+    --m-sky: #00608f;
+    --m-amber: #974100;
+    --m-violet: #6238ad;
+    --m-green: #0c6238;
+    --m-pink: #932381;
+    --m-rose: #a3264a;
+    --m-blue: #1b4dbd;
+    --m-teal: #075f58;
+    --m-slate: #505a54;
+    --c-sky: #4fb6ea;
+    --c-amber: #f0a13a;
+    --c-violet: #b79af0;
+    --c-green: #4fc08a;
+    --c-pink: #ea9add;
+    --c-rose: #f58ba0;
+    --c-blue: #7aacff;
+    --c-teal: #45cdb9;
+    --c-slate: #97a19b;
   }
 }
 
@@ -126,14 +165,37 @@
 body {
   margin: 0;
   font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  font-size: 1rem;
+  line-height: 1.5;
   background: var(--bg);
   color: var(--ink);
 }
 
+p {
+  margin: 0;
+}
+
+/* Everything read off the recording (addresses, sizes, times, codes) is set as the browser's own tools set it. */
+code,
+.rank,
+.impact,
+.requests,
+.wf-type,
+.wf-tick,
+.stat .value {
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+code {
+  font-size: 0.9em;
+  overflow-wrap: anywhere;
+}
+
 #app {
-  max-width: 1150px;
+  max-width: 1200px;
   margin: 0 auto;
-  padding: 1.5rem 1rem 3rem;
+  padding: 16px 24px 48px;
 }
 
 header .title-row {
@@ -144,10 +206,26 @@ header .title-row {
 }
 
 header h1 {
-  font-size: 1.6rem;
-  margin: 0.5rem 0 0.25rem;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 1.125rem;
+  font-weight: 600;
+  line-height: 1.25;
+  margin: 0;
   min-width: 0;
 }
+
+.mark {
+  flex: none;
+  width: 28px;
+  height: 28px;
+}
+
+.mark-lens { fill: var(--wf-hl); stroke: var(--ink); stroke-width: 2; }
+.mark-handle { fill: none; stroke: var(--ink); stroke-width: 3.5; stroke-linecap: round; }
+.mark-bar,
+.mark-hit { fill: var(--on-marker); }
 
 hw-theme-toggle:not([hidden]) { display: inline-flex; flex: none; width: var(--hw-theme-toggle-size, 44px); height: var(--hw-theme-toggle-size, 44px); }
 
@@ -157,50 +235,92 @@ hw-theme-toggle:not([hidden]) { display: inline-flex; flex: none; width: var(--h
 }
 
 header .tagline {
-  color: var(--muted);
-  margin: 0 0 1rem;
+  font-size: clamp(1.75rem, 1.2rem + 2.2vw, 2.5rem);
+  font-weight: 600;
+  line-height: 1.12;
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+  margin: 20px 0 12px;
+}
+
+.intro {
+  font-size: 1.125rem;
 }
 
 .privacy {
-  font-size: 0.85rem;
+  font-size: 0.875rem;
   color: var(--muted);
-  border-left: 3px solid var(--accent);
-  padding-left: 0.6rem;
-  margin: 0.75rem 0 1.25rem;
+  margin-top: 16px;
+}
+
+/* The first screen: what to drop on the left, what comes out of it on the right. */
+.intake {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 8fr);
+  gap: 24px;
+  margin-top: 24px;
+}
+
+.pick {
+  display: flex;
+  flex-direction: column;
 }
 
 .dropzone {
   border: 2px dashed var(--drop-border);
   border-radius: 12px;
   background: var(--panel);
-  padding: 2.5rem 1rem;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: center;
+  margin-top: 16px;
+  min-height: 136px;
+  padding: 16px 24px;
   text-align: center;
+  text-wrap: balance;
   cursor: pointer;
-  transition: border-color 0.15s, background 0.15s;
+}
+
+.dropzone:hover,
+.dropzone.dragover {
+  border-color: var(--accent);
 }
 
 .dropzone.dragover {
-  border-color: var(--accent);
   background: var(--accent-soft);
 }
 
-.dropzone p {
-  margin: 0.35rem 0;
+.dropzone p:first-child {
+  margin-block: auto;
+  font-size: 1.25rem;
+}
+
+.dropzone strong {
+  font-weight: 600;
 }
 
 .dropzone .hint {
+  border-top: 1px solid var(--line-soft);
   color: var(--muted);
-  font-size: 0.85rem;
+  font-size: 0.875rem;
+  padding-top: 12px;
 }
 
 button {
   font: inherit;
-  border: 1px solid var(--line);
+  font-size: 0.9375rem;
+  border: 1px solid var(--drop-border);
   border-radius: 8px;
   background: var(--panel);
   color: var(--ink);
-  padding: 0.45rem 0.9rem;
+  min-height: 40px;
+  padding: 8px 16px;
   cursor: pointer;
+}
+
+button:hover {
+  background: var(--line-soft);
 }
 
 button.primary {
@@ -209,15 +329,15 @@ button.primary {
   color: var(--on-accent);
 }
 
-button:hover {
-  filter: brightness(0.96);
+button.primary:hover {
+  background: color-mix(in srgb, var(--accent) 85%, var(--bg));
 }
 
 .actions {
   display: flex;
-  gap: 0.5rem;
+  gap: 8px 12px;
   flex-wrap: wrap;
-  margin: 1rem 0;
+  margin-top: 16px;
   align-items: center;
 }
 
@@ -226,63 +346,253 @@ button:hover {
   border: 1px solid var(--error-edge);
   color: var(--error-ink);
   border-radius: 8px;
-  padding: 0.75rem 1rem;
-  margin: 1rem 0;
+  padding: 12px 16px;
+  margin-top: 16px;
+  overflow-wrap: anywhere;
+}
+
+#reading:not(:empty) {
+  margin-top: 12px;
+  overflow-wrap: anywhere;
+}
+
+/* The sample, on the first screen: its waterfall with one finding marked. */
+.preview {
+  min-width: 0;
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  overflow: hidden;
+}
+
+.preview figcaption {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 16px;
+  padding: 12px 16px 8px;
+  font-size: 0.875rem;
+}
+
+.preview figcaption strong {
+  font-weight: 600;
+}
+
+.preview figcaption > span {
+  color: var(--muted);
+}
+
+.key {
+  margin-left: 8px;
+  white-space: nowrap;
+}
+
+.key .swatch {
+  width: 12px;
+  height: 8px;
+  display: inline-block;
+  border-radius: 1px;
+  margin-right: 4px;
+}
+
+.preview-chart {
+  position: relative;
+}
+
+.preview-chart svg {
+  display: block;
+}
+
+.preview-note {
+  position: absolute;
+  left: 16px;
+  width: 52%;
+  color: var(--on-marker);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  font-size: 1rem;
+  line-height: 1.3;
+}
+
+.preview-note p:first-child {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.preview-note .note {
+  color: inherit;
+  margin-top: 4px;
+}
+
+.preview-fix {
+  border-top: 1px solid var(--line-soft);
+  padding: 12px 16px;
+  font-size: 0.875rem;
+}
+
+/* With a report open, the way in folds to one line and the sample makes room for the real thing. */
+.has-report .tagline {
+  font-size: 1.25rem;
+  letter-spacing: 0;
+  margin: 12px 0 0;
+}
+
+.has-report .intro,
+.has-report .preview {
+  display: none;
+}
+
+.has-report .dropzone {
+  grid-area: 1 / 1;
+}
+
+.has-report .pick .actions {
+  grid-area: 1 / 2;
+}
+
+.has-report #reading,
+.has-report #error,
+.has-report .privacy {
+  grid-column: 1 / -1;
+}
+
+.has-report .privacy {
+  max-width: 96ch;
+  margin-top: 8px;
+}
+
+.has-report .intake {
+  display: block;
+  margin-top: 16px;
+}
+
+.has-report .pick {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 24px;
+}
+
+.has-report .dropzone {
+  margin-top: 0;
+  min-height: 0;
+  padding: 12px 16px;
+  flex-flow: row wrap;
+  justify-content: flex-start;
+  align-items: baseline;
+  gap: 0 16px;
+  text-align: left;
+}
+
+.has-report .dropzone p:first-child {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.has-report .dropzone .hint {
+  border: 0;
+  padding: 0;
+}
+
+.has-report .pick .actions {
+  margin-top: 0;
+}
+
+.has-report .pick .note {
+  display: none;
+}
+
+.has-report #sample-btn {
+  background: var(--panel);
+  border-color: var(--drop-border);
+  color: var(--ink);
+}
+
+.has-report #sample-btn:hover {
+  background: var(--line-soft);
 }
 
 .panel {
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 12px;
-  padding: 1rem 1.25rem;
-  margin: 1rem 0;
+  padding: 16px 20px;
+  margin-top: 12px;
+}
+
+h2 {
+  font-size: 1.25rem;
+  font-weight: 600;
+  line-height: 1.3;
+  margin: 40px 0 4px;
+}
+
+.report-title,
+#error {
+  scroll-margin-top: 12px;
+}
+
+.report-title {
+  margin-top: 32px;
+  overflow-wrap: anywhere;
 }
 
 .narrative {
-  font-size: 1.02rem;
-  line-height: 1.55;
+  max-width: 76ch;
+  font-size: 1.0625rem;
 }
 
+/* One ruled line of figures, not a card each. */
 .stat-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
-  gap: 0.75rem;
-  margin: 1rem 0;
+  grid-template-columns: repeat(6, auto);
+  border-block: 1px solid var(--line);
+  margin-top: 20px;
 }
 
 .stat {
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  padding: 0.6rem 0.8rem;
+  padding: 12px 16px;
+  border-left: 1px solid var(--line);
+}
+
+.stat:first-child {
+  border-left: 0;
+  padding-left: 0;
 }
 
 .stat .value {
-  font-size: 1.25rem;
-  font-weight: 650;
+  font-size: 1.5rem;
+  line-height: 1.25;
+  white-space: nowrap;
 }
 
 .stat .label {
   color: var(--muted);
-  font-size: 0.78rem;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  font-size: 0.875rem;
 }
 
-.finding {
+/* The ranked list: one panel, one column for each thing, and the strips side by side read as one chart. */
+#findings:has(.finding) {
   border: 1px solid var(--line);
-  border-radius: 10px;
-  margin: 0.6rem 0;
+  border-radius: 12px;
   background: var(--panel);
+  margin-top: 12px;
+  overflow: hidden;
+}
+
+.finding + .finding {
+  border-top: 1px solid var(--line-soft);
 }
 
 .finding summary {
   display: flex;
   /* At 320 px a finding's impact went past the page's edge (350 px); it wraps to its own line now. */
   flex-wrap: wrap;
-  gap: 0.6rem;
-  align-items: baseline;
-  padding: 0.65rem 0.9rem;
+  gap: 4px 12px;
+  align-items: center;
+  min-height: 48px;
+  padding: 8px 16px;
   cursor: pointer;
   list-style: none;
 }
@@ -291,68 +601,155 @@ button:hover {
   display: none;
 }
 
-.finding .body {
-  padding: 0 0.9rem 0.9rem;
-  border-top: 1px solid var(--line-soft);
+.finding summary:hover {
+  background: var(--wf-alt);
+}
+
+.finding summary:focus-visible {
+  outline-offset: -2px;
+  border-radius: 12px;
+}
+
+.rank {
+  width: 2ch;
+  color: var(--muted);
+  font-size: 0.875rem;
+  text-align: right;
 }
 
 .badge {
-  font-size: 0.7rem;
-  font-weight: 700;
-  padding: 0.15rem 0.45rem;
-  border-radius: 6px;
+  width: 64px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 20px;
+  text-align: center;
+  border-radius: 4px;
   color: var(--on-badge);
-  text-transform: uppercase;
   flex-shrink: 0;
+}
+
+.badge::first-letter {
+  text-transform: uppercase;
 }
 
 .badge.high { background: var(--high); }
 .badge.medium { background: var(--medium); }
 .badge.low { background: var(--low); }
 
+.finding-title {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .finding .impact {
   color: var(--muted);
-  font-size: 0.8rem;
-  margin-left: auto;
-  flex-shrink: 0;
+  font-size: 0.8125rem;
+  text-align: right;
+}
+
+.strip {
+  display: block;
+  flex: none;
+  width: 260px;
+  height: 20px;
+}
+
+.strip-line { fill: var(--line); }
+.strip-tick { fill: var(--ink); }
+.wf-hl ~ .strip-tick { fill: var(--tick); }
+
+/* A clean report: the whole session on one strip, with nothing marked. */
+.clean .strip {
+  width: 100%;
+  margin-top: 12px;
+}
+
+.chevron {
+  flex: none;
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1.5;
+  transition: transform 0.15s;
+}
+
+.finding[open] .chevron {
+  transform: rotate(90deg);
+}
+
+.finding .body {
+  /* Starts under the title, past the rank and the badge. */
+  padding: 4px 44px 20px calc(16px + 2ch + 12px + 64px + 12px);
+}
+
+.finding .body > p {
+  max-width: 76ch;
 }
 
 .finding .fix {
   background: var(--fix-bg);
   border: 1px solid var(--fix-edge);
   border-radius: 8px;
-  padding: 0.5rem 0.75rem;
-  margin: 0.6rem 0;
-  font-size: 0.92rem;
+  padding: 12px 16px;
+  margin: 12px 0;
 }
 
 .finding ul.requests {
-  font-family: ui-monospace, 'SF Mono', Menlo, monospace;
-  font-size: 0.78rem;
+  list-style: none;
+  font-size: 0.8125rem;
   color: var(--muted);
-  margin: 0.4rem 0 0;
-  padding-left: 1.1rem;
+  margin: 12px 0 0;
+  padding: 0;
+}
+
+.requests li {
+  display: flex;
+  gap: 0 12px;
+  padding: 4px 0;
+}
+
+.requests li + li {
+  border-top: 1px solid var(--line-soft);
+}
+
+.requests .req {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.requests .num {
+  min-width: 9ch;
+  text-align: right;
 }
 
 .filters {
   display: flex;
-  gap: 0.8rem;
+  gap: 0 20px;
   flex-wrap: wrap;
   align-items: center;
-  margin: 0.5rem 0 0.75rem;
-  font-size: 0.88rem;
+  margin: 8px 0 0;
+  font-size: 0.875rem;
 }
 
 .filters label {
   display: inline-flex;
-  gap: 0.3rem;
+  gap: 8px;
   align-items: center;
+  min-height: 40px;
   cursor: pointer;
 }
 
+.filters input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
 .filters .swatch {
-  width: 10px;
-  height: 10px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
   display: inline-block;
 }
@@ -360,64 +757,305 @@ button:hover {
 .waterfall-scroll {
   overflow-x: auto;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 12px;
   background: var(--panel);
+}
+
+.waterfall-scroll svg {
+  display: block;
+  font-size: 12px;
+}
+
+.waterfall-scroll > .note {
+  padding: 16px;
+}
+
+#omitted:not(:empty) {
+  margin-bottom: 12px;
 }
 
 /* The waterfall's drawing, coloured here so it follows the theme (src/core/waterfall.ts sets the classes). */
 .wf-grid { stroke: var(--wf-grid); }
 .wf-tick { fill: var(--muted); }
+.wf-type { fill: var(--muted); }
+.wf-tick,
+.wf-type { font-size: 11px; }
 .wf-alt { fill: var(--wf-alt); }
 .wf-hl { fill: var(--wf-hl); }
 .wf-label { fill: var(--ink); }
 .wf-label.failed { fill: var(--danger-text); }
 
-/* One class per phase and per resource type: the fill in the waterfall, the background of a swatch. */
-.p-dns, .t-document { fill: var(--c-sky); background: var(--c-sky); }
-.p-connect, .t-script { fill: var(--c-amber); background: var(--c-amber); }
-.t-stylesheet { fill: var(--c-violet); background: var(--c-violet); }
-.p-send, .t-image { fill: var(--c-green); background: var(--c-green); }
-.t-font { fill: var(--c-pink); background: var(--c-pink); }
-.p-wait, .t-xhr { fill: var(--c-rose); background: var(--c-rose); }
+/* On the marker, every colour a row uses is the one made for it. */
+.wf-marked {
+  --ink: var(--on-marker);
+  --muted: var(--on-marker);
+  --danger-text: var(--m-danger);
+  --c-sky: var(--m-sky);
+  --c-amber: var(--m-amber);
+  --c-violet: var(--m-violet);
+  --c-green: var(--m-green);
+  --c-pink: var(--m-pink);
+  --c-rose: var(--m-rose);
+  --c-blue: var(--m-blue);
+  --c-teal: var(--m-teal);
+  --c-slate: var(--m-slate);
+}
+
+/* One class per phase and per resource type: the fill in the waterfall, the background of a swatch.
+   The phases take the colours of the browser's own Network panel (waiting green, download blue, connecting
+   orange), so red is left for what failed. */
+.p-blocked, .p-cached, .t-other, .t-font { fill: var(--c-slate); background: var(--c-slate); }
+.p-dns, .t-image, .t-media { fill: var(--c-teal); background: var(--c-teal); }
+.p-connect { fill: var(--c-amber); background: var(--c-amber); }
+.p-send, .t-xhr { fill: var(--c-violet); background: var(--c-violet); }
+.p-wait { fill: var(--c-green); background: var(--c-green); }
 .p-receive { fill: var(--c-blue); background: var(--c-blue); }
-.t-media { fill: var(--c-teal); background: var(--c-teal); }
-.p-blocked, .p-cached, .t-other { fill: var(--c-slate); background: var(--c-slate); }
+.t-document { fill: var(--c-sky); background: var(--c-sky); }
+.t-script { fill: var(--c-rose); background: var(--c-rose); }
+.t-stylesheet { fill: var(--c-pink); background: var(--c-pink); }
 
 .legend {
   display: flex;
-  gap: 1rem;
+  gap: 4px 16px;
   flex-wrap: wrap;
-  font-size: 0.78rem;
+  font-size: 0.875rem;
   color: var(--muted);
-  margin: 0.5rem 0;
+  margin: 4px 0 12px;
 }
 
 .legend .swatch {
-  width: 12px;
+  width: 16px;
   height: 8px;
   display: inline-block;
-  border-radius: 2px;
-  margin-right: 0.25rem;
+  border-radius: 1px;
+  margin-right: 8px;
 }
 
 .note {
   color: var(--muted);
-  font-size: 0.82rem;
-}
-
-h2 {
-  font-size: 1.15rem;
-  margin: 1.5rem 0 0.5rem;
+  font-size: 0.875rem;
 }
 
 footer {
-  margin-top: 2.5rem;
+  max-width: 96ch;
+  margin-top: 40px;
   color: var(--muted);
-  font-size: 0.82rem;
+  font-size: 0.875rem;
 }
 
 footer a {
   color: var(--accent);
+  text-underline-offset: 2px;
+}
+
+@media (max-width: 860px) {
+  .intake {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* The sample comes first: it says what the page does before it asks for a file. Nothing in it takes the focus,
+     so the keyboard's order stays the page's. After an error the way in, with what went wrong, comes first. */
+  #app:not(.has-error) .preview {
+    order: -1;
+  }
+
+  .stat-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .stat:nth-child(3n + 1) {
+    border-left: 0;
+    padding-left: 0;
+  }
+
+  .stat:nth-child(n + 4) {
+    border-top: 1px solid var(--line);
+  }
+
+  /* The title takes its line, and the strip the whole of the next one. */
+  .strip {
+    order: 1;
+    width: 100%;
+    height: 16px;
+    margin-top: 4px;
+  }
+
+  .finding .body {
+    padding: 4px 16px 20px;
+  }
+}
+
+@media (max-width: 640px) {
+  #app {
+    padding: 8px 16px 40px;
+  }
+
+  header .tagline {
+    margin: 8px 0;
+  }
+
+  .intake {
+    gap: 16px;
+    margin-top: 12px;
+  }
+
+  .preview figcaption {
+    padding: 8px 12px 4px;
+  }
+
+  .preview-fix {
+    padding: 8px 12px;
+  }
+
+  .dropzone {
+    min-height: 0;
+    padding: 12px 16px;
+  }
+
+  .dropzone p:first-child {
+    font-size: 1rem;
+    margin-block: 4px 12px;
+  }
+
+  .has-report .dropzone p:first-child {
+    margin: 0;
+  }
+
+  button,
+  .filters label {
+    min-height: 44px;
+  }
+
+  .preview-note {
+    font-size: 0.875rem;
+    left: 12px;
+    width: 55%;
+  }
+
+  .preview-note .note {
+    font-size: 0.8125rem;
+    margin-top: 0;
+  }
+
+  /* The lower lines of the note have room to the right: the marked bars have moved on by then. */
+  .preview-note .note {
+    white-space: nowrap;
+  }
+
+  .key-intro {
+    display: none;
+  }
+
+  .key {
+    margin: 0 8px 0 0;
+  }
+
+  .intro {
+    font-size: 1rem;
+  }
+
+  .has-report .pick {
+    display: block;
+  }
+
+  .has-report .dropzone .hint {
+    display: none;
+  }
+
+  .has-report .pick .actions {
+    margin-top: 12px;
+  }
+
+  .stat {
+    padding-inline: 8px;
+  }
+
+  .stat .value {
+    font-size: clamp(1.125rem, 5.5vw, 1.5rem);
+  }
+
+  /* Rank, severity and saving on one line, then the title, then the strip. */
+  .finding .impact {
+    flex: 1;
+  }
+
+  .finding-title {
+    order: 1;
+    flex-basis: 100%;
+  }
+
+  .requests li {
+    flex-wrap: wrap;
+  }
+
+  .requests .req {
+    flex-basis: 100%;
+  }
+
+  .requests .num {
+    min-width: 0;
+  }
+
+  footer a {
+    /* A 44 px target without moving the lines around it. */
+    padding-block: 14px;
+  }
+}
+
+@media (max-width: 350px) {
+  .preview-note {
+    font-size: 0.75rem;
+  }
+
+  .preview-note .note {
+    font-size: 0.6875rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chevron {
+    transition: none;
+  }
+}
+
+/* A reader's own colours: text, edges and buttons take them by themselves. The charts keep the page's colours, on
+   the page's own panel, because there a colour means something; the strips, which are one colour, take the reader's. */
+@media (forced-colors: active) {
+  .preview-chart,
+  .waterfall-scroll svg,
+  .mark,
+  .swatch,
+  .badge {
+    forced-color-adjust: none;
+  }
+
+  .preview-chart,
+  .waterfall-scroll svg {
+    background: var(--panel);
+  }
+
+  .mark-lens,
+  .mark-handle,
+  .chevron {
+    stroke: CanvasText;
+  }
+
+  .strip-line,
+  .strip-tick,
+  .wf-hl ~ .strip-tick {
+    fill: CanvasText;
+  }
+
+  .strip .wf-hl {
+    fill: none;
+    stroke: CanvasText;
+    stroke-width: 2;
+    vector-effect: non-scaling-stroke;
+  }
+
+  .dropzone.dragover {
+    border-color: Highlight;
+  }
 }
 
 /* Not on paper (last, so it wins). The badges keep their fill, which carries their white text. */
@@ -434,5 +1072,51 @@ footer a {
   /* Paper leaves a primary button's fill out, so its white text takes the ink. */
   button.primary {
     color: var(--ink);
+  }
+
+  .swatch {
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+
+  /* A printed report is the report: every finding open, the waterfall at the paper's width, nothing to press. */
+  #app {
+    max-width: none;
+    padding: 0;
+  }
+
+  .has-report .intake,
+  .has-report .actions,
+  .filters,
+  .finding button,
+  .chevron {
+    display: none;
+  }
+
+  .finding::details-content {
+    block-size: auto;
+    content-visibility: visible;
+  }
+
+  .finding summary,
+  .finding .fix,
+  .requests li {
+    break-inside: avoid;
+  }
+
+  h2,
+  .legend,
+  #omitted,
+  .finding summary {
+    break-after: avoid;
+  }
+
+  .waterfall-scroll {
+    overflow: visible;
+  }
+
+  .waterfall-scroll svg {
+    width: 100%;
+    height: auto;
   }
 }

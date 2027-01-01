@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { omittedRows, tickStep, waterfallSvg } from '../src/core/waterfall';
+import { evidenceStrip, omittedRows, tickStep, waterfallSvg } from '../src/core/waterfall';
 import { makeEntries } from './helpers';
 
 describe('tickStep', () => {
@@ -35,6 +35,28 @@ describe('waterfallSvg', () => {
     expect(svg.match(/class="wf-label"/g)).toHaveLength(1);
   });
 
+  it('says a row\'s type and a failure in words, not by colour alone', () => {
+    const entries = makeEntries([
+      { url: 'https://a.test/app.js', type: 'script' },
+      { url: 'https://a.test/api/x', type: 'xhr', status: 404 },
+      { url: 'https://a.test/api/y', type: 'xhr', status: 0 },
+    ]);
+    const svg = waterfallSvg(entries);
+    expect([...svg.matchAll(/class="wf-type">([^<]+)</g)].map((m) => m[1])).toEqual(['js', 'xhr', 'xhr']);
+    expect(svg).toContain('>/api/x 404</text>');
+    expect(svg).toContain('>/api/y no response</text>');
+    expect(svg).toContain('>/app.js</text>');
+  });
+
+  it('leaves the names out at label width 0, and keeps the first time inside the drawing', () => {
+    const entries = makeEntries([{ url: 'https://a.test/a', start: 0, time: 50 }, { url: 'https://a.test/b', start: 50, time: 50 }]);
+    const svg = waterfallSvg(entries, { labelWidth: 0, rowHeight: 12, width: 400, highlight: new Set([1]) });
+    expect(svg).not.toMatch(/wf-label|wf-type|<circle|wf-alt/);
+    expect(svg).toContain('text-anchor="start">0 ms');
+    expect(svg).toContain('y="34" width="400" height="12" class="wf-hl"');
+    expect(svg).toMatch(/height="8" class="p-/);
+  });
+
   it('escapes markup in URLs', () => {
     const entries = makeEntries([{ url: 'https://a.test/p?q=<script>"x"' }]);
     const svg = waterfallSvg(entries);
@@ -55,6 +77,14 @@ describe('waterfallSvg', () => {
     expect(filtered).not.toContain('class="wf-hl"');
   });
 
+  it('puts a highlighted row, its name and its bars in one group, which gives them the colours made for the marker', () => {
+    const entries = makeEntries([{ url: 'https://a.test/a' }, { url: 'https://a.test/b', status: 500 }]);
+    const groups = waterfallSvg(entries, { highlight: new Set([1]) }).match(/<g class="wf-marked">.*?<\/g><\/g>/gs);
+    expect(groups).toHaveLength(1);
+    for (const part of ['class="wf-hl"', '>/b 500</text>', 'class="p-wait"']) expect(groups![0]).toContain(part);
+    expect(waterfallSvg(entries)).not.toContain('wf-marked');
+  });
+
   it('caps rows and reports the omission count', () => {
     const entries = makeEntries(Array.from({ length: 12 }, (_, i) => ({ url: `https://a.test/r${i}` })));
     const svg = waterfallSvg(entries, { maxRows: 5 });
@@ -68,5 +98,38 @@ describe('waterfallSvg', () => {
       { url: 'https://a.test/cached.js', fromCache: true, time: 0, phases: { send: 0, wait: 0, receive: 0 } },
     ]);
     expect(waterfallSvg(entries)).toContain('width="2" height="12" class="p-cached"');
+  });
+});
+
+describe('evidenceStrip', () => {
+  const ticks = (svg: string) => [...svg.matchAll(/<rect x="([\d.]+)" y="5" width="([\d.]+)"/g)].map((m) => [Number(m[1]), Number(m[2])]);
+
+  it('draws one tick per request at its share of the session, over one marker stroke', () => {
+    const entries = makeEntries([{ start: 200, time: 100 }, { start: 500, time: 50 }]);
+    const svg = evidenceStrip(entries, 1000);
+    expect(ticks(svg)).toEqual([[200, 100], [500, 50]]);
+    expect(svg).toContain('<rect x="188.0" y="0" width="374.0" height="20" class="wf-hl"/>');
+    expect(svg).toContain('aria-hidden="true"');
+  });
+
+  it('keeps a short request visible and inside the strip, at the very end and in an empty session', () => {
+    const entries = makeEntries([{ start: 1000, time: 0 }]);
+    expect(ticks(evidenceStrip(entries, 1000))).toEqual([[990, 10]]);
+    expect(ticks(evidenceStrip(makeEntries([{ start: 0, time: 0 }]), 0))).toEqual([[0, 10]]);
+  });
+
+  it('draws the session with nothing marked when asked', () => {
+    const svg = evidenceStrip(makeEntries([{ start: 200, time: 100 }]), 1000, false);
+    expect(ticks(svg)).toEqual([[200, 100]]);
+    expect(svg).not.toContain('wf-hl');
+  });
+
+  it('keeps every tick up to 250 requests, and past that one, the longest, for each place', () => {
+    const many = (n: number) => makeEntries(Array.from({ length: n }, () => ({ start: 400, time: 20 })));
+    expect(ticks(evidenceStrip(many(250), 1000))).toHaveLength(250);
+    const long = many(20_000);
+    long[19_999].time = 90;
+    long[0].start = 0;
+    expect(ticks(evidenceStrip(long, 1000))).toEqual([[0, 20], [400, 90]]);
   });
 });

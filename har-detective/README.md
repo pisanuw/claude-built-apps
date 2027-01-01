@@ -1,4 +1,4 @@
-# HAR Detective 🕵️
+# HAR Detective
 
 Drop a browser HAR file into the page and get an interactive request waterfall
 plus a ranked, plain-English performance report: N+1 call patterns, missing
@@ -65,13 +65,20 @@ estimated impact.
   whose wire size is already far below its decoded size (the export merely
   dropped the header), and HTTP/1.1 alone is not flagged unless connections
   are actually being re-opened.
+- **One marker.** Yellow means "these are the requests in question", in the
+  sample on the first screen, each finding's strip and the waterfall, in light
+  and dark. The waterfall's phases take the colours of the browser's own
+  Network panel, and the lettering is the reader's system fonts for the same
+  reason (nothing is fetched for it either).
+- **The link picture** (`public/og.png`) is drawn from the sample session by
+  `scripts/og.html`, which says how to draw it again.
 
 ## Development
 
 ```bash
 npm install
 npm run dev        # local dev server
-npm run test       # vitest (56 tests)
+npm run test       # vitest (102 tests)
 npm run coverage   # enforces ≥85% on src/core (currently 100% statements)
 npm run lint
 npm run typecheck
