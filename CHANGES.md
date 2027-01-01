@@ -932,3 +932,5 @@ Format: `YYYY-MM-DD [type] description` (max 200 chars). Types: decision, plan, 
 
 2027-01-01 [code] practice-desk: migration copy for app_practice_desk (weeks, certificates) and its label for the shared sign-in. Nothing applied or redeployed; the owner decides.
 2027-01-01 [code] made-up-chat day 1: milestone 1 (choose a look, type both sides, save or share the picture; everything in the browser, nothing stored), spec approved in round 2, code review APPROVE in round 3 at 9283a30, Manager ACCEPT after the re-check of AC-1. Not deployed: the first deploy waits for the owner (T3).
+
+2027-01-01 [doc] docs/design-guide.md: how a new app, or an older app with a new look, is designed (owner, "1jan18:48 yes all"); linked from docs/new-app-guide.md

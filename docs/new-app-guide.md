@@ -50,6 +50,8 @@ The usual architecture (owner, 10 Nov 2026; the table in BUILD_ROUTINE.md has th
 | A long-running server | Render: a path prefix in `backend-hub` by default (owner, 22 Nov 2026): one paid instance, 0.5 CPU, 512 MB, always on. A service of its own only when the app cannot share it; a paid one needs the owner's yes |
 | DNS | Cloudflare, zone hintwise.org |
 
+**How it looks:** read `docs/design-guide.md` before the first line of CSS, and write its five lines into the spec (owner, 1 January 2027).
+
 ## 3. Deployment systems and who runs them
 
 The GitHub secrets (Netlify, Render, Cloudflare, Supabase, Resend, Anthropic) live in this repository. No cloud session can read them, so the workflows below do the work. Run them with the GitHub tools (`actions_run_trigger`). A run's inputs and logs are public: never put a secret in an input.
