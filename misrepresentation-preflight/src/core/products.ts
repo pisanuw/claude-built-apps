@@ -1,5 +1,5 @@
-import type { HTMLElement } from 'node-html-parser';
-import { decodeEntities, firstInside, hasType, labelText, meta } from './html';
+import type { HTMLElement, Node } from 'node-html-parser';
+import { decodeEntities, firstInside, hasType, labelReader, meta, type LabelReader } from './html';
 import type { Availability, Offer } from './types';
 
 /**
@@ -52,19 +52,21 @@ function str(v: unknown): string | undefined {
   return typeof v === 'string' && v.trim() ? decodeEntities(v).trim() : undefined;
 }
 
-/** All the offers inside one Product node (ProductGroup variants included). */
-function offersOf(node: Record<string, unknown>): Array<Record<string, unknown>> {
+/**
+ * All the offers inside one Product node (ProductGroup variants included). Each
+ * is put in the one list `out`, by itself: a spread has a limit on its length.
+ */
+function offersOf(node: Record<string, unknown>, out: Array<Record<string, unknown>> = []): Array<Record<string, unknown>> {
   const raw = node.offers;
   const list = Array.isArray(raw) ? raw : raw ? [raw] : [];
-  const out: Array<Record<string, unknown>> = [];
   for (const o of list) {
     if (!o || typeof o !== 'object') continue;
     const offer = o as Record<string, unknown>;
-    if (Array.isArray(offer.offers)) out.push(...(offer.offers as Array<Record<string, unknown>>));
+    if (Array.isArray(offer.offers)) for (const inner of offer.offers as Array<Record<string, unknown>>) out.push(inner);
     else out.push(offer);
   }
   if (Array.isArray(node.hasVariant)) {
-    for (const v of node.hasVariant) if (v && typeof v === 'object') out.push(...offersOf(v as Record<string, unknown>));
+    for (const v of node.hasVariant) if (v && typeof v === 'object') offersOf(v as Record<string, unknown>, out);
   }
   return out;
 }
@@ -76,7 +78,7 @@ export interface ProductRead {
   productSchemaCount: number;
 }
 
-export function readProducts(root: HTMLElement, ld: Array<Record<string, unknown>>): ProductRead {
+export function readProducts(root: HTMLElement, ld: Array<Record<string, unknown>>, labelText = labelReader()): ProductRead {
   const offers: Offer[] = [];
   const structuredPrices: number[] = [];
   const products = ld.filter((n) => hasType(n, 'Product', 'ProductGroup'));
@@ -126,28 +128,49 @@ export function readProducts(root: HTMLElement, ld: Array<Record<string, unknown
     });
   }
 
-  const visible = visibleOffer(root);
+  const visible = visibleOffer(root, labelText);
   if (visible) offers.push(visible);
   return { offers, structuredPrices, productSchemaCount: products.length + micro.length };
 }
 
+const SALE_AMOUNT = 'p.price ins .woocommerce-Price-amount';
+
 const PRICE_SELECTORS = [
   '.price-item--sale', '.price__sale .price-item', '.price-item--regular', '.product__price', '.product-price', '.product-single__price',
-  'p.price ins .woocommerce-Price-amount', 'p.price .woocommerce-Price-amount', '.summary .woocommerce-Price-amount', '[data-product-price]', '.price',
+  SALE_AMOUNT, 'p.price .woocommerce-Price-amount', '.summary .woocommerce-Price-amount', '[data-product-price]', '.price',
 ];
 
+/**
+ * What root.querySelectorAll(SALE_AMOUNT) finds, in the same order. Each amount's
+ * ancestors are looked at once: up to the nearest <ins>, then on to a p.price.
+ */
+function saleAmounts(root: HTMLElement): HTMLElement[] {
+  const sales = new Set<Node>(root.querySelectorAll('ins'));
+  const prices = new Set<Node>(root.querySelectorAll('p.price'));
+  return root.querySelectorAll('.woocommerce-Price-amount').filter((amount) => {
+    let el: Node | null = amount.parentNode;
+    while (el && !sales.has(el)) el = el.parentNode;
+    while (el && !prices.has(el)) el = el.parentNode;
+    return el !== null;
+  });
+}
+
 /** What a shopper sees: the first price on the page and the cart button's wording. */
-function visibleOffer(root: HTMLElement): Offer | null {
+function visibleOffer(root: HTMLElement, labelText: LabelReader): Offer | null {
   let price: { amount: number; currency?: string } | null = null;
+  // One element can match several selectors: its text is read once.
+  const noPrice = new Set<HTMLElement>();
   for (const sel of PRICE_SELECTORS) {
-    for (const el of root.querySelectorAll(sel)) {
+    for (const el of sel === SALE_AMOUNT ? saleAmounts(root) : root.querySelectorAll(sel)) {
       if (el.closest('[itemtype*="schema.org/Product"]') && sel === '.price') continue;
+      if (noPrice.has(el)) continue;
       const text = labelText(el);
       const p = /\d/.test(text) ? parsePrice(text) : null;
       if (p && /[$€£¥]|\b[A-Z]{3}\b/.test(text)) {
         price = p;
         break;
       }
+      noPrice.add(el);
     }
     if (price) break;
   }

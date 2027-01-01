@@ -1,5 +1,5 @@
 import type { HTMLElement } from 'node-html-parser';
-import { clip, decodeEntities, hasType, labelText, meta } from './html';
+import { clip, decodeEntities, hasType, labelReader, meta } from './html';
 import type { PageFacts } from './types';
 
 /**
@@ -12,7 +12,15 @@ const NOT_EMAIL_TLD = /\.(png|jpe?g|gif|webp|svg|avif|css|js|json|ico)$/i;
 const NOT_EMAIL_DOMAIN = /(^|\.)(example\.(com|org|net)|sentry\.io|sentry-next\.wixpress\.com|wixpress\.com|domain\.com|email\.com|yourstore\.com|yourdomain\.com)$/i;
 
 export function cleanEmail(raw: string): string | null {
-  const e = decodeURIComponent(raw).replace(/^mailto:/i, '').split('?')[0].trim().toLowerCase();
+  // Only the address is decoded, so an odd "%" in the subject after it does no
+  // harm. A "?" can also be written as an escape, so it is looked for again below.
+  let text = raw.split('?')[0];
+  try {
+    text = decodeURIComponent(text);
+  } catch {
+    // A "%" that starts no escape, as in "100%@shop.com": keep the raw text.
+  }
+  const e = text.replace(/^mailto:/i, '').split('?')[0].trim().toLowerCase();
   if (!/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,24}$/.test(e)) return null;
   const domain = e.split('@')[1];
   if (NOT_EMAIL_TLD.test(e) || NOT_EMAIL_DOMAIN.test(domain)) return null;
@@ -67,7 +75,7 @@ export function phoneKey(raw: string): string | null {
 const PHONE = /(?:\+\d{1,3}[\s.-]?)?(?:\(\d{1,4}\)[\s.-]?)?\d{2,4}(?:[\s.-]\d{2,4}){1,3}/g;
 const PHONE_WORD = /\b(phone|tel|telephone|call|text us|whats\s?app|mobile|hotline|fax)\b|☎|📞/i;
 
-export function findPhones(root: HTMLElement, lines: string[]): Array<{ digits: string; text: string }> {
+export function findPhones(root: HTMLElement, lines: string[], labelText = labelReader()): Array<{ digits: string; text: string }> {
   const out = new Map<string, string>();
   for (const a of root.querySelectorAll('a[href^="tel:"]')) {
     const href = a.getAttribute('href') ?? '';
@@ -167,8 +175,13 @@ export function postcodeOf(text: string): string | undefined {
   return n ? (n[1] ?? n[2]) : undefined;
 }
 
+/**
+ * A street written as one word ("Hauptstraße 5") has at most 60 letters between
+ * its first and its ending: the longest such names have under 40. The limit
+ * keeps the time in proportion to the text.
+ */
 const STREET =
-  /\b\d{1,5}[a-z]?\s+(?:[A-Za-zÀ-ÿ.'-]+\s+){0,4}(?:street|st\.?|avenue|ave\.?|road|rd\.?|boulevard|blvd\.?|lane|ln\.?|drive|dr\.?|way|court|ct\.?|place|pl\.?|highway|hwy\.?|parkway|pkwy\.?|square|sq\.?)(?=[\s,.]|$)|\b[A-ZÀ-Ý][a-zà-ÿ]+(?:straße|strasse|weg|gasse|platz|allee)\s+\d+|\bp\.?\s?o\.?\s+box\s+\d+/i;
+  /\b\d{1,5}[a-z]?\s+(?:[A-Za-zÀ-ÿ.'-]+\s+){0,4}(?:street|st\.?|avenue|ave\.?|road|rd\.?|boulevard|blvd\.?|lane|ln\.?|drive|dr\.?|way|court|ct\.?|place|pl\.?|highway|hwy\.?|parkway|pkwy\.?|square|sq\.?)(?=[\s,.]|$)|\b[A-ZÀ-Ý][a-zà-ÿ]{1,60}(?:straße|strasse|weg|gasse|platz|allee)\s+\d+|\bp\.?\s?o\.?\s+box\s+\d+/i;
 
 function ldAddress(a: unknown): { text: string; postcode?: string } | null {
   if (typeof a === 'string') return a.trim() ? { text: a.trim(), postcode: postcodeOf(a) } : null;

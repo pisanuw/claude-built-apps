@@ -150,22 +150,44 @@ export function firstInside(root: HTMLElement, elements: HTMLElement[], selector
   return found;
 }
 
-/** More text than any label, price or name on a page has. */
-const MAX_LABEL = 5_000;
+/**
+ * How much of an element's text is read for a label, price or name, when `read`
+ * characters and elements were read for the labels of this page before it.
+ *
+ * White space and inline scripts in the element count, so a real price can have
+ * thousands of characters before or after it (we measured up to 8,565 in all).
+ * The same text can be part of several labels, so the page has one budget for all
+ * of them. The longest page we read has 3 million characters: an ordinary page
+ * stays in the first step, and no page we know of gets to the third.
+ */
+function maxLabel(read: number): number {
+  if (read < 5_000_000) return 50_000;
+  return read < 30_000_000 ? 5_000 : 500;
+}
+
+export type LabelReader = (el: HTMLElement) => string;
 
 /**
- * An element's text (its .text), or the start of it when it is longer than a
- * label can be.
+ * A reader of labels for one page: an element's text (its .text), or the start
+ * of it when it is longer than maxLabel allows. Everything that reads labels of
+ * the same page shares one reader, and so one budget.
  */
-export function labelText(el: HTMLElement): string {
-  let text = '';
-  const todo: Node[] = [el];
-  for (let node = todo.pop(); node && text.length < MAX_LABEL; node = todo.pop()) {
-    if (node.nodeType === 3) {
-      const raw = node.rawText;
-      text += (raw.length > MAX_LABEL ? new TextNode(raw.slice(0, MAX_LABEL), node.parentNode) : node).text;
-    } else if (/^br$/i.test(node.rawTagName)) text += '\n';
-    else for (let i = node.childNodes.length - 1; i >= 0; i--) todo.push(node.childNodes[i]);
-  }
-  return text;
+export function labelReader(): LabelReader {
+  let read = 0;
+  return (el) => {
+    const max = maxLabel(read);
+    let text = '';
+    const todo: Node[] = [el];
+    for (let node = todo.pop(); node && text.length < max; node = todo.pop()) {
+      // Each node counts too: an element can hold very many with no text in them.
+      read += 1;
+      if (node.nodeType === 3) {
+        const raw = node.rawText;
+        read += Math.min(raw.length, max);
+        text += (raw.length > max ? new TextNode(raw.slice(0, max), node.parentNode) : node).text;
+      } else if (/^br$/i.test(node.rawTagName)) text += '\n';
+      else for (let i = node.childNodes.length - 1; i >= 0; i--) todo.push(node.childNodes[i]);
+    }
+    return text;
+  };
 }

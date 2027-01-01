@@ -48,7 +48,10 @@ export function cleanUrl(raw: string, base?: string): string | null {
   }
   if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
   url.hash = '';
-  for (const k of [...url.searchParams.keys()]) if (TRACKING.test(k)) url.searchParams.delete(k);
+  // Set once, and only when something was dropped: setting it rewrites the whole query.
+  const params = [...url.searchParams];
+  const kept = params.filter(([k]) => !TRACKING.test(k));
+  if (kept.length < params.length) url.search = new URLSearchParams(kept).toString();
   return url.toString();
 }
 
