@@ -22,7 +22,7 @@ export type AccountClient = Pick<SupabaseClient, 'auth'>;
 /** The word the visitor types; the function checks the same word. */
 export const CONFIRM_WORD = 'DELETE';
 
-/** `otherSession`: someone else had signed in in this browser by then, so it was not signed out; the message says so. */
+/** `otherSession`: a different account is signed in in this browser at the end, and stays so; the message says it. */
 export type DeleteResult =
   | { status: 'deleted'; message: string; otherSession?: true }
   | { status: 'data-deleted'; message: string; otherSession?: true }
@@ -70,12 +70,14 @@ export interface DeleteOptions {
  * on the session getSession() answered with, whose token is the one sent,
  * because that call may refresh the token first and answer with the session
  * of someone who signed in meanwhile. The function checks the id again.
- * After deleted, this browser's session is ended (the sign-in is gone, so
- * every other session is too). After data-deleted, every session of the
- * sign-in is ended (scope global), so a forgotten or stolen one stops too.
- * Someone else may have signed in in this browser while the request was out:
- * then their session stays, and after data-deleted the deleted person's own
- * sessions are ended with the token that was sent, which names only them.
+ * After deleted, the sign-in is gone, and every session with it. After
+ * data-deleted the sign-in is kept, so the service is asked to end all its
+ * sessions, a forgotten or stolen one too, with the token that was sent: it
+ * names only this person. That is a try: once the token has stopped working
+ * (it expired, or they signed out in another tab), their others may go on.
+ * Then this browser is signed out, unless someone else has signed in in it
+ * by now: their session stays. Each request leaves time for that, so the
+ * stored session is read after the first and again after the sign-out's own.
  */
 export async function deleteAccount(confirm: string, opts: DeleteOptions): Promise<DeleteResult> {
   const env = opts.env ?? import.meta.env;
@@ -100,12 +102,18 @@ export async function deleteAccount(confirm: string, opts: DeleteOptions): Promi
   }
   const result = toDeleteResult(res.status, await res.json().catch(() => null));
   if (result.status === 'deleted' || result.status === 'data-deleted') {
-    const stored = (await client.auth.getSession().catch(() => null))?.data.session;
-    if (stored && stored.user?.id !== opts.expectedUserId) {
-      if (result.status === 'data-deleted') await client.auth.admin.signOut(token, 'global').catch(() => undefined);
-      return { ...result, message: `${result.message} ${OTHER_SIGNED_IN}`, otherSession: true };
+    const someoneElse = async (): Promise<boolean> => {
+      const stored = (await client.auth.getSession().catch(() => null))?.data.session;
+      return Boolean(stored && stored.user?.id !== opts.expectedUserId);
+    };
+    if (result.status === 'data-deleted') await client.auth.admin.signOut(token, 'global').catch(() => undefined);
+    let other = await someoneElse();
+    if (!other) {
+      // Local: it takes the stored session away before its request, so nobody who signs in during that request loses theirs.
+      await client.auth.signOut({ scope: 'local' }).catch(() => undefined);
+      other = await someoneElse();
     }
-    await client.auth.signOut({ scope: result.status === 'deleted' ? 'local' : 'global' }).catch(() => undefined);
+    if (other) return { ...result, message: `${result.message} ${OTHER_SIGNED_IN}`, otherSession: true };
   }
   return result;
 }
@@ -114,9 +122,9 @@ export async function deleteAccount(confirm: string, opts: DeleteOptions): Promi
  * The control: a closed "Delete my account" section with what it does, a
  * box for the word DELETE and the button. `onDone` gets the message to show
  * on the signed-out panel: after the account is gone, or after "Sign in
- * again" when the sign-in was too old. Not when someone else has signed in
- * in this browser since: the message then stays in this control, so it is
- * never kept for that person's own sign-out.
+ * again" when the sign-in was too old. Not when deleteAccount found someone
+ * else signed in in this browser (otherSession): the message then stays in
+ * this control, so it is never kept for that person's own sign-out.
  *
  * Order matters to a panel that re-renders on sign-in changes: after a
  * deletion, onDone runs once deleteAccount has returned, and its sign-out's
