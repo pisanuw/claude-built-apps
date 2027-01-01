@@ -276,7 +276,7 @@ export const WHAT_WE_KEEP: readonly string[] = [
   '“Keep transcript text”, a switch on each document, adds the transcript’s text (1 MB at most) to that document’s latest 5 saved runs; turning it off removes the text from all its runs.',
   'CI runs are always saved, because the baseline needs them. They never keep transcript text.',
   'Saved runs are stored in Supabase, US East.',
-  'To take your data with you, use “Export my data” under Your data; “Delete all my data” there deletes every document, run and key, and “Delete my account” in the account menu deletes the account with everything in it.',
+  'To take your data with you, use “Export my data” under Your data; “Delete all my data” there deletes every document, run and key, and “Delete my account” in the account menu deletes all of that too, and your sign-in unless another app on the same sign-in still uses it (it tells you).',
   'Do not upload files that hold student records or other personal data you are not allowed to share.',
 ];
 

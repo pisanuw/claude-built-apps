@@ -185,8 +185,9 @@ The page's "What we keep" says the same.
   documents, runs and API key labels and dates, and **"Delete all my data"**,
   which deletes every document, run and key of yours and keeps your account.
 - **"Delete my account"**, in the account panel at the top right (press your
-  email address), deletes your account, and your data in every HintWise app but
-  UpvoteMe, PasteMD, YPai, Chess TD and MeetMe. It does not reach those five: if
+  email address), deletes your data in every HintWise app but UpvoteMe,
+  PasteMD, YPai, Chess TD and MeetMe, and your sign-in unless another app on the
+  same sign-in still uses it (it tells you). It does not reach those five: if
   you used any of them, delete what you made there, or email
   support@hintwise.org.
 
