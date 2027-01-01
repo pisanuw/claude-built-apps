@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { blockedReason, extractFacts } from '../src/core/extract';
 import { firstInside, inOneTag, labelText, readPage } from '../src/core/html';
-import { addressesIn, findAddresses, findNames, nameFromCopyright } from '../src/core/identity';
+import { addressesIn, cleanEmail, findAddresses, findEmails, findNames, nameFromCopyright } from '../src/core/identity';
 import { readProducts } from '../src/core/products';
 
 /**
@@ -41,6 +41,14 @@ describe('what the readers find', () => {
     expect(labelText(a)).toBe(a.text);
     const [button] = root.querySelectorAll('button');
     expect(labelText(button)).toBe(button.text.slice(0, 5000));
+  });
+
+  it('an address with a percent sign that starts no escape', () => {
+    expect(cleanEmail('100%@shop.com')).toBe('100%@shop.com');
+    expect(cleanEmail('mailto:hi@shop.com?subject=50% off')).toBe('hi@shop.com');
+    expect(cleanEmail('mailto:hi%40shop.com')).toBe('hi@shop.com');
+    const { root, lines } = readPage('<a href="mailto:Hi@shop.com?body=%">Write</a><p>100%@shop.com</p>');
+    expect(findEmails(root, lines)).toEqual(['hi@shop.com', '100%@shop.com']);
   });
 
   it('the first match inside each element, not the element itself', () => {

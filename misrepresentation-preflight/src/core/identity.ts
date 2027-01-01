@@ -12,7 +12,13 @@ const NOT_EMAIL_TLD = /\.(png|jpe?g|gif|webp|svg|avif|css|js|json|ico)$/i;
 const NOT_EMAIL_DOMAIN = /(^|\.)(example\.(com|org|net)|sentry\.io|sentry-next\.wixpress\.com|wixpress\.com|domain\.com|email\.com|yourstore\.com|yourdomain\.com)$/i;
 
 export function cleanEmail(raw: string): string | null {
-  const e = decodeURIComponent(raw).replace(/^mailto:/i, '').split('?')[0].trim().toLowerCase();
+  let text = raw;
+  try {
+    text = decodeURIComponent(raw);
+  } catch {
+    // A "%" that starts no escape, as in "100%@shop.com": keep the raw text.
+  }
+  const e = text.replace(/^mailto:/i, '').split('?')[0].trim().toLowerCase();
   if (!/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,24}$/.test(e)) return null;
   const domain = e.split('@')[1];
   if (NOT_EMAIL_TLD.test(e) || NOT_EMAIL_DOMAIN.test(domain)) return null;
