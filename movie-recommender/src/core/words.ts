@@ -126,9 +126,9 @@ export const keepText = (name: string): string[] => [
   'Suggestions for two still leave the title out, and your rating still counts in them.',
 ];
 
-/** CR-34 option (b), pending the owner's choice: the disclosure on screen 5 (AC-6) and the About page (AC-22). */
+/** CR-34 option (b), the owner's choice, in plain words: the disclosure on screen 5 (AC-6) and the About page (AC-22). */
 export const FACTS_DISCLOSURE =
-  "Someone who writes made-up title facts into the app's database, outside the app's pages, can learn from New for both what the other thought of a title they pick, such as whether they liked it, without rating it. This is accepted while both people are invited.";
+  "If the other person in your pair uses programming tools to get around the app, they can find out what you thought of a title they choose, such as whether you liked it, without rating it themselves. This is accepted because a pair is just two people, one invited by the other.";
 
 /** AC-31: the key of each rating button, and of Can't remember and Undo. */
 export const KEYS: Record<string, string> = { 4: '4', 3: '3', 2: '2', 1: '1', skip: '0', undo: 'U' };
@@ -140,7 +140,7 @@ export function acceptText(inviter: string): string[] {
     "Anyone can learn the other's rating of a title by rating it themselves.",
     "Suggestions for two are worked out from both sets of ratings, so a suggestion says something about the other's taste, though it never shows a rating. They also leave out what either of you has seen, so they, and how fresh a title's details are, can hint at what you have watched.",
     FACTS_DISCLOSURE,
-    "In the app's pages, nothing else you watched or thought is shared unless you choose to.",
+    'When the app is used normally, nothing else you watched or thought is shared unless you choose to.',
     `${inviter} is a HintWise admin, so the app also shows them your email address and when you first and last used it. Being an admin shows them none of your ratings.`,
     `Outside the app, whoever runs HintWise's database can read everything you mark and rate; for this app, take that to be ${inviter}.`,
   ];

@@ -151,13 +151,14 @@ describe('AC-4 to AC-7: invite and accept', () => {
     await until(() => w.text().includes('Person A invites you'));
     for (const p of acceptText('Person A')) expect(w.text()).toContain(p);
     expect(w.text()).toContain('when you first and last used it');
-    // CR-34 option (b): the disclosure word for word, then "In the app's pages," (spec/SPEC.md, screen 5)
+    // CR-34 option (b) in the owner's plain words, then "When the app is used normally," (spec/SPEC.md, screen 5)
     const shown = [...main().querySelectorAll('p')].map((p) => p.textContent);
-    const at = shown.indexOf("Someone who writes made-up title facts into the app's database, outside the app's pages, can learn from New for both what the other thought of a title they pick, such as whether they liked it, without rating it. This is accepted while both people are invited.");
+    const at = shown.indexOf("If the other person in your pair uses programming tools to get around the app, they can find out what you thought of a title they choose, such as whether you liked it, without rating it themselves. This is accepted because a pair is just two people, one invited by the other.");
     expect(at).toBeGreaterThan(0);
     expect(shown[at - 1]).toMatch(/can hint at what you have watched\.$/);
-    expect(shown[at + 1]).toBe("In the app's pages, nothing else you watched or thought is shared unless you choose to.");
+    expect(shown[at + 1]).toBe('When the app is used normally, nothing else you watched or thought is shared unless you choose to.');
     expect(w.text()).not.toContain('In the app, nothing else');
+    expect(w.text()).not.toMatch(/In the app's pages|made-up title facts/);
     expect(button(main(), 'No thanks')).not.toBeNull();
     expect(await w.rest.su(`select count(*)::int n from ${S}.members`)).toEqual([{ n: 1 }]);
     click(button(main(), 'Accept'));

@@ -68,9 +68,9 @@ describe('AC-22: the About page', () => {
     expect(text).toContain('whether the other person has rated enough (yes or no), never how many.');
     expect(text).toContain('a title kept to yourself still counts as marked');
     expect(text).toContain('"Test my suggestions" shows each of you your own numbers only.');
-    // CR-34 option (b), word for word (AC-22), and the "never shows" sentence limited to the app's pages
-    expect(text).toContain("Someone who writes made-up title facts into the app's database, outside the app's pages, can learn from New for both what the other thought of a title they pick, such as whether they liked it, without rating it. This is accepted while both people are invited.");
-    expect(text).toContain("In the app's pages it never shows their ratings or scores as numbers, or which of their titles led to it, and the order comes from your ratings only.");
+    // CR-34 option (b) in the owner's plain words (AC-22), and the "never shows" sentence limited to normal use
+    expect(text).toContain("If the other person in your pair uses programming tools to get around the app, they can find out what you thought of a title they choose, such as whether you liked it, without rating it themselves. This is accepted because a pair is just two people, one invited by the other.");
+    expect(text).toContain("When the app is used normally, it never shows their ratings or scores as numbers, or which of their titles led to it, and the order comes from your ratings only.");
     expect(text).not.toMatch(/\. It never shows their ratings/);
     // CR-36: the freshness sentence says what section 5 says, and ends "never their rating"
     expect(text).toContain("Whether a title's stored facts are fresh or already fetched can show that the other person (or you, on another device) looked the title up, tapped, imported or rated it lately, or liked a title that TMDB recommends it for; never their rating. \"Keep to myself\" does not hide this.");
@@ -99,15 +99,16 @@ describe('AC-22: the About page', () => {
 });
 
 describe('R4.2-1: the README\'s privacy promises match the disclosure (CR-34 option (b))', () => {
-  it('limits "stays hidden" to the app\'s pages and names both limitations, the disclosure word for word', () => {
+  it('limits "stays hidden" to normal use of the app and names both limitations, the disclosure word for word', () => {
     // the README wraps lines at 120 characters: compare its words on one line
     const text = read('README.md').replace(/\s+/g, ' ');
-    for (const m of text.matchAll(/[^.]*stays hidden[^.]*\./g)) expect(m[0]).toMatch(/^ ?In the app's pages, /);
-    expect(text).toContain("In the app's pages, your rating of a title stays hidden from the other person until both of you have rated it.");
+    for (const m of text.matchAll(/[^.]*stays hidden[^.]*\./g)) expect(m[0]).toMatch(/^ ?When the app is used normally, /);
+    expect(text).toContain('When the app is used normally, your rating of a title stays hidden from the other person until both of you have rated it.');
     expect(text).not.toContain('## One honest limitation');
     expect(text).toContain('## Two honest limitations');
     expect(text).toContain(FACTS_DISCLOSURE);
-    expect(text).toContain("The ratings are hidden from the other person in the app's pages, but whoever runs HintWise's database could read them outside the app.");
+    expect(text).toContain("The ratings are hidden from the other person when the app is used normally, but whoever runs HintWise's database could read them outside the app.");
+    expect(text).not.toMatch(/made-up title facts|outside the app's pages/);
   });
 });
 

@@ -2,8 +2,8 @@
 
 A private app for two people who watch together. Each of you taps the films and series you have seen, says in
 private what you thought (Loved, Liked, It was OK, Didn't like, or Can't remember), and sees the titles you both
-liked. In the app's pages, your rating of a title stays hidden from the other person until both of you have rated
-it.
+liked. When the app is used normally, your rating of a title stays hidden from the other person until both of you
+have rated it.
 
 It is for two invited people only. It is not listed anywhere, and search engines are asked not to index it.
 Address: `https://movie-recommender.hintwise.org`.
@@ -40,8 +40,8 @@ Address: `https://movie-recommender.hintwise.org`.
   model. The list is headed "These are guesses" unless "Test my suggestions" passes for both of you: each title you
   rated is hidden in turn and scored from the rest, and the test passes when it puts titles you liked above ones you
   did not at least 5 points more often than ordering by popularity does. Each of you sees only your own numbers.
-  Someone who writes made-up title facts into the app's database, outside the app's pages, can learn from New for both
-  what the other thought of a title they pick; the Accept screen and About say so (accepted while both are invited).
+  If the other person uses programming tools to get around the app, they can find out what you thought of a title they
+  choose; the Accept screen and About say so plainly (accepted because a pair is two people, one invited by the other).
 
 A later milestone adds what you can stream tonight (see the plan in the project's records).
 
@@ -74,12 +74,12 @@ keeps about you.
 
 ## Two honest limitations
 
-The ratings are hidden from the other person in the app's pages, but whoever runs HintWise's database could read
-them outside the app. For this app, that is the person who started the pair.
+The ratings are hidden from the other person when the app is used normally, but whoever runs HintWise's database
+could read them outside the app. For this app, that is the person who started the pair.
 
-Someone who writes made-up title facts into the app's database, outside the app's pages, can learn from New for both
-what the other thought of a title they pick, such as whether they liked it, without rating it. This is accepted while
-both people are invited.
+If the other person in your pair uses programming tools to get around the app, they can find out what you thought of
+a title they choose, such as whether you liked it, without rating it themselves. This is accepted because a pair is
+just two people, one invited by the other.
 
 ## For developers
 
