@@ -184,6 +184,26 @@ describe('AC-41 to AC-45, AC-48: a Netflix import', () => {
   });
 });
 
+describe('AC-44 on the page: the cap', () => {
+  it('says so when the import would pass 10,000 marks, and writes nothing of that batch', async () => {
+    searchTable();
+    await w.rest.su(`insert into ${S}.marks (user_id, media, tmdb_id, seen) select $1, 'tv', g, true from generate_series(1000, 10998) g`, [A.id]);
+    await open(A);
+    await until(() => !!byKey('import-file'));
+    choose(fileOf(csv(['The Lantern Keeper', 'Harbour Lights: Season 1: Arrival'])));
+    await until(() => w.text().includes('Mark as seen'));
+    click(byKey('import-save'));
+    await until(() => w.text().includes(T.tooMany), 'the cap\'s message');
+    expect(await w.rest.su(`select count(*)::int n from ${S}.marks where user_id = $1`, [A.id])).toEqual([{ n: 9999 }]);
+    // the list stays, to untick one and try again
+    const lantern = [...w.root.querySelectorAll('[data-item]')].find((li) => li.textContent?.includes('The Lantern Keeper'))!;
+    check(`tick-${lantern.getAttribute('data-item')}`, false);
+    click(byKey('import-save'));
+    await until(() => w.text().includes('Marked 1 title as seen'));
+    expect(await w.rest.su(`select count(*)::int n from ${S}.marks where user_id = $1`, [A.id])).toEqual([{ n: 10000 }]);
+  });
+});
+
 describe('AC-20, the import row: another person signs in during an import', () => {
   it('stops the search, writes nothing, and clears the result', async () => {
     searchTable();

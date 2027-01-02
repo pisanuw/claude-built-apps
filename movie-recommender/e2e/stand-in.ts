@@ -81,7 +81,7 @@ export async function serve(context: BrowserContext, w: World): Promise<void> {
   await context.route(/^http:\/\/localhost:\d+\/api\//, async (route: Route) => {
     const req = route.request();
     const u = new URL(req.url());
-    const r = await handle({ method: req.method(), path: u.pathname, query: u.search.slice(1), headers: await req.allHeaders() }, { token: () => GOOD_TOKEN, tmdbFetch: w.tmdb.fetch, membership: membershipVia('https://auth.hintwise.org', 'anon', db), now: () => Date.now(), health: memo });
+    const r = await handle({ method: req.method(), path: u.pathname, query: u.search.slice(1), headers: await req.allHeaders(), body: req.postData() ?? undefined }, { token: () => GOOD_TOKEN, tmdbFetch: w.tmdb.fetch, membership: membershipVia('https://auth.hintwise.org', 'anon', db), now: () => Date.now(), health: memo });
     await route.fulfill({ status: r.status, headers: r.headers, body: r.body });
   });
   await context.route('https://auth.hintwise.org/**', async (route: Route) => {
