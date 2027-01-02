@@ -1088,14 +1088,21 @@ export class App {
         return;
       }
       item.together = on;
-      // pressing it ends "Keep to myself" on that title (AC-49); a read of kept in flight is dropped and read again
-      if (on && c.kept.has(keyOf(item))) {
+      // pressing it ends "Keep to myself" on that title (AC-49). A read of kept in flight may have been read before
+      // the press, whether or not the card shows the title kept now: it is dropped and read again (R3.1-3)
+      if (on) {
         const reading = c.keptReading > 0;
         c.keptGen += 1;
         c.kept.delete(keyOf(item));
         if (reading) void this.loadKept(kind, this.ticket()!);
       }
+      this.ratingsFollow(item, on ? { together: true, private: false } : { together: false });
     });
+  }
+
+  /** A change saved on the card shows in a Your ratings already loaded in this page (R3.1-4). */
+  private ratingsFollow(item: { media: Media; id: number }, over: Partial<Pick<RatingItem, 'private' | 'together'>>): void {
+    for (const x of this.ratings.items) if (keyOf(x) === keyOf(item)) Object.assign(x, over);
   }
 
   /** AC-50: "Yes" (seen: the five rating buttons follow) or "No" (not seen: the title leaves the queue). */
@@ -1147,6 +1154,7 @@ export class App {
         // "Keep to myself" takes back "We watched this together" (AC-49)
         if (on) (item as QueueCard).together = false;
         if (reading) void this.loadKept(kind, this.ticket()!);
+        this.ratingsFollow(item, on ? { private: true, together: false } : { private: false });
       } else c.message = T.notSaved;
     });
   }

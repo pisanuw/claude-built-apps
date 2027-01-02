@@ -114,6 +114,30 @@ describe('AC-51: POST /api/search', () => {
     expect(json(odd)).toEqual({ error: 'tmdb', tmdb: 'unreachable' });
   });
 
+  it('R3.1-8: runs at most 5 of TMDB\'s searches at once, and keeps the names\' order', async () => {
+    let now_ = 0;
+    let most = 0;
+    const gates: (() => void)[] = [];
+    const inner = tmdb.fetch;
+    const held = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      now_ += 1;
+      most = Math.max(most, now_);
+      await new Promise<void>((r) => gates.push(r));
+      now_ -= 1;
+      return inner(input, init);
+    }) as typeof fetch;
+    const names = Array.from({ length: 12 }, (_, i) => (i === 7 ? 'Orchard Lane' : `Invented Name ${i}`));
+    const p = handle({ method: 'POST', path: '/api/search', headers: { authorization: 'Bearer t' }, body: JSON.stringify({ kind: 'movie', names }) }, deps({ tmdbFetch: held }));
+    while (true) {
+      await new Promise((r) => setTimeout(r, 0));
+      if (gates.length) gates.splice(0).forEach((g) => g());
+      else if (now_ === 0 && most > 0) break;
+    }
+    const r = await p;
+    expect(most).toBe(5);
+    expect((json(r).results as { id: number }[][]).map((x) => x.map((t) => t.id))).toEqual(names.map((n) => (n === 'Orchard Lane' ? [21] : [])));
+  });
+
   it('AC-45: logs nothing, so no name, whatever happens', async () => {
     const logs: string[] = [];
     for (const k of ['log', 'info', 'warn', 'error', 'debug'] as const) vi.spyOn(console, k).mockImplementation((...a: unknown[]) => void logs.push(a.map(String).join(' ')));

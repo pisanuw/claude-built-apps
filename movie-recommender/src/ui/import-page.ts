@@ -117,8 +117,8 @@ export class ImportPage {
       }
       this.afterColumns(t, gen);
     } catch (e) {
-      if (e instanceof ImportRefusal) return this.refuse(e.message);
-      throw e;
+      // a refusal says what was expected; anything else unexpected still gives the file input back (R3.1-7)
+      return this.refuse(e instanceof ImportRefusal ? e.message : T.fileUnreadable);
     }
   }
 
@@ -316,7 +316,7 @@ export class ImportPage {
         h('li', {}, `${s.check} to check`),
         h('li', {}, `${s.notFound} not found`),
         h('li', {}, `${s.skipped} skipped (rows with no title, and any you skip)`)),
-      s.matched < FEW_MATCHED ? h('p', {}, h('a', { href: '#/rate', class: 'button', 'data-key': 'tap-more' }, 'Tap more from well-known titles')) : null,
+      s.ticked < FEW_MATCHED ? h('p', {}, h('a', { href: '#/rate', class: 'button', 'data-key': 'tap-more' }, 'Tap more from well-known titles')) : null,
     ];
   }
 
@@ -361,15 +361,14 @@ export class ImportPage {
         h('button', { type: 'submit', class: 'button', 'data-key': `find-go-${it.n}`, 'aria-disabled': box.busy ? 'true' : null }, box.busy ? 'Searching' : 'Search'),
         h('button', { type: 'button', class: 'button quiet', 'data-key': `skip-${it.n}`, onclick: () => this.set(it, { state: 'skipped' }) }, 'Skip')),
       box.message ? h('p', { class: 'muted', role: 'status' }, box.message) : null,
-      box.results.length ? h('div', { class: 'row' }, ...box.results.map((c, j) => h('button', { type: 'button', class: 'button', 'data-key': `found-${it.n}-${j}`, onclick: () => this.set(it, { state: 'matched', match: c, kind: c.media, episodes: c.media === 'tv' ? 1 : null }) }, titleLine(c)))) : null);
+      box.results.length ? h('div', { class: 'row' }, ...box.results.map((c, j) => h('button', { type: 'button', class: 'button', 'data-key': `found-${it.n}-${j}`, onclick: () => this.set(it, { state: 'matched', match: c, kind: c.media, episodes: c.media === 'tv' ? it.episodes ?? 1 : null }) }, titleLine(c)))) : null);
   }
 
   private doneView(): Child[] {
-    const s = this.analysis && this.run ? summary(this.analysis, this.run.items) : null;
     return [
       h('p', { role: 'status' }, `Marked ${this.savedCount} title${this.savedCount === 1 ? '' : 's'} as seen. Nothing is rated yet: rate them when you like.`),
       h('p', {}, h('a', { href: '#/card', class: 'button primary', 'data-key': 'import-rate' }, 'Rate them')),
-      s && s.matched < FEW_MATCHED ? h('p', {}, h('a', { href: '#/rate', class: 'button', 'data-key': 'tap-more' }, 'Tap more from well-known titles')) : null,
+      this.savedCount < FEW_MATCHED ? h('p', {}, h('a', { href: '#/rate', class: 'button', 'data-key': 'tap-more' }, 'Tap more from well-known titles')) : null,
       h('button', { type: 'button', class: 'button quiet', 'data-key': 'import-again', onclick: () => { Object.assign(this, { phase: 'choose', run: null, analysis: null, message: '' }); this.host.render(); } }, 'Import another file'),
     ];
   }

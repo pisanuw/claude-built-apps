@@ -417,3 +417,138 @@ describe('carried findings', () => {
     await until(async () => (await w.rest.su<{ private: boolean }>(`select private from ${S}.marks where user_id = $1`, [B.id]))[0].private, 'B\'s save');
   });
 });
+
+describe('code review round 1 (review-m3-r1.md)', () => {
+  const quiet = ['Quiet Harbour: Season 1: One', 'Quiet Harbour: Season 1: Two', 'Quiet Harbour: Season 1: Three', 'Quiet Harbour: Season 2: Four', 'Quiet Harbour: Season 2: Five'];
+  const twoSeries = () => {
+    w.tmdb.search = (media, q) => (q === 'Quiet Harbour' && media === 'tv' ? [namedResult('tv', 811, 'Quiet Harbour', 2004), namedResult('tv', 812, 'Quiet Harbour', 2021)] : []);
+  };
+  const episodesOf = async () => (await w.rest.su<{ episodes: number }>(`select episodes from ${S}.marks where user_id = $1 and media = 'tv'`, [A.id]))[0]?.episodes;
+
+  it('R3.1-1: a series picked from the search box after "None of these" keeps the file\'s episode count', async () => {
+    twoSeries();
+    await open(A);
+    await until(() => !!byKey('import-file'));
+    choose(fileOf(csv(quiet)));
+    await until(() => w.text().includes('Which one?'));
+    const n = w.root.querySelector('[data-key^="none-"]')!.getAttribute('data-key')!.slice(5);
+    click(byKey(`none-${n}`));
+    (byKey(`find-${n}`)!.closest('form') as HTMLFormElement).dispatchEvent(new Event('submit'));
+    await until(() => !!byKey(`found-${n}-0`));
+    click(byKey(`found-${n}-0`));
+    click(byKey('import-save'));
+    await until(() => w.text().includes('Marked 1 title as seen'));
+    expect(await episodesOf()).toBe(5);
+  });
+
+  it('R3.1-1, the nearest right case: a series picked from "Which one?" keeps the file\'s episode count', async () => {
+    twoSeries();
+    await open(A);
+    await until(() => !!byKey('import-file'));
+    choose(fileOf(csv(quiet)));
+    await until(() => w.text().includes('Which one?'));
+    click(button(main(), 'Quiet Harbour (2021) · Series'));
+    click(byKey('import-save'));
+    await until(() => w.text().includes('Marked 1 title as seen'));
+    expect(await episodesOf()).toBe(5);
+  });
+
+  it('R3.1-3: a press on the card drops a read of kept that was in flight, so the box does not read "kept" over a shared title', async () => {
+    await w.rest.rpc(A.id, 'tap_marks', { p_me: A.id, p_items: [{ media: 'movie', id: 1, seen: true, title: title(1) }] });
+    await w.rest.rpc(A.id, 'set_private', { p_me: A.id, p_media: 'movie', p_id: 1, p_private: true });
+    const held = gate();
+    let holding = false;
+    w.rest.holdAnswer = (fn) => {
+      if (fn !== 'my_marks' || holding) return;
+      holding = true;
+      return held.wait;
+    };
+    await open(A, '#/card');
+    await until(() => holding && !!byKey('together-card-movie:1'), 'the card, its read of kept held');
+    check('together-card-movie:1', true);
+    await until(() => byKey('together-card-movie:1')!.getAttribute('aria-disabled') !== 'true' && (byKey('together-card-movie:1') as HTMLInputElement).checked, 'pressed');
+    held.open();
+    w.rest.holdAnswer = undefined;
+    await turns(40);
+    expect(await w.rest.su(`select private from ${S}.marks where user_id = $1`, [A.id])).toEqual([{ private: false }]);
+    expect((byKey('keep-card-movie:1') as HTMLInputElement).checked).toBe(false);
+  });
+
+  it('R3.1-4: a press or "Keep to myself" on the card shows in a Your ratings already loaded', async () => {
+    await w.rest.rpc(A.id, 'tap_marks', { p_me: A.id, p_items: [{ media: 'movie', id: 1, seen: true, title: title(1) }] });
+    await w.rest.rpc(A.id, 'set_private', { p_me: A.id, p_media: 'movie', p_id: 1, p_private: true });
+    await open(A, '#/ratings');
+    await until(() => (byKey('keep-r-movie:1') as HTMLInputElement | null)?.checked === true);
+    location.hash = '#/card';
+    await until(() => !!byKey('together-card-movie:1'));
+    check('together-card-movie:1', true);
+    await until(() => byKey('together-card-movie:1')!.getAttribute('aria-disabled') !== 'true' && !(byKey('keep-card-movie:1') as HTMLInputElement).checked);
+    const reads = w.rest.calls.filter((c) => c.url.endsWith('/my_ratings')).length;
+    location.hash = '#/ratings';
+    await until(() => !!byKey('keep-r-movie:1'));
+    expect([(byKey('keep-r-movie:1') as HTMLInputElement).checked, (byKey('together-r-movie:1') as HTMLInputElement).checked]).toEqual([false, true]);
+    // drawn from what the card saved, not from a new read
+    expect(w.rest.calls.filter((c) => c.url.endsWith('/my_ratings')).length).toBe(reads);
+    location.hash = '#/card';
+    await until(() => !!byKey('keep-card-movie:1'));
+    check('keep-card-movie:1', true);
+    await until(() => byKey('keep-card-movie:1')!.getAttribute('aria-disabled') !== 'true' && !(byKey('together-card-movie:1') as HTMLInputElement).checked);
+    location.hash = '#/ratings';
+    await until(() => !!byKey('keep-r-movie:1'));
+    expect([(byKey('keep-r-movie:1') as HTMLInputElement).checked, (byKey('together-r-movie:1') as HTMLInputElement).checked]).toEqual([true, false]);
+  });
+
+  for (const [fn, prefix] of [['set_private', 'keep'], ['set_together', 'together']] as const) {
+    it(`R3.1-5 (P4c): a late answer of A's does not end B's save on the same title (${fn})`, async () => {
+      for (const p of [A, B]) await w.rest.rpc(p.id, 'tap_marks', { p_me: p.id, p_items: [{ media: 'movie', id: 1, seen: true, title: title(1) }] });
+      const gates: { who: string | null; open: () => void }[] = [];
+      w.rest.holdAnswer = (f, who) => {
+        if (f !== fn) return;
+        const g = gate();
+        gates.push({ who, open: g.open });
+        return g.wait;
+      };
+      await open(A, '#/ratings');
+      const k = `${prefix}-r-movie:1`;
+      await until(() => !!byKey(k));
+      check(k, true);
+      await until(() => gates.length === 1, 'A\'s save held');
+      await w.signIn(B);
+      await until(() => w.app.person?.id === B.id && !!byKey(k), 'B\'s Your ratings');
+      check(k, true);
+      await until(() => gates.length === 2, 'B\'s save held');
+      gates[0].open();
+      await turns(30);
+      window.dispatchEvent(new Event('focus'));
+      await turns(30);
+      expect(byKey(k)!.getAttribute('aria-disabled')).toBe('true');
+      w.rest.holdAnswer = undefined;
+      gates[1].open();
+      await until(() => byKey(k)!.getAttribute('aria-disabled') !== 'true', 'B\'s save answered');
+    });
+  }
+
+  it('R3.1-7: an error while reading that is no refusal gives the file input back', async () => {
+    await open(A);
+    await until(() => !!byKey('import-file'));
+    choose({ size: 10, arrayBuffer: async () => 123 } as unknown as File);
+    await until(() => w.text().includes(T.fileUnreadable) && !!byKey('import-file'));
+    choose({ size: 10, arrayBuffer: async () => { throw new Error('lost'); } } as unknown as File);
+    await until(() => w.text().includes(T.fileUnreadable) && !!byKey('import-file'));
+  });
+
+  it('AC-48 (Manager\'s note): "Tap more" counts the titles ticked, and after saving the titles marked', async () => {
+    w.tmdb.search = (media, q) => (media === 'movie' && q.startsWith('Invented Film ') ? [namedResult('movie', 3000 + Number(q.slice(14)), q)] : []);
+    await open(A);
+    await until(() => !!byKey('import-file'));
+    choose(fileOf(csv(Array.from({ length: 50 }, (_, i) => `Invented Film ${i}`))));
+    await until(() => w.text().includes('Mark as seen'));
+    expect(byKey('tap-more')).toBeNull();
+    const first = w.root.querySelector('[data-key^="tick-"]')!.getAttribute('data-key')!;
+    check(first, false);
+    await until(() => !!byKey('tap-more'), 'offered once fewer than 50 are ticked');
+    click(byKey('import-save'));
+    await until(() => w.text().includes('Marked 49 titles as seen'));
+    expect(byKey('tap-more')).not.toBeNull();
+  });
+});

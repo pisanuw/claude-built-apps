@@ -164,9 +164,10 @@ end $$;
 -- The rating card's queue (replaces 0002's). Items are cards with the caller's own episode count, the caller's own
 -- press (together) and a question: 'seen_it' for an open question on a title the caller has not marked seen (it comes
 -- from the other's press, AC-50), 'note' for one on a title the caller has marked seen, else null. Order (AC-47):
--- open questions first; then, with title sharing on for both, titles the other has rated (never the value, AC-34);
--- then films by votes, and series by episodes watched (3 or more, most first), then the rest by votes, then those
--- with 1 or 2 imported episodes ("You watched only a few episodes of these"). waiting is the caller's own count of
+-- open questions first; series with 1 or 2 imported episodes last of all ("You watched only a few episodes of
+-- these"), so the heading the card shows over them is always true; within each of those two parts, with title sharing
+-- on for both, titles the other has rated first (never the value, AC-34); then films by votes, and series by episodes
+-- watched (3 or more, most first), then the rest by votes; the last group by episodes, then votes. waiting is the caller's own count of
 -- seen, unrated titles without "Can't remember", as before.
 create or replace function app_movie_recommender.next_to_rate(p_media text, p_limit integer) returns jsonb
 language plpgsql stable security definer set search_path = '' as $$
@@ -185,9 +186,9 @@ begin
     'items', coalesce((
       select pg_catalog.jsonb_agg(app_movie_recommender._card(q.media, q.tmdb_id)
                || pg_catalog.jsonb_build_object('episodes', q.episodes, 'question', q.question, 'together', q.pressed)
-               order by q.is_open desc, q.first desc, q.bucket, q.by_episodes desc nulls last, q.votes desc nulls last, q.media, q.tmdb_id)
+               order by q.is_open desc, q.bucket = 2, q.first desc, q.bucket, q.by_episodes desc nulls last, q.votes desc nulls last, q.media, q.tmdb_id)
       from (
-        select x.*, case when x.bucket = 0 then x.episodes end as by_episodes
+        select x.*, case when x.bucket in (0, 2) then x.episodes end as by_episodes
         from (
           -- the caller's own waiting titles
           select m.media, m.tmdb_id, m.episodes, t.vote_count as votes,
@@ -209,7 +210,7 @@ begin
             left join app_movie_recommender.titles t on t.media = oq.media and t.tmdb_id = oq.tmdb_id
           where m.user_id is null or not m.seen
         ) x
-        order by x.is_open desc, x.first desc, x.bucket, case when x.bucket = 0 then x.episodes end desc nulls last, x.votes desc nulls last, x.media, x.tmdb_id
+        order by x.is_open desc, x.bucket = 2, x.first desc, x.bucket, case when x.bucket in (0, 2) then x.episodes end desc nulls last, x.votes desc nulls last, x.media, x.tmdb_id
         limit p_limit
       ) q), '[]'::jsonb),
     'waiting', (select count(*)::integer from app_movie_recommender.marks m
@@ -265,6 +266,9 @@ begin
   if p_media is null or p_media not in ('movie', 'tv') or p_id is null or p_id < 1 or p_private is null then
     return app_movie_recommender._no('bad_input');
   end if;
+  -- the person's lock, as set_together takes it: a press and "Keep to myself" at once run one after the other, so
+  -- they never leave both on (R3.1-2)
+  perform app_movie_recommender._lock_person(me);
   update app_movie_recommender.marks m set private = p_private, updated_at = pg_catalog.now()
   where m.user_id = me and m.media = p_media and m.tmdb_id = p_id;
   if not found then return app_movie_recommender._no('bad_input'); end if;

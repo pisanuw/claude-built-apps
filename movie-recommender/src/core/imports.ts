@@ -387,7 +387,8 @@ export class ImportRun {
       byPrefix.set(k, g);
       g.titles.push(p);
     }
-    const groups = [...byPrefix.values()].filter((g) => g.titles.length >= 2);
+    // AC-41: two rows or more, counted as rows (a title watched twice is two rows)
+    const groups = [...byPrefix.values()].filter((g) => g.titles.reduce((n, t) => n + t.rows, 0) >= 2);
     const inGroup = new Set(groups.flatMap((g) => g.titles));
     const singles = a.plain.filter((p) => !inGroup.has(p));
     // round 1
@@ -439,19 +440,23 @@ export class ImportRun {
 }
 
 /** The summary's numbers (AC-42): they add up to the file's rows. */
-export function summary(a: Analysis, items: readonly ImportItem[]): { films: number; series: number; check: number; notFound: number; skipped: number; total: number; matched: number } {
-  const s = { films: 0, series: 0, check: 0, notFound: 0, skipped: a.broken, total: a.rows, matched: 0 };
+export function summary(a: Analysis, items: readonly ImportItem[]): { films: number; series: number; check: number; notFound: number; skipped: number; total: number; matched: number; ticked: number } {
+  const s = { films: 0, series: 0, check: 0, notFound: 0, skipped: a.broken, total: a.rows, matched: 0, ticked: 0 };
   const keys = new Set<string>();
+  const ticked = new Set<string>();
   for (const it of items) {
     if (it.state === 'matched' && it.match) {
       if (it.match.media === 'tv') s.series += it.rows;
       else s.films += it.rows;
       keys.add(`${it.match.media}:${it.match.id}`);
+      if (it.tick) ticked.add(`${it.match.media}:${it.match.id}`);
     } else if (it.state === 'choose' || it.state === 'episode') s.check += it.rows;
     else if (it.state === 'not_found') s.notFound += it.rows;
     else s.skipped += it.rows;
   }
   s.matched = keys.size;
+  // the titles "Mark as seen" would mark: what AC-48's "fewer than 50" counts on the review (Manager's note, m3)
+  s.ticked = ticked.size;
   return s;
 }
 

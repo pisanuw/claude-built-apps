@@ -190,8 +190,18 @@ describe('AC-41, AC-43: the search rounds and the matching rule', () => {
       'tv|Dunmore', 'tv|Harbour Lights', 'tv|Paper Kite', 'tv|Quill Street', 'tv|Star Orchard: Norway', 'tv|Velvet Road',
     ].sort());
     const s = summary(run.analysis, run.items);
-    expect(s).toEqual({ films: 4, series: 4, check: 2, notFound: 2, skipped: 0, total: 12, matched: 6 });
+    expect(s).toEqual({ films: 4, series: 4, check: 2, notFound: 2, skipped: 0, total: 12, matched: 6, ticked: 6 });
     expect(s.films + s.series + s.check + s.notFound + s.skipped).toBe(s.total);
+  });
+
+  it('R3.1-6: two rows with the same words before a colon are two rows (AC-41), so one title watched twice is searched as a series', async () => {
+    const calls: [Media, string[]][] = [];
+    const run = new ImportRun(analyze(netflixEntries(parseCsv(netflix(['Copper Bay: Pilot', 'Copper Bay: Pilot', 'Lone Kite: Dawn'])))));
+    await run.run(fakeSearch({ 'tv|Copper Bay': [item('tv', 31, 'Copper Bay')] }, calls));
+    expect(run.items.find((i) => i.name === 'Copper Bay')).toMatchObject({ kind: 'tv', state: 'matched', rows: 2, episodes: 1, match: { id: 31 } });
+    // the nearest right case: a single row is still searched as a film first
+    expect(calls[0]).toEqual(['movie', ['Lone Kite: Dawn']]);
+    expect(calls.flatMap(([k, n]) => n.map((x) => `${k}|${x}`))).toContain('tv|Copper Bay');
   });
 
   it('goes on where a failed search stopped, and stops without another call when the page no longer wants it', async () => {

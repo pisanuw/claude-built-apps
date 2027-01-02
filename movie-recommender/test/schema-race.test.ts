@@ -255,6 +255,30 @@ describe.skipIf(!URL_)('concurrent calls on a real Postgres', () => {
     expect(Number((await setup.query(`select count(*)::int n from ${S}.together`)).rows[0].n)).toBe(0);
   });
 
+  it('R3.1-2: a press and "Keep to myself" at once run one after the other and never leave both on, in either order', async () => {
+    const state = async (who: string) => (await setup.query(`select m.private, exists (select 1 from ${S}.together t where t.user_id = m.user_id and t.tmdb_id = m.tmdb_id) as pressed
+      from ${S}.marks m where m.user_id = $1 and m.tmdb_id = 1`, [who])).rows[0];
+    for (const first of ['press', 'keep'] as const) {
+      const { a } = await pair();
+      await rpc(a, 'set_marks', [a, items(1, 1)]);
+      const [t1, t2] = [await connect(), await connect()];
+      const pid2 = await pidOf(t2);
+      await begin(t1, a);
+      await begin(t2, a);
+      const press = (c: pg.Client) => call(c, 'set_together', [a, 'movie', 1, true]);
+      const keep = (c: pg.Client) => call(c, 'set_private', [a, 'movie', 1, true]);
+      expect(await (first === 'press' ? press(t1) : keep(t1))).toEqual({ ok: true });
+      const p2 = first === 'press' ? keep(t2) : press(t2);
+      // the second waits for the person's lock the first holds
+      expect(await waitsOnLock(pid2)).toBe('advisory');
+      await t1.query('commit');
+      expect(await p2).toEqual({ ok: true });
+      await t2.query('commit');
+      // the later of the two wins, and the two are never both on
+      expect(await state(a)).toEqual(first === 'press' ? { private: true, pressed: false } : { private: false, pressed: true });
+    }
+  });
+
   it('R1.1-6, the nearest right case: a press with the pair unchanged takes the group row for share and does not wait for another press', async () => {
     const { a, b } = await pair();
     await rpc(a, 'set_marks', [a, items(1, 1)]);
@@ -267,7 +291,7 @@ describe.skipIf(!URL_)('concurrent calls on a real Postgres', () => {
     expect(await call(t2, 'set_together', [b, 'movie', 1, true])).toEqual({ ok: true });
     await t1.query('commit');
     await t2.query('commit');
-    expect(Number((await setup.query(`select count(*)::int n from ${S}.together`)).rows[0].n)).toBe(2);
+    expect(Number((await setup.query(`select count(*)::int n from ${S}.together where user_id in ($1, $2)`, [a, b])).rows[0].n)).toBe(2);
   });
 
   it('R2.1-9: with nothing older than 180 days, anon\'s purge takes no catalog lock; with something old, it waits for it', async () => {

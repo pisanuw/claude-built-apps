@@ -297,18 +297,27 @@ describe('answer_together and the questions in next_to_rate (AC-50)', () => {
 });
 
 describe('next_to_rate\'s order (AC-47)', () => {
-  it('series: the other\'s rated (sharing on), then 3 or more episodes, most first, then tapped by votes, then 1 or 2 episodes last', async () => {
+  it('series: the other\'s rated (sharing on), then 3 or more episodes, most first, then tapped by votes, then 1 or 2 episodes last of all', async () => {
     // votes 1000 - id: a lower id has more votes
     await imp(A, [{ media: 'tv', id: 20, episodes: 3 }, { media: 'tv', id: 21, episodes: 40 }, { media: 'tv', id: 22, episodes: 2 }, { media: 'tv', id: 23, episodes: 1 }, { media: 'tv', id: 24, episodes: 5 }]);
     await d.rpc(A, 'tap_marks', [A, [{ media: 'tv', id: 30, seen: true, title: titleItem(30) }, { media: 'tv', id: 10, seen: true, title: titleItem(10) }]]);
     expect(ids(await queue(A, 'tv'))).toEqual([21, 24, 20, 10, 30, 22, 23]);
     expect((await queue(A, 'tv')).items.map((i) => i.episodes)).toEqual([40, 5, 3, null, null, 2, 1]);
-    // with sharing on for both, a series B rated comes first, even one with a single episode
+    // with sharing on for both, a series B rated comes first within its part: a series with a single episode stays in
+    // the last part, first there, so the heading "only a few episodes" over it stays true (Manager's note, m3)
     await rate(B, 'tv', 23, 4);
+    await rate(B, 'tv', 30, 2);
     await d.rpc(A, 'set_sharing', [A, true, null]);
     expect(ids(await queue(A, 'tv'))).toEqual([21, 24, 20, 10, 30, 22, 23]);
     await d.rpc(B, 'set_sharing', [B, true, null]);
-    expect(ids(await queue(A, 'tv'))).toEqual([23, 21, 24, 20, 10, 30, 22]);
+    expect(ids(await queue(A, 'tv'))).toEqual([30, 21, 24, 20, 10, 23, 22]);
+  });
+
+  it('series: the last group goes by episodes, then votes (D-67)', async () => {
+    await imp(A, [{ media: 'tv', id: 41, episodes: 1 }, { media: 'tv', id: 42, episodes: 2 }, { media: 'tv', id: 43, episodes: 1 }]);
+    // 41 has the most votes, 42 the fewest: 2 episodes still come before 1
+    await d.su(`update ${S}.titles set vote_count = case tmdb_id when 41 then 900 when 42 then 5 else 100 end where media = 'tv'`);
+    expect(ids(await queue(A, 'tv'))).toEqual([42, 41, 43]);
   });
 
   it('films: the other\'s rated, then votes; an imported film\'s episode count does not move it', async () => {

@@ -127,6 +127,9 @@ export function detailParams(query: string): { kind: Media; ids: number[] } | nu
   return { kind, ids };
 }
 
+/** The most TMDB searches one `/api/search` call runs at once (R3.1-8). */
+export const SEARCH_PARALLEL = 5;
+
 /** The longest body `/api/search` reads: 20 names of 300 characters, each quote or backslash escaped, fit well inside it. */
 export const MAX_SEARCH_BODY = 16_000;
 
@@ -216,7 +219,11 @@ export async function handle(req: ApiRequest, deps: ApiDeps): Promise<ApiRespons
     if (who === 'not_member') return json(403, { error: 'not_member' });
     if (who === 'unavailable') return json(503, { error: 'unavailable' });
     try {
-      const results = await Promise.all(asked.names.map((n) => search(asked.kind, n, deps.token(), deps.tmdbFetch)));
+      // at most SEARCH_PARALLEL of TMDB's searches at a time, so one call is not a burst of 20 (R3.1-8)
+      const results: Awaited<ReturnType<typeof search>>[] = [];
+      for (let i = 0; i < asked.names.length; i += SEARCH_PARALLEL) {
+        results.push(...(await Promise.all(asked.names.slice(i, i + SEARCH_PARALLEL).map((n) => search(asked.kind, n, deps.token(), deps.tmdbFetch)))));
+      }
       return json(200, { results }, 'POST');
     } catch (e) {
       if (e instanceof TmdbError) return json(503, { error: 'tmdb', tmdb: e.state });
