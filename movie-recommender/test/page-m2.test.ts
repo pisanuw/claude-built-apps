@@ -763,8 +763,8 @@ describe('R2.2-1: after a change in Your ratings, the keys act only on the card 
 
   it('C1: a title removed in Your ratings, then a key pressed while the card loads again: no mark is written', async () => {
     await threeWaiting();
-    await w.rest.rpc(A.id, 'tap_marks', { p_me: A.id, p_items: [{ media: 'movie', id: 4, seen: true, title: title(4) }] });
-    await w.rest.su(`update ${S}.marks set created_at = now() - interval '1 hour' where user_id = $1 and tmdb_id = 4`, [A.id]);
+    // from M3 the queue goes by votes (AC-47): title 4 has the most
+    await w.rest.rpc(A.id, 'tap_marks', { p_me: A.id, p_items: [{ media: 'movie', id: 4, seen: true, title: title(4, { voteCount: 1000 }) }] });
     await open(A, '#/card');
     await until(() => h2() === 'Stored 4');
     // a press first, so Undo has a title to act on
@@ -858,6 +858,8 @@ describe('CR-20, R2.3-2: "Keep to myself" shows what the database holds, also af
   const box = (k: string) => byKey(k) as HTMLInputElement;
   const privateOf = async (id: number) => (await w.rest.su<{ private: boolean }>(`select private from ${S}.marks where user_id = $1 and tmdb_id = $2`, [A.id, id]))[0].private;
   const saves = () => w.rest.calls.filter((c) => c.url.endsWith('/set_private')).length;
+  /** While its save runs the box is aria-disabled, not disabled, so it keeps the focus (F2-1). */
+  const busyBox = (k: string) => box(k).getAttribute('aria-disabled') === 'true';
   /** Holds every set_private answer (after the database wrote it) until its gate opens. */
   const holdSaves = () => {
     const answers: { open: () => void }[] = [];
@@ -887,30 +889,33 @@ describe('CR-20, R2.3-2: "Keep to myself" shows what the database holds, also af
       const answers = holdSaves();
       check(k, true);
       await until(() => answers.length === 1, 'the first save written, its answer held');
-      // the box shows the value being saved and cannot be changed meanwhile; a change that gets through is not sent
-      expect(box(k).disabled).toBe(true);
+      // the box shows the value being saved and cannot be changed meanwhile; a change that gets through is not sent,
+      // and the box is drawn again with the value being saved (F2-1 leaves it enabled, so this branch is reached)
+      expect(busyBox(k)).toBe(true);
+      expect(box(k).disabled).toBe(false);
       expect(box(k).checked).toBe(true);
       check(k, false);
       await turns(30);
       expect(saves()).toBe(1);
+      expect(box(k).checked).toBe(true);
       for (const a of [...answers].reverse()) a.open();
       w.rest.holdAnswer = undefined;
-      await until(() => !box(k).disabled, 'the save answered');
+      await until(() => !busyBox(k), 'the save answered');
       expect(box(k).checked).toBe(await privateOf(1));
       expect(box(k).checked).toBe(true);
       // and the next change goes through
       check(k, false);
-      await until(async () => !box(k).disabled && !(await privateOf(1)) && !box(k).checked, 'shared again');
+      await until(async () => !busyBox(k) && !(await privateOf(1)) && !box(k).checked, 'shared again');
     });
 
     it(`${where}, one change saves and shows at once; a refused save puts the box back`, async () => {
       await go();
       check(k, true);
       expect(box(k).checked).toBe(true);
-      await until(async () => (await privateOf(1)) && !box(k).disabled && box(k).checked, 'kept');
+      await until(async () => (await privateOf(1)) && !busyBox(k) && box(k).checked, 'kept');
       w.rest.down = true;
       check(k, false);
-      await until(() => !box(k).disabled && w.text().includes(T.notSaved), 'the save failed');
+      await until(() => !busyBox(k) && w.text().includes(T.notSaved), 'the save failed');
       w.rest.down = false;
       expect(box(k).checked).toBe(true);
       expect(await privateOf(1)).toBe(true);

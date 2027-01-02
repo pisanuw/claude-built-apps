@@ -18,6 +18,14 @@ export interface Card {
   stale: boolean;
 }
 
+/** A card of the rating queue (next_to_rate): the person's own episode count and press, and an open question (AC-50). */
+export interface QueueCard extends Card {
+  episodes: number | null;
+  question: 'seen_it' | 'note' | null;
+  /** The person pressed "We watched this together" on it (their own press only). */
+  together: boolean;
+}
+
 export interface Partner {
   name: string;
   /** Opaque: the same for one membership of the partner, another for the next; no date, time or id (CR-9). */

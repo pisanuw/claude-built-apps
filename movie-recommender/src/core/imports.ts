@@ -302,7 +302,13 @@ export type SearchFn = (kind: Media, names: string[]) => Promise<TitleItem[][]>;
 
 const queryOf = (name: string) => Array.from(name).slice(0, MAX_QUERY_CHARS).join('').trim();
 /** A name the function accepts once it drops NUL and lone surrogates (src/server/tmdb.ts cleanText); others are not sent. */
-const searchable = (name: string) => /[^\s\u0000\ud800-\udfff]/.test(queryOf(name));
+const searchable = (name: string): boolean => {
+  for (const ch of queryOf(name)) {
+    const c = ch.codePointAt(0)!;
+    if (c !== 0 && !(c >= 0xd800 && c <= 0xdfff) && ch.trim()) return true;
+  }
+  return false;
+};
 
 /**
  * The search of an import, in rounds: first the names as the file gives them (series names of marked groups and of

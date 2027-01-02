@@ -14,13 +14,14 @@
  */
 import { h, type Child } from './dom';
 import { aboutPage } from './about';
-import { BackendError, type Backend, type Card, type Mark, type Partner, type Status, type TitlePage } from '../app/backend';
+import { BackendError, type Backend, type Card, type Mark, type Partner, type QueueCard, type Status, type TitlePage } from '../app/backend';
+import { ImportPage } from './import-page';
 import { codeFromHash, forgetCode, freshHeld, inviteLink, keepCode, keptCode, normalizeCode, type HeldCode, type KeyStore } from '../core/invite';
-import { acceptText, APP_NAME, KEYS, keepText, PROMISE, RATINGS, ratingLabel, shareText, SKIP_LABEL, T } from '../core/words';
+import { acceptText, APP_NAME, episodesLine, KEYS, keepText, PROMISE, RATINGS, ratingLabel, shareText, SKIP_LABEL, T, togetherAsk, togetherNote, togetherText } from '../core/words';
 import { DECADES, DEFAULT_DECADE, GRID_LANGUAGES, isGridLanguage, MAX_DETAIL_IDS, type Decade, type Media, type TitleItem } from '../core/title';
 
-export type Route = 'home' | 'rate' | 'card' | 'lists' | 'ratings' | 'pair' | 'about';
-const ROUTES: Route[] = ['rate', 'card', 'lists', 'ratings', 'pair', 'about'];
+export type Route = 'home' | 'rate' | 'card' | 'lists' | 'ratings' | 'import' | 'pair' | 'about';
+const ROUTES: Route[] = ['rate', 'card', 'lists', 'ratings', 'import', 'pair', 'about'];
 /** Where this browser keeps the decades picked (AC-27). */
 export const DECADES_KEY = 'movie-recommender.decades';
 /** The most of the other's rated titles one grid screen mixes in, with sharing on for both (AC-33). */
@@ -109,12 +110,12 @@ interface GridState {
 }
 
 interface CardState {
-  queue: Card[];
+  queue: QueueCard[];
   waiting: number;
   state: 'idle' | 'loading' | 'ok' | 'error';
   busy: boolean;
   message: string;
-  undo: Card[];
+  undo: QueueCard[];
   /** Bumped by every press and Undo: a queue read begun before it is dropped. */
   version: number;
   /** The queue's titles the person keeps to themselves (AC-37), from my_marks. */
@@ -124,6 +125,8 @@ interface CardState {
    * number is the latest, so neither an older read nor one read before a press overwrites what is newer (R2.2-2).
    */
   keptGen: number;
+  /** Reads of `kept` in flight: a save of the card's own box that drops one reads again (R2.3-1). */
+  keptReading: number;
 }
 
 interface LikedItem extends Card {
@@ -150,6 +153,8 @@ interface RatingItem extends Card {
   rating: number | null;
   skipped: boolean;
   private: boolean;
+  /** The person pressed "We watched this together" on it (AC-49). */
+  together: boolean;
 }
 interface RatingsState {
   media: Media | null;
@@ -194,7 +199,7 @@ function freshLiked(filter: Media | null = null, language: string | null = null)
   return { filter, items: [], more: false, state: 'idle', busy: false, partner: null, language, rereads: 0 };
 }
 function freshCard(): CardState {
-  return { queue: [], waiting: 0, state: 'idle', busy: false, message: '', undo: [], version: 0, kept: new Set(), keptGen: 0 };
+  return { queue: [], waiting: 0, state: 'idle', busy: false, message: '', undo: [], version: 0, kept: new Set(), keptGen: 0, keptReading: 0 };
 }
 
 export class App {
@@ -227,6 +232,10 @@ export class App {
    * value and cannot be changed until the answer lands; then it shows what the database holds.
    */
   private keeping = new Map<string, boolean>();
+  /** "We watched this together" saves in flight, by title key, with the value being saved (as `keeping`). */
+  private pressing = new Map<string, boolean>();
+  /** Screen 11, the import: one per person shown (AC-20's import row). */
+  private imp: ImportPage;
   private invite: { code: string | null; state: 'idle' | 'loading' | 'ok' | 'invalid' | 'error'; name: string; busy: boolean; message: string } = { code: null, state: 'idle', name: '', busy: false, message: '' };
   private made: { code: string; link: string; copied: boolean } | null = null;
   /** The invitation code, only while the browser could not store it (R1.1-5, R1.2-2); the hour applies to it too. */
@@ -239,6 +248,7 @@ export class App {
   constructor(deps: AppDeps) {
     this.d = deps;
     this.decades = keptDecades(deps.storage);
+    this.imp = this.newImport();
     const root = deps.root;
     root.replaceChildren();
     const slot = h('div', { class: 'signin-slot', role: 'region', 'aria-label': 'Account' });
@@ -340,9 +350,36 @@ export class App {
     this.held = keepCode(this.d.storage, code, now) ? null : { code, at: now };
   }
 
+  private newImport(): ImportPage {
+    return new ImportPage({
+      backend: this.d.backend,
+      ticket: () => this.ticket(),
+      still: (t) => this.still(t),
+      render: () => this.render(),
+      resync: () => void this.resync(),
+      saved: () => this.afterImport(),
+    });
+  }
+
+  /** After an import saved: the card of each kind and Your ratings are read again when next shown. */
+  private afterImport(): void {
+    for (const k of ['movie', 'tv'] as Media[]) {
+      const c = this.card[k];
+      c.version += 1;
+      c.keptGen += 1;
+      Object.assign(c, { state: 'idle', queue: [], kept: new Set(), message: '' });
+    }
+    const l = this.ratings;
+    this.ratings = freshRatings({ media: l.media, rating: l.rating, language: l.language });
+  }
+
   /** Drops everything of the person shown. */
   private reset(): void {
     this.gen += 1;
+    // the saves in flight belong to the last person: a new map, so a late answer of theirs touches nothing of the next (F2-2)
+    this.keeping = new Map();
+    this.pressing = new Map();
+    this.imp = this.newImport();
     this.status = null;
     this.statusState = 'idle';
     this.grid = { movie: freshGrid(), tv: freshGrid() };
@@ -789,7 +826,7 @@ export class App {
     if (c.state !== 'ok') c.state = 'loading';
     this.render();
     try {
-      const r = await this.d.backend.rpc<{ me: string; items: (Card & { episodes: number | null })[]; waiting: number }>('next_to_rate', { p_media: kind, p_limit: 20 });
+      const r = await this.d.backend.rpc<{ me: string; items: QueueCard[]; waiting: number }>('next_to_rate', { p_media: kind, p_limit: 20 });
       if (!this.still(t) || c.version !== version) return;
       if (!r.ok || r.me !== t.me) throw new BackendError('server');
       c.queue = r.items;
@@ -808,8 +845,9 @@ export class App {
     const t = this.ticket();
     const c = this.card[kind];
     const current = c.queue[0];
-    // only the card drawn on screen is rated: not a queue hidden under "Loading" (R2.2-1)
-    if (!t || !this.d.backend || c.busy || c.state !== 'ok' || !current) return;
+    // only the card drawn on screen is rated: not a queue hidden under "Loading" (R2.2-1), nor a "Seen it?" question,
+    // which has no rating buttons until it is answered (AC-50)
+    if (!t || !this.d.backend || c.busy || c.state !== 'ok' || !current || current.question === 'seen_it') return;
     c.busy = true;
     c.message = '';
     c.version += 1;
@@ -972,6 +1010,7 @@ export class App {
     const keys = c.queue.map((x) => ({ media: x.media, id: x.id }));
     if (!keys.length || !this.d.backend) return;
     const n = (c.keptGen += 1);
+    c.keptReading += 1;
     try {
       const r = await this.d.backend.rpc<{ me: string; marks: Mark[] }>('my_marks', { p_keys: keys });
       if (!this.still(t) || !r.ok || r.me !== t.me || c.keptGen !== n) return;
@@ -980,6 +1019,8 @@ export class App {
       this.render();
     } catch {
       // the control shows "Keep to myself" until it is known; pressing it still sets it
+    } finally {
+      c.keptReading -= 1;
     }
   }
 
@@ -993,7 +1034,10 @@ export class App {
       this.render();
       return;
     }
-    this.keeping.set(k, on);
+    // the map this save was put in: a change of person replaces it, so a late answer cannot end a save of the next
+    // person's on the same title (F2-2)
+    const keeping = this.keeping;
+    keeping.set(k, on);
     this.render();
     try {
       const r = await this.d.backend.rpc('set_private', { p_me: t.me, p_media: item.media, p_id: item.id, p_private: on });
@@ -1003,20 +1047,106 @@ export class App {
     } catch {
       if (this.still(t)) then(false);
     } finally {
-      this.keeping.delete(k);
+      keeping.delete(k);
     }
     this.render();
   }
 
-  private keepOnCard(kind: Media, item: Card, on: boolean): void {
+  /** "We watched this together" on one of the person's own seen titles (AC-49), from the card or from Your ratings. */
+  private async setTogether(item: { media: Media; id: number }, on: boolean, then: (ok: boolean) => void): Promise<void> {
+    const t = this.ticket();
+    const k = keyOf(item);
+    if (!t || !this.d.backend) return;
+    // one save per title at a time, as "Keep to myself" (CR-20)
+    if (this.pressing.has(k)) {
+      this.render();
+      return;
+    }
+    const pressing = this.pressing;
+    pressing.set(k, on);
+    this.render();
+    try {
+      const r = await this.d.backend.rpc('set_together', { p_me: t.me, p_media: item.media, p_id: item.id, p_on: on });
+      if (!this.still(t)) return;
+      if (!r.ok && r.error === 'session_changed') void this.resync();
+      if (!r.ok && r.error === 'no_partner') void this.loadStatus(true);
+      then(r.ok);
+    } catch {
+      if (this.still(t)) then(false);
+    } finally {
+      pressing.delete(k);
+    }
+    this.render();
+  }
+
+  private togetherOnCard(kind: Media, item: QueueCard, on: boolean): void {
+    const c = this.card[kind];
+    c.message = '';
+    void this.setTogether(item, on, (ok) => {
+      if (!ok) {
+        c.message = T.notSaved;
+        return;
+      }
+      item.together = on;
+      // pressing it ends "Keep to myself" on that title (AC-49); a read of kept in flight is dropped and read again
+      if (on && c.kept.has(keyOf(item))) {
+        const reading = c.keptReading > 0;
+        c.keptGen += 1;
+        c.kept.delete(keyOf(item));
+        if (reading) void this.loadKept(kind, this.ticket()!);
+      }
+    });
+  }
+
+  /** AC-50: "Yes" (seen: the five rating buttons follow) or "No" (not seen: the title leaves the queue). */
+  private async answer(kind: Media, seen: boolean): Promise<void> {
+    const t = this.ticket();
+    const c = this.card[kind];
+    const current = c.queue[0];
+    if (!t || !this.d.backend || c.busy || c.state !== 'ok' || !current || current.question !== 'seen_it') return;
+    c.busy = true;
+    c.message = '';
+    c.version += 1;
+    this.render();
+    try {
+      const r = await this.d.backend.rpc('answer_together', { p_me: t.me, p_media: current.media, p_id: current.id, p_seen: seen });
+      if (!this.still(t)) return;
+      c.busy = false;
+      if (r.ok) {
+        if (seen) {
+          current.question = null;
+          c.waiting += 1;
+        } else c.queue = c.queue.filter((x) => x !== current);
+        if (c.queue.length < 3) void this.loadCard(kind);
+      } else if (r.error === 'session_changed') {
+        c.message = T.sessionChanged;
+        void this.resync();
+      } else if (r.error === 'bad_input') {
+        // the question is no longer open (taken back, or the pair changed): the queue is read again
+        void this.loadCard(kind);
+      } else c.message = r.error === 'too_many' ? T.tooMany : T.notSaved;
+    } catch {
+      if (!this.still(t)) return;
+      c.busy = false;
+      c.message = T.notSaved;
+    }
+    this.render();
+  }
+
+  private keepOnCard(kind: Media, item: QueueCard, on: boolean): void {
     const c = this.card[kind];
     c.message = '';
     void this.setKept(item, on, (ok) => {
       if (ok) {
-        // a read of kept still in flight may have been read before this save: it is dropped
+        // a read of kept still in flight may have been read before this save: it is dropped, and read again after
+        // it, so the other titles it carried are not lost (R2.3-1)
+        const reading = c.keptReading > 0;
         c.keptGen += 1;
         if (on) c.kept.add(keyOf(item));
         else c.kept.delete(keyOf(item));
+        // "Keep to myself" takes back "We watched this together" (AC-49)
+        if (on) (item as QueueCard).together = false;
+        if (reading) void this.loadKept(kind, this.ticket()!);
       } else c.message = T.notSaved;
     });
   }
@@ -1296,7 +1426,7 @@ export class App {
       const current = this.route === r || (r === 'rate' && this.route === 'card') || (r === 'lists' && this.route === 'ratings');
       return h('a', { href: `#/${r}`, class: 'nav-link', 'aria-current': current ? 'page' : null }, label);
     };
-    return [link('rate', 'Rate'), link('lists', 'Lists'), link('pair', 'Pair'), link('about', 'About')];
+    return [link('rate', 'Rate'), link('lists', 'Lists'), link('import', 'Import'), link('pair', 'Pair'), link('about', 'About')];
   }
 
   private screen(): Child[] {
@@ -1309,6 +1439,7 @@ export class App {
     if (!this.status.member) return this.notMember();
     if (this.route === 'lists') return this.likedScreen();
     if (this.route === 'ratings') return this.ratingsScreen();
+    if (this.route === 'import') return this.imp.view();
     if (this.route === 'pair') return this.pairScreen();
     return this.rateScreen();
   }
@@ -1528,19 +1659,33 @@ export class App {
     if (c.state !== 'ok') return [h('div', { class: 'rating-card placeholder', role: 'status' }, T.loading)];
     const current = c.queue[0];
     if (!current) return [h('p', {}, T.nothingWaiting), h('div', { class: 'row' }, h('a', { href: '#/rate', class: 'button' }, 'Tap titles'), undoButton)];
+    const partner = this.status?.partner?.name ?? 'The other person';
+    const asking = current.question === 'seen_it';
+    // AC-47: a series with 1 or 2 imported episodes comes last, under its own heading
+    const few = current.media === 'tv' && !current.question && current.episodes !== null && current.episodes >= 1 && current.episodes <= 2;
+    const answers = h('div', { class: 'rate-buttons' },
+      h('button', { type: 'button', class: 'button rate', 'data-key': 'seen-yes', 'aria-disabled': c.busy ? 'true' : null, onclick: () => void this.answer(kind, true) }, T.seenYes),
+      h('button', { type: 'button', class: 'button rate quiet', 'data-key': 'seen-no', 'aria-disabled': c.busy ? 'true' : null, onclick: () => void this.answer(kind, false) }, T.seenNo));
+    const rateButtons = h('div', { class: 'rate-buttons' },
+      ...RATINGS.map((r) => h('button', { type: 'button', class: 'button rate', 'data-key': `rate-${r.value}`, 'aria-keyshortcuts': KEYS[r.value], 'aria-disabled': c.busy ? 'true' : null, onclick: () => void this.press(kind, r.value) }, ...keyed(r.label, KEYS[r.value]))),
+      h('button', { type: 'button', class: 'button rate quiet', 'data-key': 'rate-skip', 'aria-keyshortcuts': KEYS.skip, 'aria-disabled': c.busy ? 'true' : null, onclick: () => void this.press(kind, null) }, ...keyed(SKIP_LABEL, KEYS.skip)));
     return [
       h('p', { class: 'muted', role: 'status' }, `${c.waiting} of your titles waiting`),
+      few ? h('h2', { class: 'few-heading' }, T.fewEpisodes) : null,
       h('article', { class: 'rating-card', 'aria-labelledby': 'card-name' },
         posterImage(current.poster, false, true),
         h('div', { class: 'card-body' },
           h('h2', { id: 'card-name' }, current.name ?? 'A title whose name is not stored yet'),
           current.year ? h('p', { class: 'muted' }, String(current.year)) : null,
-          h('div', { class: 'stub-half', 'aria-label': 'Your half of the stub' }, h('span', { class: 'stub-label' }, 'Your half: what did you think?')),
-          h('div', { class: 'rate-buttons' },
-            ...RATINGS.map((r) => h('button', { type: 'button', class: 'button rate', 'data-key': `rate-${r.value}`, 'aria-keyshortcuts': KEYS[r.value], 'aria-disabled': c.busy ? 'true' : null, onclick: () => void this.press(kind, r.value) }, ...keyed(r.label, KEYS[r.value]))),
-            h('button', { type: 'button', class: 'button rate quiet', 'data-key': 'rate-skip', 'aria-keyshortcuts': KEYS.skip, 'aria-disabled': c.busy ? 'true' : null, onclick: () => void this.press(kind, null) }, ...keyed(SKIP_LABEL, KEYS.skip))),
+          current.episodes ? h('p', { class: 'episodes' }, episodesLine(current.episodes)) : null,
+          // AC-50: the question, with nothing of the other's but their name
+          asking ? h('p', { class: 'notice together-ask', role: 'status' }, togetherAsk(partner)) : null,
+          current.question === 'note' ? h('p', { class: 'notice together-note' }, togetherNote(partner)) : null,
+          asking ? null : h('div', { class: 'stub-half', 'aria-label': 'Your half of the stub' }, h('span', { class: 'stub-label' }, 'Your half: what did you think?')),
+          asking ? answers : rateButtons,
           h('div', { class: 'row' }, undoButton),
-          this.keepControl(`card-${keyOf(current)}`, current, c.kept.has(keyOf(current)), (on) => this.keepOnCard(kind, current, on)))),
+          asking ? null : this.keepControl(`card-${keyOf(current)}`, current, c.kept.has(keyOf(current)), (on) => this.keepOnCard(kind, current, on)),
+          asking ? null : this.togetherControl(`card-${keyOf(current)}`, current, current.together, (on) => this.togetherOnCard(kind, current, on)))),
       c.message ? h('p', { class: 'error', role: 'alert' }, c.message) : null,
     ];
   }
@@ -1579,9 +1724,23 @@ export class App {
     const saving = this.keeping.get(keyOf(item));
     return h('div', { class: 'keep' },
       h('label', { class: 'switch' },
-        h('input', { type: 'checkbox', 'data-key': `keep-${id}`, checked: saving ?? on, disabled: saving !== undefined, 'aria-describedby': `keep-text-${id}`, onchange: (e: Event) => onChange((e.target as HTMLInputElement).checked) }),
+        // aria-disabled, not disabled: a disabled box cannot keep the focus, so a keyboard toggle would drop it to the
+        // page (F2-1); a change made meanwhile is not sent, and the box is drawn again with the value being saved
+        h('input', { type: 'checkbox', 'data-key': `keep-${id}`, checked: saving ?? on, 'aria-disabled': saving !== undefined ? 'true' : null, 'aria-describedby': `keep-text-${id}`, onchange: (e: Event) => onChange((e.target as HTMLInputElement).checked) }),
         ' ', T.keepToMyself),
       h('p', { id: `keep-text-${id}`, class: 'small muted' }, keepText(name).join(' ')));
+  }
+
+  /** AC-49: "We watched this together", with what it does; only in a pair, and only on a title marked seen. */
+  private togetherControl(id: string, item: { media: Media; id: number }, on: boolean, onChange: (on: boolean) => void): HTMLElement | null {
+    const name = this.status?.partner?.name;
+    if (!name) return null;
+    const saving = this.pressing.get(keyOf(item));
+    return h('div', { class: 'keep' },
+      h('label', { class: 'switch' },
+        h('input', { type: 'checkbox', 'data-key': `together-${id}`, checked: saving ?? on, 'aria-disabled': saving !== undefined ? 'true' : null, 'aria-describedby': `together-text-${id}`, onchange: (e: Event) => onChange((e.target as HTMLInputElement).checked) }),
+        ' ', T.watchedTogether),
+      h('p', { id: `together-text-${id}`, class: 'small muted' }, togetherText(name)));
   }
 
   /** Screen 9, "Your ratings" (AC-30). */
@@ -1612,6 +1771,17 @@ export class App {
           if (!ok) l.message = T.notSaved;
           else {
             x.private = on;
+            // "Keep to myself" takes back "We watched this together" (AC-49)
+            if (on) x.together = false;
+            this.cardChanged(x);
+          }
+        })),
+        this.togetherControl(`r-${k}`, x, x.together, (on) => void this.setTogether(x, on, (ok) => {
+          if (!ok) l.message = T.notSaved;
+          else {
+            x.together = on;
+            // pressing it ends "Keep to myself" (AC-49)
+            if (on) x.private = false;
             this.cardChanged(x);
           }
         })));

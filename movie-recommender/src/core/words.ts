@@ -52,7 +52,23 @@ export const T = {
   shareTitles: 'Put each other\'s titles first',
   keepToMyself: 'Keep to myself',
   anyLanguage: 'Any language',
+  // milestone 3
+  fileUnreadable: 'This file could not be read. Choose it again.',
+  noResults: 'Nothing of that name. Try other words, or Skip.',
+  searchFailed: 'The search did not work. Try again.',
+  watchedTogether: 'We watched this together',
+  fewEpisodes: 'You watched only a few episodes of these',
+  seenYes: 'Yes, I have seen it',
+  seenNo: 'No',
 };
+
+/** AC-50: the question, and the note above the rating buttons of a title already marked seen, with the other's name. */
+export const togetherAsk = (name: string): string => `${name} says you watched this together. Seen it?`;
+export const togetherNote = (name: string): string => `${name} says you watched this together.`;
+/** AC-49: what "We watched this together" does, with the other's name. */
+export const togetherText = (name: string): string => `${name} is asked "Seen it?" about this title, and learns only that you say you watched it together. You are not told the answer. It ends "Keep to myself" on this title.`;
+/** AC-47: "You watched N episodes". */
+export const episodesLine = (n: number): string => `You watched ${n} episode${n === 1 ? '' : 's'}`;
 
 /** AC-32's sentence, with the other's name. */
 export const shareText = (name: string): string => `${name} can learn which titles you have rated, never what you thought, and you can learn theirs.`;
