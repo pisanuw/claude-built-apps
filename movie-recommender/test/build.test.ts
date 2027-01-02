@@ -74,7 +74,8 @@ describe('AC-17: the token is in no built file and no build output', () => {
       return Response.json({ ok: true, blanked: 1, deleted: 2 });
     }) as unknown as typeof fetch;
     try {
-      expect(await (await mod.default()).json()).toEqual({ blanked: 1, deleted: 2 });
+      // whatever the database says besides ok, the function passes on no count (CR-14)
+      expect(await (await mod.default()).json()).toEqual({ ok: true });
     } finally {
       globalThis.fetch = saved;
     }

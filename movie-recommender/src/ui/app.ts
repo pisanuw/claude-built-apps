@@ -100,6 +100,8 @@ interface GridState {
   state: 'idle' | 'loading' | 'ok' | 'down' | 'error';
   busy: boolean;
   message: string;
+  /** Bumped by a change of decades, language or sharing: a load begun before it drops its result (AC-27, AC-28). */
+  gen: number;
 }
 
 interface CardState {
@@ -161,7 +163,7 @@ const samePartner = (a: Partner | null | undefined, b: Partner | null | undefine
 const kindWord = (k: Media) => (k === 'movie' ? 'Films' : 'Series');
 
 function freshGrid(): GridState {
-  return { items: [], taps: new Set(), shown: new Set(), sources: {}, turn: 0, decade: DEFAULT_DECADE, source: '', exhausted: false, state: 'idle', busy: false, message: '' };
+  return { items: [], taps: new Set(), shown: new Set(), sources: {}, turn: 0, decade: DEFAULT_DECADE, source: '', exhausted: false, state: 'idle', busy: false, message: '', gen: 0 };
 }
 const gridItem = (t: TitleItem): GridItem => ({ media: t.media, id: t.id, name: t.name, year: t.year, poster: t.poster, title: t });
 const sourceKey = (decade: number, language: string | null) => `${decade}|${language ?? ''}`;
@@ -611,6 +613,10 @@ export class App {
     g.state = 'loading';
     g.message = '';
     this.render();
+    // a change of decades, language or sharing while this load runs makes it stale: it keeps nothing, and the
+    // change has started a new load for the new choice (AC-27, AC-28)
+    const gen = g.gen;
+    const live = () => this.still(t) && g.gen === gen;
     const language = this.language;
     const decades = this.decades;
     // worked on copies and kept only when the screen has loaded: a failed load skips nothing (R1.1-4)
@@ -640,7 +646,7 @@ export class App {
         if (this.status?.share.titles_on) {
           step = 'marks';
           const r = await this.d.backend.rpc<{ me: string; items: Card[] }>('other_rated', { p_media: kind, p_from_year: decade, p_to_year: decade + 9, p_language: language });
-          if (!this.still(t)) return;
+          if (!live()) return;
           if (!r.ok || r.me !== t.me) throw new BackendError('server');
           for (const c of r.items.slice(0, MIX_MAX)) {
             if (shown.has(keyOf(c)) || !c.name) continue;
@@ -655,7 +661,7 @@ export class App {
           tries += 1;
           step = 'titles';
           const page: TitlePage = await this.d.backend.titles(kind, src.nextPage, decade, language);
-          if (!this.still(t)) return;
+          if (!live()) return;
           src.nextPage += 1;
           if (!page.more) src.exhausted = true;
           // a title listed twice (on one page, or on two as the list moves) is asked about and shown once
@@ -667,7 +673,7 @@ export class App {
           }
           step = 'marks';
           const marked = await this.marked(fresh, t);
-          if (!this.still(t)) return;
+          if (!live()) return;
           for (const x of fresh) {
             if (marked.has(keyOf(x))) continue;
             if (got.length < want) got.push(gridItem(x));
@@ -688,7 +694,7 @@ export class App {
       for (const [k, v] of Object.entries(sources)) g.sources[k] = v;
       Object.assign(g, { items, shown, taps: new Set(), state: 'ok', decade, source: sourceKey(decade, language), exhausted: ended && !moved, turn: moved ? (turn + 1) % decades.length : turn });
     } catch {
-      if (!this.still(t)) return;
+      if (!live()) return;
       g.state = step === 'titles' ? 'down' : 'error';
     }
     this.render();
@@ -925,7 +931,8 @@ export class App {
 
   /** AC-31: on the rating card, 4, 3, 2, 1, 0 and U press Loved, Liked, It was OK, Didn't like, Can't remember, Undo. */
   private onKey(e: KeyboardEvent): void {
-    if (this.route !== 'card' || !this.status?.member || e.ctrlKey || e.metaKey || e.altKey) return;
+    // a key held down presses once: its repeats are ignored (CR-19)
+    if (this.route !== 'card' || !this.status?.member || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
     const target = e.target as HTMLElement | null;
     if (target && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) return;
     const rating = ({ '4': 4, '3': 3, '2': 2, '1': 1 } as Record<string, 1 | 2 | 3 | 4>)[e.key];
@@ -941,10 +948,13 @@ export class App {
     const c = this.card[kind];
     const keys = c.queue.map((x) => ({ media: x.media, id: x.id }));
     if (!keys.length || !this.d.backend) return;
+    // a press of the card's own control meanwhile replaces the set: this answer is then older, and is dropped
+    const before = c.kept;
     try {
       const r = await this.d.backend.rpc<{ me: string; marks: Mark[] }>('my_marks', { p_keys: keys });
-      if (!this.still(t) || !r.ok || r.me !== t.me) return;
-      for (const m of r.marks) if (m.private) c.kept.add(keyOf(m));
+      if (!this.still(t) || !r.ok || r.me !== t.me || c.kept !== before) return;
+      // rebuilt from each answer, so a title turned back on elsewhere shows as not kept (R2.1-5)
+      c.kept = new Set(r.marks.filter((m) => m.private).map(keyOf));
       this.render();
     } catch {
       // the control shows "Keep to myself" until it is known; pressing it still sets it
@@ -971,8 +981,10 @@ export class App {
     c.message = '';
     void this.setKept(item, on, (ok) => {
       if (ok) {
-        if (on) c.kept.add(keyOf(item));
-        else c.kept.delete(keyOf(item));
+        const kept = new Set(c.kept);
+        if (on) kept.add(keyOf(item));
+        else kept.delete(keyOf(item));
+        c.kept = kept;
       } else c.message = T.notSaved;
     });
   }
@@ -1018,6 +1030,9 @@ export class App {
       if (r.ok) {
         item.rating = rating;
         item.skipped = rating === null;
+        // a row that no longer matches the rating filter leaves the list, so "Show more" skips nothing (R2.1-6)
+        if (l.rating !== null && (l.rating === 0 ? rating !== null : rating !== l.rating)) l.items = l.items.filter((x) => x !== item);
+        this.cardChanged(item);
       } else if (r.error === 'session_changed') {
         l.message = T.sessionChanged;
         void this.resync();
@@ -1036,8 +1051,10 @@ export class App {
     try {
       const r = await this.d.backend.rpc('unset_marks', { p_me: t.me, p_keys: [{ media: item.media, id: item.id }] });
       if (!this.still(t)) return;
-      if (r.ok) l.items = l.items.filter((x) => keyOf(x) !== keyOf(item));
-      else if (r.error === 'session_changed') {
+      if (r.ok) {
+        l.items = l.items.filter((x) => keyOf(x) !== keyOf(item));
+        this.cardChanged(item);
+      } else if (r.error === 'session_changed') {
         l.message = T.sessionChanged;
         void this.resync();
       } else l.message = T.notSaved;
@@ -1045,6 +1062,18 @@ export class App {
       if (this.still(t)) l.message = T.notSaved;
     }
     this.render();
+  }
+
+  /**
+   * A mark changed in Your ratings: the card of that kind is read again when it is next shown, so it does not keep
+   * offering a title rated or removed there, or show "Keep to myself" as it was (R2.1-5). A read running is dropped,
+   * and Undo no longer reaches back to that title (it would clear what was just set there).
+   */
+  private cardChanged(item: { media: Media; id: number }): void {
+    const c = this.card[item.media];
+    c.version += 1;
+    c.state = 'idle';
+    c.undo = c.undo.filter((x) => keyOf(x) !== keyOf(item));
   }
 
   /** AC-32: the person's own "Put each other's titles first" switch. */
@@ -1060,7 +1089,13 @@ export class App {
       if (r.ok && this.status) {
         this.status.share = r.share;
         // the grid mixes the other's titles only while both have it on: the next screen follows the switch
-        for (const k of ['movie', 'tv'] as Media[]) if (!this.grid[k].items.length) this.grid[k].state = 'idle';
+        // (a load already running is dropped, so it cannot bring back titles tapped meanwhile: R2.1-7)
+        for (const k of ['movie', 'tv'] as Media[]) {
+          const g = this.grid[k];
+          if (g.items.length) continue;
+          g.gen += 1;
+          g.state = 'idle';
+        }
       } else if (!r.ok && r.error === 'session_changed') {
         this.pair.message = T.sessionChanged;
         void this.resync();
@@ -1151,12 +1186,18 @@ export class App {
 
   /**
    * The grid's screens start again (after a change of decades or language). The screen shown goes back to the front
-   * of its list, so none of its titles is skipped; the other's mixed-in titles may be mixed in again.
+   * of its list, so none of its titles is skipped; the other's mixed-in titles may be mixed in again. A load still
+   * running is dropped when it lands, and a new one starts for the new choice (AC-27, AC-28).
    */
   private newScreens(): void {
     for (const k of ['movie', 'tv'] as Media[]) {
       const g = this.grid[k];
-      if (g.state === 'loading') continue;
+      g.gen += 1;
+      if (g.busy) {
+        // the screen is being saved (Next): its titles are marked, not put back; Next then loads the new choice
+        Object.assign(g, { turn: 0, exhausted: false });
+        continue;
+      }
       const src = g.sources[g.source];
       if (src) src.buffer.unshift(...g.items.filter((x) => x.title));
       for (const x of g.items) if (!x.title) g.shown.delete(keyOf(x));
@@ -1167,30 +1208,34 @@ export class App {
   }
 
   /**
-   * AC-36: a title whose listing fields were blanked (or are old) is fetched again when a page shows it: at most 20
-   * ids of a kind per /api/details call, then save_titles, then the cards shown are filled in. Each key at most once
-   * per page load; a failure leaves the card as it is (the name stays "not stored yet").
+   * AC-36: a title whose listing fields were blanked (or are old) is fetched again when a page shows it: every stale
+   * card shown, in calls of at most 20 ids of a kind to /api/details, each followed by save_titles, then the cards
+   * are filled in (R2.1-3). Each key at most once per page load; a failure leaves its cards as they are (the name
+   * stays "not stored yet") and the next chunk is still tried.
    */
   private async refreshStale(only: Media | null, cards: Card[]): Promise<void> {
     const t = this.ticket();
     if (!t || !this.d.backend) return;
     for (const kind of (only ? [only] : ['movie', 'tv']) as Media[]) {
-      const ids = cards.filter((c) => c.media === kind && c.stale && !this.refreshed.has(keyOf(c))).map((c) => c.id).slice(0, MAX_DETAIL_IDS);
-      if (!ids.length) continue;
+      const ids = [...new Set(cards.filter((c) => c.media === kind && c.stale && !this.refreshed.has(keyOf(c))).map((c) => c.id))];
       for (const id of ids) this.refreshed.add(`${kind}:${id}`);
-      try {
-        const got = await this.d.backend.details(kind, ids);
-        if (!this.still(t) || !got.length) continue;
-        const r = await this.d.backend.rpc('save_titles', { p_me: t.me, p_items: got.map((x) => ({ media: x.media, id: x.id, title: x })) });
-        if (!this.still(t) || !r.ok) continue;
-        const byKey = new Map(got.map((x) => [keyOf(x), x]));
-        for (const c of cards) {
-          const x = byKey.get(keyOf(c));
-          if (x) Object.assign(c, { name: x.name, year: x.year, poster: x.poster, language: x.language, stale: false });
+      for (let i = 0; i < ids.length; i += MAX_DETAIL_IDS) {
+        try {
+          const got = await this.d.backend.details(kind, ids.slice(i, i + MAX_DETAIL_IDS));
+          if (!this.still(t)) return;
+          if (!got.length) continue;
+          const r = await this.d.backend.rpc('save_titles', { p_me: t.me, p_items: got.map((x) => ({ media: x.media, id: x.id, title: x })) });
+          if (!this.still(t)) return;
+          if (!r.ok) continue;
+          const byKey = new Map(got.map((x) => [keyOf(x), x]));
+          for (const c of cards) {
+            const x = byKey.get(keyOf(c));
+            if (x) Object.assign(c, { name: x.name, year: x.year, poster: x.poster, language: x.language, stale: false });
+          }
+          this.render();
+        } catch {
+          // film information not available: these cards stay as they are
         }
-        this.render();
-      } catch {
-        // film information not available: the stored card stays
       }
     }
   }
@@ -1523,7 +1568,13 @@ export class App {
           ...RATINGS.map((r) => h('button', { type: 'button', class: 'button rate', 'data-key': `r-${k}-${r.value}`, 'aria-pressed': String(x.rating === r.value), onclick: () => void this.rateFromList(x, r.value) }, r.label)),
           h('button', { type: 'button', class: 'button rate quiet', 'data-key': `r-${k}-skip`, 'aria-pressed': String(x.skipped), onclick: () => void this.rateFromList(x, null) }, SKIP_LABEL),
           h('button', { type: 'button', class: 'button quiet', 'data-key': `r-${k}-remove`, onclick: () => void this.removeFromList(x) }, 'Remove mark')),
-        this.keepControl(`r-${k}`, x.private, (on) => void this.setKept(x, on, (ok) => { if (ok) x.private = on; else l.message = T.notSaved; })));
+        this.keepControl(`r-${k}`, x.private, (on) => void this.setKept(x, on, (ok) => {
+          if (!ok) l.message = T.notSaved;
+          else {
+            x.private = on;
+            this.cardChanged(x);
+          }
+        })));
     })));
     if (l.message) out.push(h('p', { class: 'error', role: 'alert' }, l.message));
     if (l.more) out.push(h('button', { type: 'button', class: 'button', 'data-key': 'ratings-more', 'aria-disabled': l.busy ? 'true' : null, onclick: () => void this.loadRatings(true) }, 'Show more'));

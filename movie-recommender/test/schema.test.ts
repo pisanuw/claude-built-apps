@@ -235,8 +235,8 @@ describe('AC-25 and S3-2: grants', () => {
       const n = CONTRACT[fn] ? CONTRACT[fn].split(',').length : 0;
       expect([fn, await failure(d.as(null, `select ${S}.${fn}(${Array.from({ length: n }, () => 'null').join(', ')})`))]).toEqual([fn, expect.stringMatching(/^42501 /)]);
     }
-    // the scheduled purge runs as anon, and gets counts only
-    expect(await d.rpc(null, 'purge_stale_titles')).toEqual({ ok: true, blanked: 0, deleted: 0 });
+    // the scheduled purge runs as anon, and gets {ok: true} only (CR-14)
+    expect(await d.rpc(null, 'purge_stale_titles')).toEqual({ ok: true });
   });
 
   it('raises 42501 in every function for a caller with no person, even with the grant', async () => {

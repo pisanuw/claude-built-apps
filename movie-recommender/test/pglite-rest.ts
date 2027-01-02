@@ -52,6 +52,8 @@ export class PgRest {
   readonly calls: { url: string; method: string; headers: Record<string, string>; body: unknown; who: string | null }[] = [];
   /** A hook that can hold a request until its promise settles (a request in flight across a change of person). */
   hold?: (fn: string, who: string | null) => Promise<void> | void;
+  /** The same, after the database has answered: the answer, read then, arrives late (an answer older than a change). */
+  holdAnswer?: (fn: string, who: string | null) => Promise<void> | void;
   /** When set, every request fails as a lost connection would. */
   down = false;
 
@@ -143,6 +145,7 @@ export class PgRest {
         }
         return (await tx.query(`select * from ${SCHEMA}."${m[2]}"${where.length ? ` where ${where.join(' and ')}` : ''}`, values)).rows;
       });
+      await this.holdAnswer?.(m[2], who);
       return out(200, result);
     } catch (e) {
       const err = e as { code?: string; message?: string };

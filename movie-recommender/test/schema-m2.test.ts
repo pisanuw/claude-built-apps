@@ -178,6 +178,36 @@ describe('set_sharing, other_rated and next_to_rate (AC-32, AC-33, AC-37)', () =
       expect(await d.rpc(A, 'other_rated', bad)).toEqual({ ok: false, error: 'bad_input' });
   });
 
+  it('R2.1-1: someone joining turns off the switches of the members already there; a refused acceptance does not', async () => {
+    await share(A, true);
+    await d.rpc(A, 'set_sharing', [A, null, true]);
+    await share(B, true);
+    // a third person refused (the pair is full) changes nothing
+    await d.addUser(C, { name: 'Person C' });
+    // (an invitation put in by hand: the page cannot make one for a full pair)
+    await d.su(`insert into ${S}.invitations (group_id, user_id, code_hash, expires_at) select m.group_id, m.user_id, ${S}._code_hash('0123456789abcdef01234567'), now() + interval '1 hour' from ${S}.members m where m.user_id = $1`, [A]);
+    expect(await d.rpc(C, 'accept_invite', [C, '0123456789abcdef01234567'])).toEqual({ ok: false, error: 'group_full' });
+    await d.su(`delete from ${S}.invitations`);
+    expect((await d.rpc<{ share: unknown }>(A, 'my_status')).share).toEqual({ titles_mine: true, titles_on: true, loved_mine: true, loved_on: false });
+    // B leaves; A's switch is still on while A is alone, then C joins
+    expect(await d.rpc(B, 'leave_group', [B])).toEqual({ ok: true });
+    await rate(A, 'movie', 7, 4, titleItem(7, { year: 1995 }));
+    const inv = await d.rpc<{ code: string }>(A, 'create_invite', [A]);
+    expect(await d.rpc(C, 'accept_invite', [C, inv.code])).toEqual({ ok: true });
+    expect((await d.rpc<{ share: unknown }>(A, 'my_status')).share).toEqual({ titles_mine: false, titles_on: false, loved_mine: false, loved_on: false });
+    // C's switch alone turns nothing on: C gets none of A's rated titles, and A's queue order is A's own
+    expect(await share(C, true)).toEqual({ ok: true, share: { titles_mine: true, titles_on: false, loved_mine: false, loved_on: false } });
+    expect(ids(await d.rpc(C, 'other_rated', ['movie', 1990, 1999, null]))).toEqual([]);
+    // once A agrees with C named, it works again
+    await share(A, true);
+    expect(ids(await d.rpc(C, 'other_rated', ['movie', 1990, 1999, null]))).toEqual([7]);
+    // the same when the starter removes the partner and someone new joins
+    expect(await d.rpc(A, 'remove_partner', [A])).toEqual({ ok: true });
+    const inv2 = await d.rpc<{ code: string }>(A, 'create_invite', [A]);
+    expect(await d.rpc(B, 'accept_invite', [B, inv2.code])).toEqual({ ok: true });
+    expect(await count(`select count(*) as n from ${S}.members where share_titles or share_loved`)).toBe(0);
+  });
+
   it('next_to_rate: with sharing on for both, own waiting titles the other rated (not private) come first', async () => {
     await bRated();
     for (const id of [10, 11, 20, 3, 21]) await tap(A, 'movie', id, true);
@@ -205,6 +235,7 @@ describe('export_my_data (AC-35)', () => {
     await rate(B, 'movie', 7, 4, titleItem(7, { name: 'Only B Rated This' }));
     await d.rpc(A, 'touch_person');
     await share(A, true);
+    await d.su(`update ${S}.marks set together_answered = true where user_id = $1 and media = 'movie'`, [A]);
     await d.su(`insert into ${S}.together (user_id, with_user, media, tmdb_id) values ($1, $2, 'movie', 1), ($2, $1, 'movie', 1)`, [A, B]);
     const x = await d.rpc<Record<string, unknown>>(A, 'export_my_data');
     expect(x).toMatchObject({
@@ -214,7 +245,11 @@ describe('export_my_data (AC-35)', () => {
       joined_at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
       people: { first_seen: expect.any(String), last_seen: expect.any(String) },
     });
-    expect((x.marks as Record<string, unknown>[]).map((m) => [m.media, m.id, m.name, m.seen, m.rating, m.source])).toEqual([['movie', 1, 'Invented Title 1', true, 4, 'tap'], ['tv', 2, null, false, null, 'tap']]);
+    expect((x.marks as Record<string, unknown>[]).map((m) => [m.media, m.id, m.name, m.seen, m.rating, m.source, m.together_answered])).toEqual([['movie', 1, 'Invented Title 1', true, 4, 'tap', true], ['tv', 2, null, false, null, 'tap', false]]);
+    // every column of the person's own mark, by name (R2.1-10), and no other
+    const cols = await d.su<{ c: string }>(`select column_name as c from information_schema.columns where table_schema = $1 and table_name = 'marks' order by c`, [S]);
+    const named = cols.map((r) => r.c).filter((c) => c !== 'user_id').map((c) => (c === 'tmdb_id' ? 'id' : c));
+    expect(Object.keys((x.marks as Record<string, unknown>[])[0]).filter((k) => k !== 'name').sort()).toEqual(named.sort());
     const text = JSON.stringify(x);
     expect(text).not.toContain(B);
     expect(text).not.toContain('Only B Rated This');
@@ -229,10 +264,18 @@ describe('export_my_data (AC-35)', () => {
 describe('save_titles and purge_stale_titles (AC-36)', () => {
   const stored = (id: number) => d.su<Record<string, unknown>>(`select name, year, fetched_at is not null as listed, runtime, details_at is not null as detailed, provider_ids, providers_at is not null as avail from ${S}.titles where media = 'movie' and tmdb_id = $1`, [id]);
 
-  it('save_titles writes at most 40 listings, with their time, and makes no mark; every value in bounds', async () => {
-    expect(await d.rpc(A, 'save_titles', [A, [{ media: 'movie', id: 1, title: titleItem(1) }, { media: 'tv', id: 1, title: titleItem(1) }]])).toEqual({ ok: true, saved: 2 });
+  it('save_titles writes at most 40 listings of titles the caller has marked, with their time, and makes no mark; every value in bounds', async () => {
+    await tap(A, 'movie', 1, false, null);
+    await tap(A, 'tv', 1, true, null);
+    await tap(A, 'movie', 3, true, null);
+    await tap(B, 'movie', 9, true, null);
+    // R2.1-8: a title the caller has no mark on (B's, or nobody's) is skipped
+    expect(await d.rpc(A, 'save_titles', [A, [{ media: 'movie', id: 1, title: titleItem(1) }, { media: 'tv', id: 1, title: titleItem(1) }, { media: 'movie', id: 9, title: titleItem(9) }, { media: 'movie', id: 10, title: titleItem(10) }]])).toEqual({ ok: true, saved: 2 });
     expect(await count(`select count(*) as n from ${S}.titles where fetched_at > now() - interval '1 minute'`)).toBe(2);
-    expect(await count(`select count(*) as n from ${S}.marks`)).toBe(0);
+    expect(await count(`select count(*) as n from ${S}.titles where tmdb_id in (9, 10)`)).toBe(0);
+    expect(await d.rpc(A, 'save_titles', [A, Array.from({ length: 40 }, (_, i) => ({ media: 'movie', id: 300 + i, title: titleItem(300 + i) }))])).toEqual({ ok: true, saved: 0 });
+    expect(await count(`select count(*) as n from ${S}.titles`)).toBe(2);
+    expect(await count(`select count(*) as n from ${S}.marks`)).toBe(4);
     expect(await d.rpc(A, 'save_titles', [A, Array.from({ length: 41 }, (_, i) => ({ media: 'movie', id: i + 1, title: titleItem(i + 1) }))])).toEqual({ ok: false, error: 'bad_input' });
     expect(await d.rpc(A, 'save_titles', [A, [{ media: 'movie', id: 2, title: null }]])).toEqual({ ok: false, error: 'bad_input' });
     expect(await d.rpc(A, 'save_titles', [A, [{ media: 'movie', id: 2, title: titleItem(2, { name: 'x'.repeat(301) }) }]])).toEqual({ ok: false, error: 'bad_input' });
@@ -252,7 +295,8 @@ describe('save_titles and purge_stale_titles (AC-36)', () => {
     await d.su(`update ${S}.titles set fetched_at = now() - interval '181 days' where tmdb_id = 1`);
     await d.su(`update ${S}.titles set details_at = now() - interval '181 days' where tmdb_id = 2`);
     await d.su(`update ${S}.titles set providers_at = now() - interval '181 days' where tmdb_id = 3`);
-    expect(await d.rpc(null, 'purge_stale_titles')).toEqual({ ok: true, blanked: 3, deleted: 2 });
+    // CR-14: the answer holds no count
+    expect(await d.rpc(null, 'purge_stale_titles')).toEqual({ ok: true });
     expect(await stored(1)).toEqual([{ name: null, year: null, listed: false, runtime: 90, detailed: true, provider_ids: [8], avail: true }]);
     expect(await stored(2)).toEqual([{ name: 'Invented Title 2', year: 1992, listed: true, runtime: null, detailed: false, provider_ids: [8], avail: true }]);
     expect(await stored(3)).toEqual([{ name: 'Invented Title 3', year: 1993, listed: true, runtime: 90, detailed: true, provider_ids: null, avail: false }]);
@@ -264,7 +308,39 @@ describe('save_titles and purge_stale_titles (AC-36)', () => {
     expect((await d.rpc<{ items: Record<string, unknown>[] }>(A, 'my_ratings', [null, null, null, 0, 60])).items.find((i) => i.id === 1)).toMatchObject({ name: null, stale: true });
     expect(await d.rpc(A, 'save_titles', [A, [{ media: 'movie', id: 1, title: titleItem(1) }]])).toEqual({ ok: true, saved: 1 });
     expect(await stored(1)).toEqual([{ name: 'Invented Title 1', year: 1991, listed: true, runtime: 90, detailed: true, provider_ids: [8], avail: true }]);
-    expect(await d.rpc(A, 'purge_stale_titles')).toEqual({ ok: true, blanked: 0, deleted: 0 });
+    expect(await d.rpc(A, 'purge_stale_titles')).toEqual({ ok: true });
+  });
+
+  it('CR-14, R2.1-2: the answer is the same whether or not the other person has a mark on an old title', async () => {
+    // X and Y listed 200 days ago; A marks both, B has a private unrated mark on X only (the reviewer's probe)
+    await tap(A, 'movie', 1, true);
+    await tap(A, 'movie', 2, true);
+    await tap(B, 'movie', 1, true);
+    await d.rpc(B, 'set_private', [B, 'movie', 1, true]);
+    await d.su(`update ${S}.titles set fetched_at = now() - interval '200 days'`);
+    const first = await d.rpc(null, 'purge_stale_titles');
+    expect(await d.rpc(A, 'unset_marks', [A, [{ media: 'movie', id: 1 }, { media: 'movie', id: 2 }]])).toEqual({ ok: true, removed: 2 });
+    const second = await d.rpc(null, 'purge_stale_titles');
+    const asA = await d.rpc(A, 'purge_stale_titles');
+    expect([first, second, asA]).toEqual([{ ok: true }, { ok: true }, { ok: true }]);
+  });
+
+  it('R2.1-9: with nothing older than 180 days it returns before the catalog lock, and blanks nothing; the indexes are there', async () => {
+    await rate(A, 'movie', 1, 4);
+    await d.su(`insert into ${S}.titles (media, tmdb_id, name, original_name, fetched_at) values ('movie', 5, 'Fresh Unmarked', 'Fresh Unmarked', now() - interval '179 days')`);
+    // a blanked, marked title holds no date: it alone gives the purge nothing to do
+    await d.su(`update ${S}.titles set name = null, original_name = null, year = null, fetched_at = null where tmdb_id = 1`);
+    expect(await d.rpc(null, 'purge_stale_titles')).toEqual({ ok: true });
+    expect(await count(`select count(*) as n from ${S}.titles`)).toBe(2);
+    // a title blanked, then unmarked, goes at the next run that has something old to do
+    expect(await d.rpc(A, 'unset_marks', [A, [{ media: 'movie', id: 1 }]])).toEqual({ ok: true, removed: 1 });
+    expect(await d.rpc(null, 'purge_stale_titles')).toEqual({ ok: true });
+    expect(await count(`select count(*) as n from ${S}.titles where tmdb_id = 1`)).toBe(1);
+    await d.su(`update ${S}.titles set fetched_at = now() - interval '181 days' where tmdb_id = 5`);
+    expect(await d.rpc(null, 'purge_stale_titles')).toEqual({ ok: true });
+    expect(await count(`select count(*) as n from ${S}.titles`)).toBe(0);
+    const idx = await d.su<{ i: string }>(`select indexname as i from pg_indexes where schemaname = $1 and indexname in ('titles_oldest_idx', 'marks_title_idx') order by i`, [S]);
+    expect(idx.map((r) => r.i)).toEqual(['marks_title_idx', 'titles_oldest_idx']);
   });
 });
 

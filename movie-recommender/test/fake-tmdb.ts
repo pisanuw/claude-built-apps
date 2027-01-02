@@ -23,6 +23,15 @@ export interface FakeTmdb {
   total: number;
   /** Replaces the results of a page when set. */
   override?: (media: 'movie' | 'tv', page: number) => unknown[] | undefined;
+  /** When set, a request waits for the promise it returns (a held answer: a slow TMDB, without a clock). */
+  hold?: (url: URL) => Promise<void> | undefined;
+}
+
+/** A gate for `hold`: `wait` is pending until `open()` is called. */
+export function gate(): { wait: Promise<void>; open: () => void } {
+  let open = () => undefined as void;
+  const wait = new Promise<void>((r) => (open = r));
+  return { wait, open };
 }
 
 export function fakeTmdb(total = 200): FakeTmdb {
@@ -42,6 +51,7 @@ export function fakeTmdb(total = 200): FakeTmdb {
       }
       if (f.mode === 'refused') return new Response('{"success":false}', { status: 401 });
       const u = new URL(url);
+      await f.hold?.(u);
       if (u.pathname === '/3/authentication') return Response.json({ success: true, status_code: 1, status_message: 'Success.' });
       const one = /^\/3\/(movie|tv)\/(\d+)$/.exec(u.pathname);
       if (one) {

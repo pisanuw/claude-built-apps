@@ -65,6 +65,7 @@ npm run e2e        # Playwright: two people on a stand-in back end; MR_CHROMIUM=
   `MR_PG_URL=postgres://postgres:race@127.0.0.1:55441/postgres` (CI starts one).
 - The function at `/api/*` (`src/server/`) holds `TMDB_READ_TOKEN`. Tests and builds use made-up TMDB answers only.
 - The scheduled function `purge` (`src/server/purge*.ts`) runs daily (its schedule is in the built file) and calls
-  `purge_stale_titles` as `anon`, the one database function `anon` may run.
+  `purge_stale_titles` as `anon`, the one database function `anon` may run. It answers `{"ok":true}` only, with no
+  count.
 
 This product uses the TMDB API but is not endorsed or certified by TMDB.

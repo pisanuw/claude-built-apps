@@ -9,7 +9,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { button, click, closeWorlds, makeWorld, until, type PersonInfo, type World } from './page-world';
-import { fakeResult } from './fake-tmdb';
+import { fakeResult, gate } from './fake-tmdb';
 import { DECADES_KEY } from '../src/ui/app';
 import { INVITE_KEY } from '../src/core/invite';
 import { keepText, shareText, T } from '../src/core/words';
@@ -47,7 +47,7 @@ const check = (k: string, on: boolean) => {
   el.checked = on;
   el.dispatchEvent(new Event('change'));
 };
-const key = (k: string, target: EventTarget = document.body) => target.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }));
+const key = (k: string, target: EventTarget = document.body, repeat = false) => target.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, repeat }));
 const turns = async (n: number) => {
   for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0));
 };
@@ -516,5 +516,188 @@ describe('the grid mix keeps one of each title', () => {
     await gridReady();
     expect(names().filter((n) => n === 'Invented Film 0003')).toHaveLength(1);
     expect(names()).toHaveLength(20);
+  });
+});
+
+describe('AC-27, AC-28 and R2.1-7: a change while a grid screen loads (acceptance m2, REJECT)', () => {
+  /** Holds TMDB's first list answer until the gate opens; later requests answer at once. */
+  const holdFirst = () => {
+    const g = gate();
+    let first = true;
+    w.tmdb.hold = (u) => {
+      if (!first || !u.pathname.startsWith('/3/discover/')) return undefined;
+      first = false;
+      return g.wait;
+    };
+    return g;
+  };
+  const listCalls = () => w.tmdb.calls.filter((c) => c.url.includes('/3/discover/')).length;
+  const french = () => names().every((n) => Number(n!.slice(-4)) % 7 === 0);
+
+  it('a language picked while the first screen loads: the screen holds only that language, under the picker that says so', async () => {
+    const held = holdFirst();
+    await open(A);
+    await until(() => listCalls() === 1, 'the first list request, held');
+    select('grid-language', 'fr');
+    await until(() => posters().length > 0, 'a screen for French');
+    held.open();
+    await turns(50);
+    expect((byKey('grid-language') as HTMLSelectElement).value).toBe('fr');
+    expect(names()).toHaveLength(20);
+    expect(french()).toBe(true);
+    expect(w.apiCalls.filter((c) => c.path.startsWith('/api/titles')).map((c) => c.path)).toEqual(['/api/titles?kind=movie&decade=1990&page=1', '/api/titles?kind=movie&decade=1990&page=1&language=fr']);
+  });
+
+  it('a decade picked and the 1990s unpicked while a screen loads: the screen comes from the decade picked', async () => {
+    const held = holdFirst();
+    await open(A);
+    await until(() => listCalls() === 1, 'the first list request, held');
+    click(byKey('decade-1970'));
+    click(byKey('decade-1990'));
+    await until(() => posters().length > 0, 'a screen for the 1970s');
+    held.open();
+    await turns(50);
+    expect(byKey('decade-1990')!.getAttribute('aria-pressed')).toBe('false');
+    expect(w.text()).toContain('from the 1970s');
+    expect(w.text()).not.toContain('from the 1990s');
+    expect(names()[0]).toBe('Invented Film 7001');
+    expect(names().every((n) => n!.startsWith('Invented Film 7'))).toBe(true);
+  });
+
+  it('the sharing switch while a screen loads: the load begun before it keeps nothing; a new load gives the screen', async () => {
+    const held = holdFirst();
+    await open(A);
+    await until(() => listCalls() === 1, 'the first list request, held');
+    location.hash = '#/pair';
+    await until(() => !!byKey('share-titles'));
+    check('share-titles', true);
+    await until(() => w.text().includes('On for you. It starts when Person B switches it on too.'));
+    const second = gate();
+    w.tmdb.hold = () => second.wait;
+    location.hash = '#/rate';
+    await until(() => listCalls() === 2, 'a new load, held too');
+    held.open();
+    await turns(50);
+    expect(posters()).toHaveLength(0);
+    second.open();
+    await gridReady();
+    expect(names()[0]).toBe('Invented Film 0001');
+  });
+
+  it('a language picked while Next saves the screen: those titles are marked, never shown again; the next screen has the language', async () => {
+    await open(A);
+    await gridReady();
+    const first = names();
+    const saving = gate();
+    let held = false;
+    w.rest.hold = (fn) => {
+      if (fn !== 'tap_marks') return;
+      held = true;
+      return saving.wait;
+    };
+    click(button(main(), 'Next'));
+    await until(() => held, 'the save in flight');
+    select('grid-language', 'fr');
+    w.rest.hold = undefined;
+    saving.open();
+    await until(() => posters().length > 0 && french() && names()[0] !== 'Invented Film 0007', 'the French screen after the save');
+    expect(names().some((n) => first.includes(n))).toBe(false);
+    select('grid-language', '');
+    await until(() => posters().length > 0 && !french(), 'any language again');
+    expect(names().some((n) => first.includes(n))).toBe(false);
+    expect((await w.marksOf(A.id)).length).toBe(20);
+  });
+});
+
+describe('CR-19, R2.1-4: a held key presses once', () => {
+  it('ignores the key\'s repeats', async () => {
+    for (let id = 1; id <= 4; id++) await w.rest.rpc(A.id, 'tap_marks', { p_me: A.id, p_items: [{ media: 'movie', id, seen: true, title: title(id) }] });
+    await open(A, '#/card');
+    await until(() => w.root.querySelector('.rating-card h2')?.textContent === 'Stored 1');
+    key('4');
+    await until(() => w.root.querySelector('.rating-card h2')?.textContent === 'Stored 2');
+    key('4', document.body, true);
+    await turns(30);
+    key('4', document.body, true);
+    await turns(30);
+    expect(w.root.querySelector('.rating-card h2')!.textContent).toBe('Stored 2');
+    expect((await w.marksOf(A.id)).map((m) => [m.tmdb_id, m.rating])).toEqual([[1, 4], [2, null], [3, null], [4, null]]);
+  });
+});
+
+describe('R2.1-5: the card follows what Your ratings and other tabs change', () => {
+  it('"Keep to myself" turned off elsewhere shows as off on the card after a focus', async () => {
+    await w.rest.rpc(A.id, 'tap_marks', { p_me: A.id, p_items: [{ media: 'movie', id: 1, seen: true, title: title(1) }] });
+    await w.rest.rpc(A.id, 'set_private', { p_me: A.id, p_media: 'movie', p_id: 1, p_private: true });
+    await open(A, '#/card');
+    await until(() => (byKey('keep-card-movie:1') as HTMLInputElement | null)?.checked === true, 'kept on the card');
+    await w.rest.rpc(A.id, 'set_private', { p_me: A.id, p_media: 'movie', p_id: 1, p_private: false });
+    window.dispatchEvent(new Event('focus'));
+    await until(() => (byKey('keep-card-movie:1') as HTMLInputElement | null)?.checked === false, 'not kept on the card');
+  });
+
+  it('an answer read before the card\'s own "Keep to myself" press does not undo it', async () => {
+    await w.rest.rpc(A.id, 'tap_marks', { p_me: A.id, p_items: [{ media: 'movie', id: 1, seen: true, title: title(1) }] });
+    const reading = gate();
+    let held = false;
+    w.rest.holdAnswer = (fn) => {
+      if (fn !== 'my_marks' || held) return;
+      held = true;
+      return reading.wait;
+    };
+    await open(A, '#/card');
+    await until(() => held && !!byKey('keep-card-movie:1'), 'the card, its kept titles still being read');
+    check('keep-card-movie:1', true);
+    await until(async () => (await w.rest.su<{ private: boolean }>(`select private from ${S}.marks where tmdb_id = 1`))[0].private);
+    await until(() => (byKey('keep-card-movie:1') as HTMLInputElement).checked);
+    reading.open();
+    await turns(50);
+    expect((byKey('keep-card-movie:1') as HTMLInputElement).checked).toBe(true);
+  });
+
+  it('a title rated or removed in Your ratings is no longer offered on the card', async () => {
+    for (let id = 1; id <= 3; id++) await w.rest.rpc(A.id, 'tap_marks', { p_me: A.id, p_items: [{ media: 'movie', id, seen: true, title: title(id) }] });
+    await w.rest.su(`update ${S}.marks set created_at = now() - ((10 - tmdb_id) || ' minutes')::interval where user_id = $1`, [A.id]);
+    await open(A, '#/card');
+    await until(() => w.root.querySelector('.rating-card h2')?.textContent === 'Stored 1');
+    location.hash = '#/ratings';
+    await until(() => !!byKey('r-movie:1-4') && !!byKey('r-movie:2-remove'));
+    click(byKey('r-movie:1-4'));
+    await until(async () => (await w.marksOf(A.id)).find((m) => m.tmdb_id === 1)?.rating === 4);
+    click(byKey('r-movie:2-remove'));
+    await until(() => !byKey('r-movie:2-remove'));
+    location.hash = '#/card';
+    await until(() => w.root.querySelector('.rating-card h2')?.textContent === 'Stored 3', 'the card moved on');
+  });
+});
+
+describe('R2.1-6: "Show more" under a rating filter after a change', () => {
+  it('skips no title: a row that leaves the filter leaves the list', async () => {
+    await w.rest.su(`insert into ${S}.marks (user_id, media, tmdb_id, seen, rating, created_at) select $1, 'movie', 100000 + g, true, 4, now() - g * interval '1 minute' from generate_series(1, 62) g`, [A.id]);
+    await open(A, '#/ratings');
+    await until(() => w.root.querySelectorAll('li.rating-row').length === 60);
+    select('ratings-rating', '4');
+    await until(() => w.root.querySelectorAll('li.rating-row').length === 60 && !!byKey('ratings-more'));
+    click(byKey('r-movie:100001-3'));
+    await until(() => w.root.querySelectorAll('li.rating-row').length === 59, 'the Liked row left the Loved list');
+    click(byKey('ratings-more'));
+    await until(() => w.root.querySelectorAll('li.rating-row').length === 61 && !byKey('ratings-more'));
+    const shown = [...w.root.querySelectorAll('li.rating-row')].map((li) => li.querySelector('.now strong')!.textContent);
+    expect(new Set(shown)).toEqual(new Set(['Loved']));
+    expect(byKey('r-movie:100062-4')).not.toBeNull();
+  });
+});
+
+describe('R2.1-3: every stale card a page shows is fetched again, 20 ids a call', () => {
+  it('30 rated films with no stored listing: two /api/details calls, and all 30 named', async () => {
+    await w.rest.su(`insert into ${S}.marks (user_id, media, tmdb_id, seen, rating, created_at) select $1, 'movie', 100000 + g, true, 3, now() - g * interval '1 minute' from generate_series(1, 30) g`, [A.id]);
+    await open(A, '#/ratings');
+    await until(() => {
+      const shown = [...w.root.querySelectorAll('.rating-row .stub-name')].map((e) => e.textContent);
+      return shown.length === 30 && shown.every((n) => n!.startsWith('Invented Film'));
+    }, 'all 30 named');
+    const calls = w.apiCalls.filter((c) => c.path.startsWith('/api/details')).map((c) => new URL(c.path, 'https://x.example').searchParams.get('ids')!.split(',').length);
+    expect(calls).toEqual([20, 10]);
+    expect(await w.rest.su(`select count(*)::int as n from ${S}.titles where fetched_at is not null`)).toEqual([{ n: 30 }]);
   });
 });

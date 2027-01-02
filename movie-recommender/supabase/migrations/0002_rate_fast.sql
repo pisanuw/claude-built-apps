@@ -1,8 +1,8 @@
 -- Movie Recommender: migration 0002, milestone 2 "Rate fast" (SPEC.md section 5, the rows marked 2). Schema
 -- app_movie_recommender only; written so that it can run twice, after 0001.
 --
--- It adds one column (members.partner_key, F1-1), replaces three functions of 0001 (_partner_key, next_to_rate) and
--- adds the nine functions of milestone 2. Every new function is revoked from public, anon and authenticated before it
+-- It adds one column (members.partner_key, F1-1) and two indexes, replaces three functions of 0001 (_partner_key,
+-- next_to_rate, accept_invite) and adds the nine functions of milestone 2. Every new function is revoked from public, anon and authenticated before it
 -- is granted (S3-2, CR-3): authenticated may run the eight member functions; anon and authenticated may run
 -- purge_stale_titles, the one function anon may run. create or replace keeps a replaced function's grants.
 --
@@ -23,6 +23,49 @@ language sql stable security definer set search_path = '' as $$
   select pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(m.partner_key::text, 'UTF8')), 'hex')
   from app_movie_recommender.members m where m.user_id = p_user
 $$;
+
+-- ---- Indexes for the purge (R2.1-9) ----------------------------------------------------------------------------
+-- The purge first asks, without any lock, whether some title's stored facts are over 180 days old: the first index
+-- makes that question a lookup, not a scan of the catalog. The second serves the purge's "no mark refers to it".
+create index if not exists titles_oldest_idx on app_movie_recommender.titles (least(fetched_at, details_at, providers_at));
+create index if not exists marks_title_idx on app_movie_recommender.marks (media, tmdb_id);
+
+-- ---- R2.1-1: a new partner starts with every sharing switch off ---------------------------------------------------
+-- 0001's accept_invite, word for word, with one statement more: when someone joins, every member already in the
+-- group has their sharing switches turned off. Each person said yes to sharing with a named partner (AC-32), and a
+-- new partner must be agreed to again. Every way to a new partner passes through here (leaving, being removed and
+-- deleting an account all end in a new acceptance). create or replace keeps its grant (authenticated only).
+create or replace function app_movie_recommender.accept_invite(p_me uuid, p_code text) returns jsonb
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  me uuid := app_movie_recommender._me();
+  h text := app_movie_recommender._code_hash(p_code);
+  gid uuid;
+  g app_movie_recommender.groups;
+begin
+  if p_me is distinct from me then return app_movie_recommender._no('session_changed'); end if;
+  perform app_movie_recommender._lock_person(me);
+  if exists (select 1 from app_movie_recommender.members m where m.user_id = me) then
+    return app_movie_recommender._no('already_member');
+  end if;
+  select i.group_id into gid from app_movie_recommender.invitations i where i.code_hash = h and i.expires_at > pg_catalog.now();
+  if gid is null then return app_movie_recommender._no('invalid_code'); end if;
+  select * into g from app_movie_recommender.groups x where x.id = gid for update;
+  -- read again under the group's lock: another acceptance may have used it meanwhile
+  if g.id is null or not exists (select 1 from app_movie_recommender.invitations i
+                                 where i.group_id = gid and i.code_hash = h and i.expires_at > pg_catalog.now()) then
+    return app_movie_recommender._no('invalid_code');
+  end if;
+  if (select count(*) from app_movie_recommender.members m where m.group_id = gid) >= g.max_members then
+    return app_movie_recommender._no('group_full');
+  end if;
+  -- under the group's lock: the members already here said yes to someone else, not to the person joining
+  update app_movie_recommender.members m set share_titles = false, share_loved = false
+  where m.group_id = gid and (m.share_titles or m.share_loved);
+  insert into app_movie_recommender.members (user_id, group_id) values (me, gid);
+  delete from app_movie_recommender.invitations i where i.group_id = gid;
+  return pg_catalog.jsonb_build_object('ok', true);
+end $$;
 
 -- ---- Helpers (executable by nobody) ----------------------------------------------------------------------------
 
@@ -97,12 +140,14 @@ begin
 end $$;
 
 -- AC-36: writes the listing fields of at most 40 titles {media, id, title} (a blanked title fetched again through
--- /api/details); no mark is made. M4 adds details and the well-known mark, M6 availability.
+-- /api/details); no mark is made. Only titles the caller has a mark on are written; the others are skipped, so one
+-- person cannot fill the catalog for both (R2.1-8). M4 adds details and the well-known mark, M6 availability.
 create or replace function app_movie_recommender.save_titles(p_me uuid, p_items jsonb) returns jsonb
 language plpgsql volatile security definer set search_path = '' as $$
 declare
   me uuid := app_movie_recommender._me();
   it jsonb;
+  mine jsonb;
 begin
   if p_me is distinct from me then return app_movie_recommender._no('session_changed'); end if;
   if not exists (select 1 from app_movie_recommender.members m where m.user_id = me) then
@@ -112,8 +157,12 @@ begin
   for it in select e from pg_catalog.jsonb_array_elements(p_items) e loop
     if not app_movie_recommender._valid_title(it -> 'title') then return app_movie_recommender._no('bad_input'); end if;
   end loop;
-  if not app_movie_recommender._save_listings(p_items) then return app_movie_recommender._no('catalog_full'); end if;
-  return pg_catalog.jsonb_build_object('ok', true, 'saved', pg_catalog.jsonb_array_length(p_items));
+  select coalesce(pg_catalog.jsonb_agg(e), '[]'::jsonb) into mine
+  from pg_catalog.jsonb_array_elements(p_items) e
+  where exists (select 1 from app_movie_recommender.marks m
+                where m.user_id = me and m.media = e ->> 'media' and m.tmdb_id = (e ->> 'id')::numeric::integer);
+  if not app_movie_recommender._save_listings(mine) then return app_movie_recommender._no('catalog_full'); end if;
+  return pg_catalog.jsonb_build_object('ok', true, 'saved', pg_catalog.jsonb_array_length(mine));
 end $$;
 
 -- AC-37: "Keep to myself" on one of the caller's own marks.
@@ -274,6 +323,7 @@ begin
       select pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
           'media', q.media, 'id', q.tmdb_id, 'name', q.name, 'seen', q.seen, 'rating', q.rating, 'skipped', q.skipped,
           'intent', q.intent, 'private', q.private, 'source', q.source, 'episodes', q.episodes,
+          'together_answered', q.together_answered,
           'created_at', pg_catalog.to_jsonb(q.created_at) #>> '{}', 'updated_at', pg_catalog.to_jsonb(q.updated_at) #>> '{}')
         order by q.media, q.tmdb_id)
       from (
@@ -298,20 +348,28 @@ end $$;
 
 -- AC-36: the daily purge (TMDB's terms: nothing cached longer than 6 months). A title whose listing fields are
 -- missing or older than 180 days and that no mark refers to is deleted; otherwise each group of fields older than
--- 180 days by its own time is blanked. Returns only counts. anon may run it (the scheduled function has no person),
--- and so may authenticated; it takes the catalog lock, as every write of titles does.
+-- 180 days by its own time is blanked. anon may run it (the scheduled function has no person), and so may
+-- authenticated.
+-- - It answers {"ok": true} and nothing else (CR-14): counts would show whether some mark, of either person, refers
+--   to an old title (R2.1-2).
+-- - It first asks, without a lock and by index, whether any stored fact is over 180 days old, and returns at once if
+--   none is (R2.1-9): a stranger's loop of calls takes no lock and scans nothing. That question reads titles' times
+--   only, never marks. Only then does it take the catalog lock, as every write of titles does. A title left with no
+--   facts and no mark (blanked, then unmarked) holds nothing of TMDB's; it is deleted at the next run that has
+--   something old to do.
 create or replace function app_movie_recommender.purge_stale_titles() returns jsonb
 language plpgsql volatile security definer set search_path = '' as $$
 declare
   cutoff timestamptz := pg_catalog.now() - interval '180 days';
-  gone integer;
-  blanked integer;
 begin
+  if not exists (select 1 from app_movie_recommender.titles t
+                 where least(t.fetched_at, t.details_at, t.providers_at) < cutoff) then
+    return pg_catalog.jsonb_build_object('ok', true);
+  end if;
   perform app_movie_recommender._lock_catalog();
   delete from app_movie_recommender.titles t
   where (t.fetched_at is null or t.fetched_at < cutoff)
     and not exists (select 1 from app_movie_recommender.marks m where m.media = t.media and m.tmdb_id = t.tmdb_id);
-  get diagnostics gone = row_count;
   update app_movie_recommender.titles t set
     name = case when t.fetched_at < cutoff then null else t.name end,
     original_name = case when t.fetched_at < cutoff then null else t.original_name end,
@@ -329,9 +387,8 @@ begin
     details_at = case when t.details_at < cutoff then null else t.details_at end,
     provider_ids = case when t.providers_at < cutoff then null else t.provider_ids end,
     providers_at = case when t.providers_at < cutoff then null else t.providers_at end
-  where t.fetched_at < cutoff or t.details_at < cutoff or t.providers_at < cutoff;
-  get diagnostics blanked = row_count;
-  return pg_catalog.jsonb_build_object('ok', true, 'blanked', blanked, 'deleted', gone);
+  where least(t.fetched_at, t.details_at, t.providers_at) < cutoff;
+  return pg_catalog.jsonb_build_object('ok', true);
 end $$;
 
 -- ---- Grants (milestone 2) --------------------------------------------------------------------------------------

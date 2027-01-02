@@ -13,6 +13,5 @@ declare const __SUPABASE_ANON_KEY__: string;
 export default async function purge(): Promise<Response> {
   const baked = { url: typeof __SUPABASE_URL__ === 'string' ? __SUPABASE_URL__ : '', key: typeof __SUPABASE_ANON_KEY__ === 'string' ? __SUPABASE_ANON_KEY__ : '' };
   const { url, key } = envValues(process.env, baked);
-  const counts = await runPurge(url, key, fetch);
-  return Response.json(counts);
+  return Response.json(await runPurge(url, key, fetch));
 }
