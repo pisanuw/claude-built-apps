@@ -2681,6 +2681,58 @@ jobs:
       - name: Playwright walkthrough
         run: npm run e2e
 
+  movie-recommender:
+    name: movie-recommender
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: movie-recommender
+    # A throwaway Postgres for test/schema-race.test.ts (AC-7: two acceptances of one code at once; AC-25: the
+    # 10,000-mark cap under two calls at once: separate connections; PGlite has one). In CI a missing MR_PG_URL fails
+    # that test instead of skipping it.
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Start Postgres 17
+        uses: ./.github/actions/postgres
+        with:
+          port: 55441
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: movie-recommender/package-lock.json
+
+      - name: Install
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      # Migration 0001 in PGlite (row by row, the twin databases, the grants), the races on the Postgres above, the
+      # /api function with made-up TMDB answers, the page under jsdom over the real supabase-js client, and the build
+      # with a sentinel token (AC-17).
+      - name: Test with coverage
+        run: npm run coverage
+        env:
+          MR_PG_URL: postgres://postgres:race@127.0.0.1:55441/postgres
+
+      - name: Build
+        run: npm run build
+
+      - name: Install Playwright's Chromium
+        run: npx playwright install --with-deps chromium
+
+      # Two people in two browser contexts on one stand-in back end (migration 0001 in PGlite, made-up TMDB answers):
+      # invite, accept, tap, rate, Both liked; and the phone widths in light and dark (AC-24).
+      - name: Playwright walkthrough
+        run: npm run e2e
+
   platform:
     name: platform
     runs-on: ubuntu-latest

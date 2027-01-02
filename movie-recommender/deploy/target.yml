@@ -1,0 +1,40 @@
+# Deploy control file for movie-recommender (Netlify: a static site, one function at /api/*, and a Supabase schema).
+# The deploy workflow auto-discovers `*/deploy/target.yml`; merging the pull request that adds this file is the
+# app's first deploy, so it is merged only on the owner's yes (SPEC.md section 10, question 1).
+#
+# `supabase: true` makes the Deploy workflow run supabase/migrations/*.sql and expose app_movie_recommender, then
+# check-schema. check-schema warns "RLS is on but has no policy" for groups, invitations, together and titles: these
+# four are read only through the schema's functions, by design.
+# `env` carries the public client values from platform/supabase.json (public by design). The TMDB read token comes by
+# name only, from the repository secret TMDB_READ_TOKEN (.github/workflows/deploy.yml), and only the function reads it.
+# The release check is /api/health answering 200 with "tmdb":"ok"; with the secret missing or refused it answers 503
+# with "tmdb":"missing" or "refused", and never the value.
+# Private app: search engines are told not to index it (index.html, public/_headers, public/robots.txt), so no sitemap.
+# package-lock.json is force-added (the root .gitignore excludes lockfiles) because `npm ci` below needs it.
+
+provider: netlify
+projectName: movie-recommender
+directory: movie-recommender
+build: npm ci && npm run build
+publish: dist
+
+supabase: true
+sitemap: false
+# No HintWise footer: TMDB allows non-commercial use only, and the footer invites paid work (SPEC.md section 10,
+# question 5; the owner's answer, reported by PManager 2027-01-01T21:32Z).
+footer: false
+env:
+  VITE_SUPABASE_URL: https://auth.hintwise.org
+  VITE_SUPABASE_ANON_KEY: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFya3R4bHJseWNlZmZ5b3pkd2hxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzY4ODEwMTAsImV4cCI6MjA5MjQ1NzAxMH0.Vuku-irT3kAHZYibK23q6dpyOEqV_Eg5zB78I3dyshE
+
+envPassthrough:
+  - TMDB_READ_TOKEN
+
+netlify:
+  # One function, api (built by scripts/build-function.mjs into netlify/functions/api.mjs): the runner rewrites
+  # /api/* to it, then checks /api/health.
+  functionsDir: netlify/functions
+  siteName: movie-recommender
+  # Primary domain; the runner swaps in APP_DOMAIN (hintwise.org) and creates the Cloudflare CNAME (DNS only).
+  customDomain: movie-recommender.pisan.me
+  accountSlug: yusuf-pisan

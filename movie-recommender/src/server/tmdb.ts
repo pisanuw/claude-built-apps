@@ -1,0 +1,160 @@
+/**
+ * TMDB, as the function reaches it (SPEC.md section 5, "Reading files and TMDB"; AC-17, AC-18). Only this module
+ * sees the read token, and only in the Authorization header of a request to api.themoviedb.org: it is never logged,
+ * never put in an answer, and an error from TMDB is reduced to one of three words (`missing`, `refused`,
+ * `unreachable`), never TMDB's own reply.
+ *
+ * The mapping (S3-1) brings every value inside the bounds of a title item (src/core/title.ts): names cut to 300
+ * characters (whole characters, not halves of one), genre lists to 10, null for a year, language or poster of another
+ * shape, and a result with no name in either field left out. The database functions then never see a value they
+ * would refuse.
+ */
+import { intIn, LANGUAGE, MAX_GENRES, MAX_INT, MAX_NAME, MAX_POSTER, MAX_YEAR, MIN_YEAR, POSTER, type Media, type TitleItem } from '../core/title';
+
+export const TMDB_API = 'https://api.themoviedb.org/3';
+/** The decades the grid may ask for in milestone 1 (M2 adds the others). */
+export const DECADES = [1990] as const;
+/** TMDB serves at most 500 pages of a list. */
+export const MAX_PAGE = 500;
+
+export type TmdbState = 'ok' | 'missing' | 'refused' | 'unreachable';
+
+export class TmdbError extends Error {
+  constructor(readonly state: Exclude<TmdbState, 'ok'>) {
+    super(`tmdb ${state}`);
+  }
+}
+
+/** Text without NUL and without lone surrogates (the database's JSON refuses both), trimmed. */
+export function cleanText(v: unknown): string {
+  if (typeof v !== 'string') return '';
+  let out = '';
+  for (let i = 0; i < v.length; i++) {
+    const c = v.charCodeAt(i);
+    if (c === 0) continue;
+    if (c >= 0xd800 && c <= 0xdbff) {
+      const n = v.charCodeAt(i + 1);
+      if (n >= 0xdc00 && n <= 0xdfff) {
+        out += v[i] + v[i + 1];
+        i++;
+      }
+      continue;
+    }
+    if (c >= 0xdc00 && c <= 0xdfff) continue;
+    out += v[i];
+  }
+  return out.trim();
+}
+
+/** The first `max` characters (code points) of `s`. */
+export function cut(s: string, max: number): string {
+  const chars = Array.from(s);
+  return chars.length <= max ? s : chars.slice(0, max).join('');
+}
+
+function yearOf(date: unknown): number | null {
+  if (typeof date !== 'string') return null;
+  const m = /^(\d{4})-/.exec(date);
+  const y = m ? Number(m[1]) : NaN;
+  return intIn(y, MIN_YEAR, MAX_YEAR) ? y : null;
+}
+
+/** One TMDB list result as a title item, or null when it has no usable id or no name in either field. */
+export function mapResult(media: Media, raw: unknown): TitleItem | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  if (!intIn(r.id, 1, MAX_INT)) return null;
+  let name = cleanText(media === 'movie' ? r.title : r.name);
+  let originalName = cleanText(media === 'movie' ? r.original_title : r.original_name);
+  if (!name && !originalName) return null;
+  if (!name) name = originalName;
+  if (!originalName) originalName = name;
+  const poster = typeof r.poster_path === 'string' && r.poster_path.length <= MAX_POSTER && POSTER.test(r.poster_path) ? r.poster_path : null;
+  const language = typeof r.original_language === 'string' && LANGUAGE.test(r.original_language) ? r.original_language : null;
+  const genreIds = (Array.isArray(r.genre_ids) ? r.genre_ids : []).filter((g): g is number => intIn(g, 1, MAX_INT)).slice(0, MAX_GENRES);
+  const votes = typeof r.vote_count === 'number' && Number.isFinite(r.vote_count) ? Math.min(Math.max(Math.floor(r.vote_count), 0), MAX_INT) : 0;
+  return {
+    media,
+    id: r.id,
+    name: cut(name, MAX_NAME),
+    originalName: cut(originalName, MAX_NAME),
+    year: yearOf(media === 'movie' ? r.release_date : r.first_air_date),
+    poster,
+    language,
+    genreIds,
+    voteCount: votes,
+  };
+}
+
+export interface TitlePage {
+  page: number;
+  more: boolean;
+  items: TitleItem[];
+}
+
+/** The largest TMDB answer read: a list page is a few KB, so 2 MB is far more than any real one. */
+export const MAX_TMDB_BYTES = 2_000_000;
+
+async function readJson(res: Response): Promise<unknown> {
+  const text = await res.text();
+  if (text.length > MAX_TMDB_BYTES) throw new TmdbError('unreachable');
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new TmdbError('unreachable');
+  }
+}
+
+async function get(path: string, params: Record<string, string>, token: string | undefined, fetchImpl: typeof fetch): Promise<unknown> {
+  if (!token) throw new TmdbError('missing');
+  const url = `${TMDB_API}${path}?${new URLSearchParams(params).toString()}`;
+  let res: Response;
+  try {
+    res = await fetchImpl(url, { headers: { authorization: `Bearer ${token}`, accept: 'application/json' } });
+  } catch {
+    throw new TmdbError('unreachable');
+  }
+  if (res.status === 401 || res.status === 403) {
+    await res.body?.cancel().catch(() => undefined);
+    throw new TmdbError('refused');
+  }
+  if (!res.ok) {
+    await res.body?.cancel().catch(() => undefined);
+    throw new TmdbError('unreachable');
+  }
+  return readJson(res);
+}
+
+/** One page of the most-voted titles of a kind and decade, with adult titles left out. */
+export async function discover(media: Media, decade: number, page: number, token: string | undefined, fetchImpl: typeof fetch): Promise<TitlePage> {
+  const from = `${decade}-01-01`;
+  const to = `${decade + 9}-12-31`;
+  const params: Record<string, string> =
+    media === 'movie'
+      ? { include_adult: 'false', 'primary_release_date.gte': from, 'primary_release_date.lte': to, sort_by: 'vote_count.desc', page: String(page) }
+      : { include_adult: 'false', 'first_air_date.gte': from, 'first_air_date.lte': to, sort_by: 'vote_count.desc', page: String(page) };
+  const body = (await get(`/discover/${media}`, params, token, fetchImpl)) as { results?: unknown; total_pages?: unknown } | null;
+  const results = Array.isArray(body?.results) ? body.results : [];
+  const total = typeof body?.total_pages === 'number' ? body.total_pages : 0;
+  // a title TMDB lists twice on one page is given once (a batch names each key once, section 5's Rules)
+  const ids = new Set<number>();
+  const items: TitleItem[] = [];
+  for (const r of results) {
+    const t = mapResult(media, r);
+    if (!t || ids.has(t.id)) continue;
+    ids.add(t.id);
+    items.push(t);
+  }
+  return { page, more: page < Math.min(total, MAX_PAGE), items };
+}
+
+/** Whether TMDB accepts the token (AC-18), as one word. */
+export async function checkToken(token: string | undefined, fetchImpl: typeof fetch): Promise<TmdbState> {
+  try {
+    const body = (await get('/authentication', {}, token, fetchImpl)) as { success?: unknown } | null;
+    return body?.success === true ? 'ok' : 'refused';
+  } catch (e) {
+    if (e instanceof TmdbError) return e.state;
+    return 'unreachable';
+  }
+}
