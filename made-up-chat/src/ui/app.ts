@@ -188,7 +188,7 @@ export function mount(root: HTMLElement, given: Partial<AppDeps> = {}): App {
   const examples = el(
     'div',
     { class: 'row' },
-    el('span', { id: 'ex-label' }, 'Examples:'),
+    el('span', { id: 'ex-label' }, 'Start from an example:'),
     el(
       'span',
       { class: 'seg', role: 'group', 'aria-labelledby': 'ex-label' },

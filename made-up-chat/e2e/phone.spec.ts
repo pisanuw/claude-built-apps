@@ -167,3 +167,29 @@ test('AC-18 with AI replies (milestone 2): the replies fit at 375 px, and every 
   await page.getByRole('button', { name: 'Use this one (reply 1)' }).tap();
   await expect(page.getByLabel('Message 8', { exact: true })).toHaveValue(/^A reply that is long/);
 });
+
+// Design guide, section 2 (D-53): on a phone the picture and the main button are both in the first screen.
+for (const [w, h] of [
+  [375, 667],
+  [360, 640],
+] as const) {
+  test(`design guide: at ${w} by ${h}, with the footer, the picture and the main button are in the first screen, in each look`, async ({ page }) => {
+    await page.setViewportSize({ width: w, height: h });
+    await withFooter(page);
+    await open(page);
+    for (const look of ['Claude in a browser', 'Claude app, Code tab', 'WhatsApp']) {
+      await page.getByRole('button', { name: look, exact: true }).tap();
+      await page.evaluate(() => window.scrollTo(0, 0));
+      const box = await page.evaluate(() => {
+        const r = (s: string) => document.querySelector(s)!.getBoundingClientRect();
+        return { canvas: r('.pv canvas'), button: r('button.pri'), width: document.documentElement.scrollWidth };
+      });
+      expect(box.button.bottom, look).toBeLessThanOrEqual(h);
+      expect(box.canvas.top, look).toBeGreaterThanOrEqual(0);
+      // The picture keeps its shape, and is not shrunk to a stamp.
+      expect(box.canvas.height / box.canvas.width, look).toBeCloseTo(2634 / 1179, 1);
+      expect(box.canvas.width, look).toBeGreaterThanOrEqual(180);
+      expect(box.width, look).toBeLessThanOrEqual(w);
+    }
+  });
+}
