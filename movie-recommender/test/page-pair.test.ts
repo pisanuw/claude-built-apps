@@ -404,7 +404,7 @@ describe('R1.2-1: Both liked is drawn under the partner its own answer names', (
   it('(b) two partners with no name: the old partner\'s rating is never drawn as the new partner\'s', async () => {
     await pairThenSwap(D, E);
     window.dispatchEvent(new Event('focus'));
-    // both are "your partner"; the status still tells them apart (since), so the list read for D is dropped
+    // both are "your partner"; the status still tells them apart (key), so the list read for D is dropped
     await turns(200);
     const seen = drawings();
     let release!: () => void;

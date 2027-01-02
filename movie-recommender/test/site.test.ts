@@ -36,6 +36,9 @@ describe('AC-22: the About page', () => {
     const rows = [...page.querySelectorAll('tbody tr')].map((tr) => tr.querySelector('th')!.textContent);
     expect(rows).toEqual(DATA_ROWS.map((r) => r[0]));
     expect(rows).toHaveLength(8);
+    // CR-9: neither is shown when the other joined
+    const pairRow = [...page.querySelectorAll('tbody tr')].find((tr) => tr.querySelector('th')!.textContent === 'Your pair, and when you joined it')!;
+    expect(pairRow.querySelectorAll('td')[2].textContent).toBe('The two of you see that you are paired; neither is shown when the other joined; the database\'s administrator');
     // R1.1-3: the function gets the sign-in token (email address and name) with every grid request
     const processors = [...page.querySelectorAll('tbody tr')][0].querySelectorAll('td');
     expect(processors[processors.length - 1].textContent).toBe('Supabase; Resend, which sends the sign-in code email; Google, if you sign in with Google; Netlify, which runs this app\'s server function, sees them in passing when the page asks it for film information; it keeps none');

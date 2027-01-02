@@ -176,6 +176,16 @@ language sql stable security definer set search_path = '' as $$
   limit 1
 $$;
 
+-- The partner's key (CR-9): the same text for one membership of a person, a different one for their next, and no
+-- date, time or id in it. Built from epoch microseconds, so it does not depend on the session's time zone; my_status
+-- and both_liked both return it through this one function, so they always describe one partner the same way.
+create or replace function app_movie_recommender._partner_key(p_user uuid) returns text
+language sql stable security definer set search_path = '' as $$
+  select pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+           m.user_id::text || ':' || (extract(epoch from m.joined_at) * 1000000)::bigint::text, 'UTF8')), 'hex')
+  from app_movie_recommender.members m where m.user_id = p_user
+$$;
+
 -- A person's name as the other member sees it: the HintWise profile's display name, else the account's full_name or
 -- name, else "your partner"; never the email address as a whole.
 create or replace function app_movie_recommender._name_of(p_user uuid) returns text
@@ -375,8 +385,8 @@ begin
     'member', mine.user_id is not null,
     'starter', mine.user_id is not null and g.started_by = me,
     'admin', app_movie_recommender._is_admin(me),
-    -- the partner's name and when they joined: the page tells two partners apart by both, never by the name alone
-    'partner', case when other is null then null else pg_catalog.jsonb_build_object('name', app_movie_recommender._name_of(other), 'since', pg_catalog.to_jsonb(theirs.joined_at) #>> '{}') end,
+    -- the partner's name and key: the page tells two partners apart by both, never by the name alone (CR-9)
+    'partner', case when other is null then null else pg_catalog.jsonb_build_object('name', app_movie_recommender._name_of(other), 'key', app_movie_recommender._partner_key(other)) end,
     'invite', case when inv is null then null else pg_catalog.jsonb_build_object('expires_at', pg_catalog.to_jsonb(inv) #>> '{}') end,
     'has_marks', exists (select 1 from app_movie_recommender.marks m where m.user_id = me),
     'share', pg_catalog.jsonb_build_object(
@@ -640,7 +650,6 @@ declare
   lim integer := least(greatest(coalesce(p_limit, 60), 1), 60);
   got jsonb;
   n integer;
-  since timestamptz;
 begin
   if not exists (select 1 from app_movie_recommender.members m where m.user_id = me) then
     return app_movie_recommender._no('not_member');
@@ -650,7 +659,6 @@ begin
     return app_movie_recommender._no('bad_input');
   end if;
   other := app_movie_recommender._partner_of(me);
-  select m.joined_at into since from app_movie_recommender.members m where m.user_id = other;
   select coalesce(pg_catalog.jsonb_agg(x.card order by x.ord), '[]'::jsonb), count(*) into got, n
   from (
     select app_movie_recommender._card(a.media, a.tmdb_id) || pg_catalog.jsonb_build_object('mine', a.rating, 'theirs', b.rating) as card,
@@ -669,7 +677,7 @@ begin
   end if;
   -- the partner these items were computed with, as my_status gives it, so the page draws them under the right name
   return pg_catalog.jsonb_build_object('ok', true, 'me', me, 'items', got, 'more', n > lim,
-    'partner', case when other is null then null else pg_catalog.jsonb_build_object('name', app_movie_recommender._name_of(other), 'since', pg_catalog.to_jsonb(since) #>> '{}') end);
+    'partner', case when other is null then null else pg_catalog.jsonb_build_object('name', app_movie_recommender._name_of(other), 'key', app_movie_recommender._partner_key(other)) end);
 end $$;
 
 -- For HintWise admins (the page is milestone 7): who signed in, newest first, no rating, mark, count or pairing.

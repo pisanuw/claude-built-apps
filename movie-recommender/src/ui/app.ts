@@ -100,8 +100,8 @@ interface LikedState {
 }
 
 const keyOf = (t: { media: Media; id: number }) => `${t.media}:${t.id}`;
-/** The same partner: the same name and the same time of joining (a name alone can be shared, or "your partner"). */
-const samePartner = (a: Partner | null | undefined, b: Partner | null | undefined) => (a?.name ?? null) === (b?.name ?? null) && (a?.since ?? null) === (b?.since ?? null);
+/** The same partner: the same name and the same key (a name alone can be shared, or "your partner"). */
+const samePartner = (a: Partner | null | undefined, b: Partner | null | undefined) => (a?.name ?? null) === (b?.name ?? null) && (a?.key ?? null) === (b?.key ?? null);
 const kindWord = (k: Media) => (k === 'movie' ? 'Films' : 'Series');
 
 function freshGrid(): GridState {

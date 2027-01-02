@@ -20,7 +20,8 @@ export interface Card {
 
 export interface Partner {
   name: string;
-  since: string;
+  /** Opaque: the same for one membership of the partner, another for the next; no date, time or id (CR-9). */
+  key: string;
 }
 
 export interface Status {
@@ -29,7 +30,7 @@ export interface Status {
   member: boolean;
   starter: boolean;
   admin: boolean;
-  /** The partner's name and when they joined: two partners are told apart by both (R1.2-1). */
+  /** The partner's name and key: two partners are told apart by both (R1.2-1, CR-9). */
   partner: Partner | null;
   invite: { expires_at: string } | null;
   has_marks: boolean;

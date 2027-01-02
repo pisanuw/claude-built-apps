@@ -210,7 +210,6 @@ describe('next_to_rate (AC-10, AC-12)', () => {
 });
 
 describe('both_liked (AC-13, AC-15)', () => {
-  const since = async (who: string) => (await d.su<{ t: string }>(`select to_jsonb(joined_at) #>> '{}' as t from ${S}.members where user_id = $1`, [who]))[0].t;
   async function fixture() {
     // X: A Loved, B Liked. Y: A Liked, B "It was OK". Z: A Loved, B not rated. S (a series): both Loved.
     await d.rpc(A, 'tap_marks', [A, [1, 2, 3].map((id) => ({ media: 'movie', id, seen: true, title: titleItem(id, { name: ['', 'Title X', 'Title Y', 'Title Z'][id] }) }))]);
@@ -230,7 +229,7 @@ describe('both_liked (AC-13, AC-15)', () => {
     const a = await d.rpc<{ ok: boolean; me: string; items: Record<string, unknown>[]; more: boolean }>(A, 'both_liked', [null, 0, 60, null]);
     // the answer names the partner it was computed with (R1.2-1), as my_status does
     const partner = (await d.rpc<{ partner: unknown }>(A, 'my_status')).partner;
-    expect(partner).toEqual({ name: expect.any(String), since: await since(B) });
+    expect(partner).toEqual({ name: expect.any(String), key: expect.stringMatching(/^[0-9a-f]{64}$/) });
     expect(a).toEqual({ ok: true, me: A, more: false, partner, items: [
       { media: 'tv', id: 1, name: 'Series S', year: 1991, poster: '/p1.jpg', language: 'fr', stale: false, mine: 4, theirs: 4 },
       { media: 'movie', id: 1, name: 'Title X', year: 1991, poster: '/p1.jpg', language: 'en', stale: false, mine: 4, theirs: 3 },
@@ -267,7 +266,16 @@ describe('both_liked (AC-13, AC-15)', () => {
     await tap(B, [['movie', 1, true]]);
     await rate(B, 'movie', 1, 4);
     const none = await d.rpc(A, 'both_liked', [null, 0, 60, null]);
-    expect(none).toEqual({ ok: true, me: A, items: [], more: false, partner: { name: expect.any(String), since: await since(B) } });
+    // the partner is a name and an opaque 64-hex key only (CR-9): no date or time of B's, and not B's id
+    expect(none).toEqual({ ok: true, me: A, items: [], more: false, partner: { name: expect.any(String), key: expect.stringMatching(/^[0-9a-f]{64}$/) } });
+    const joined = await d.su<{ t: string; e: string }>(`select joined_at::text as t, (extract(epoch from joined_at) * 1000000)::bigint::text as e from ${S}.members where user_id = $1`, [B]);
+    for (const answer of [none, await d.rpc(A, 'my_status')]) {
+      const text = JSON.stringify((answer as { partner: unknown }).partner);
+      expect(text).not.toMatch(/\d{4}-\d{2}-\d{2}|\d{2}:\d{2}/);
+      expect(text).not.toContain(B);
+      expect(text).not.toContain(joined[0].e);
+      expect(text).not.toContain(joined[0].t.slice(0, 10));
+    }
     await d.rpc(A, 'remove_partner', [A]);
     expect(await d.rpc(A, 'both_liked', [null, 0, 60, null])).toEqual({ ok: true, me: A, items: [], more: false, partner: null });
   });

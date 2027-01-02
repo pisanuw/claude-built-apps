@@ -224,12 +224,45 @@ describe('AC-6, AC-7: preview_invite and accept_invite', () => {
     // the invitation is used up
     expect(await count(`select count(*) as n from ${S}.invitations`)).toBe(0);
     // each sees the other's name
-    // the name, and when that partner joined: two partners are told apart even with the same name (R1.2-1)
-    const joined = async (who: string) => (await d.su<{ t: string }>(`select to_jsonb(joined_at) #>> '{}' as t from ${S}.members where user_id = $1`, [who]))[0].t;
-    expect((await d.rpc<{ partner: { name: string } }>(B, 'my_status')).partner).toEqual({ name: 'Person A', since: await joined(A) });
-    expect((await d.rpc<{ partner: { name: string } }>(A, 'my_status')).partner).toEqual({ name: 'your partner', since: await joined(B) });
-    expect(await joined(A)).not.toBe(await joined(B));
-    expect((await d.rpc<{ partner: unknown }>(A, 'both_liked', [null, 0, 60, null])).partner).toEqual({ name: 'your partner', since: await joined(B) });
+    // the name and an opaque key: two partners are told apart even with the same name (R1.2-1, CR-9)
+    const hex = expect.stringMatching(/^[0-9a-f]{64}$/);
+    const ofB = (await d.rpc<{ partner: { name: string; key: string } }>(B, 'my_status')).partner;
+    const ofA = (await d.rpc<{ partner: { name: string; key: string } }>(A, 'my_status')).partner;
+    expect(ofB).toEqual({ name: 'Person A', key: hex });
+    expect(ofA).toEqual({ name: 'your partner', key: hex });
+    expect(ofA.key).not.toBe(ofB.key);
+    // both functions give the same key for one partner
+    expect((await d.rpc<{ partner: unknown }>(A, 'both_liked', [null, 0, 60, null])).partner).toEqual(ofA);
+  });
+
+  it('CR-9: the partner\'s key changes when the partner leaves and joins again, and not with the session\'s time zone', async () => {
+    const code = await invited();
+    await d.rpc(B, 'accept_invite', [B, code]);
+    const keyNow = async () => {
+      const s = (await d.rpc<{ partner: { key: string } }>(A, 'my_status')).partner.key;
+      const l = (await d.rpc<{ partner: { key: string } }>(A, 'both_liked', [null, 0, 60, null])).partner.key;
+      expect(l).toBe(s);
+      return s;
+    };
+    const first = await keyNow();
+    // the same under two session time zones, though the join time's text differs between them
+    const asText = async () => (await d.su<{ t: string }>(`select joined_at::text as t from ${S}.members where user_id = $1`, [B]))[0].t;
+    await d.db.exec(`set timezone to 'Pacific/Kiritimati'`);
+    const textFar = await asText();
+    const keyFar = await keyNow();
+    await d.db.exec(`set timezone to 'America/Los_Angeles'`);
+    const textWest = await asText();
+    const keyWest = await keyNow();
+    await d.db.exec(`reset timezone`);
+    expect(textFar).not.toBe(textWest);
+    expect([keyFar, keyWest]).toEqual([first, first]);
+    // B leaves and joins again: another membership, another key
+    await d.rpc(B, 'leave_group', [B]);
+    const again = (await d.rpc<{ code: string }>(A, 'create_invite', [A])).code;
+    expect(await d.rpc(B, 'accept_invite', [B, again])).toEqual({ ok: true });
+    const second = await keyNow();
+    expect(second).toMatch(/^[0-9a-f]{64}$/);
+    expect(second).not.toBe(first);
   });
 
   it('answers invalid_code for a used, replaced, expired or unknown code, and for text that is no code', async () => {

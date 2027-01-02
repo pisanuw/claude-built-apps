@@ -56,6 +56,9 @@ async function build(v: Variant): Promise<Db> {
   }
   await d.rpc(A, 'touch_person');
   await d.rpc(B, 'touch_person');
+  // fixed times, the same in every twin: two touches can fall on one tick of the test database's clock, and
+  // admin_users orders by last_seen, so the order of A and B must not depend on it
+  await d.su(`update ${S}.people set first_seen = '2027-01-01T00:00:00Z', last_seen = case when user_id = $1 then '2027-01-01T01:00:00Z'::timestamptz else '2027-01-01T02:00:00Z'::timestamptz end`, [A]);
   return d;
 }
 
@@ -64,7 +67,7 @@ function aside(v: unknown): unknown {
   if (Array.isArray(v)) return v.map(aside);
   if (v && typeof v === 'object') {
     const out: Record<string, unknown> = {};
-    for (const [k, x] of Object.entries(v)) out[k] = ['code', 'expires_at', 'first_seen', 'last_seen', 'since'].includes(k) ? '(aside)' : aside(x);
+    for (const [k, x] of Object.entries(v)) out[k] = ['code', 'expires_at', 'first_seen', 'last_seen', 'key'].includes(k) ? '(aside)' : aside(x);
     return out;
   }
   return v;
