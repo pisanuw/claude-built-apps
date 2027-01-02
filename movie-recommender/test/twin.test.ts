@@ -248,3 +248,67 @@ describe('AC-34: with sharing on, B\'s rating values and B\'s unrated marks chan
     expect((calls.get('other_rated tv 1870-2100 null') as { items: { id: number }[] }).items.map((i) => i.id)).toEqual([8]);
   });
 });
+
+/**
+ * F3-1 (review-m3-fix1.md): the twins above give A no series with 1 or 2 imported episodes, so `few` is false on every
+ * item there. These give A such series on titles B's rows vary on (the reviewer's probe, taken in): tv 1 (2 episodes),
+ * 2 (1), 3 (5), 4 (2) and 5 (1), all imported and waiting.
+ * - AC-14 form: with sharing off on either side, B's rows on them (none; each rated; rated and kept, skipped, not
+ *   seen) change nothing in A's next_to_rate, `few` included.
+ * - AC-34 form: with sharing on for both, B's rated set is fixed (tv 1 shared, tv 4 kept to themselves); the values
+ *   and B's unrated marks vary, and A's answers are identical; `few` is true over the kept one.
+ */
+describe('F3-1: twins that give A few-episode series on which B\'s rows differ', () => {
+  type FewRow = { seen: boolean; rating: number | null; skipped: boolean; private: boolean } | undefined;
+  const rated = (rating: number, priv = false): FewRow => ({ seen: true, rating, skipped: false, private: priv });
+
+  async function fewWorld(bRows: Record<number, FewRow>, share: [boolean, boolean]): Promise<Db> {
+    const d = await startDb();
+    await pairUp(d, A, B);
+    await d.addUser(A, { name: 'Person A' });
+    await d.addUser(B, { name: 'Person B' });
+    await d.rpc(A, 'import_marks', [A, [[1, 2], [2, 1], [3, 5], [4, 2], [5, 1]].map(([id, e]) => ({ media: 'tv', id, source: 'netflix', episodes: e, title: titleItem(id) }))]);
+    for (const [id, r] of Object.entries(bRows)) {
+      if (!r) continue;
+      await d.su(`insert into ${S}.marks (user_id, media, tmdb_id, seen, rating, skipped, private) values ($1, 'tv', $2, $3, $4, $5, $6)`, [B, Number(id), r.seen, r.rating, r.skipped, r.private]);
+    }
+    await d.rpc(A, 'set_sharing', [A, share[0], null]);
+    await d.rpc(B, 'set_sharing', [B, share[1], null]);
+    return d;
+  }
+  const fewAnswers = async (d: Db) => {
+    const out: unknown[] = [];
+    for (const n of [1, 3, 20]) out.push(await d.rpc(A, 'next_to_rate', ['tv', n]));
+    await d.db.close();
+    return out;
+  };
+
+  const VARIANTS: Record<number, FewRow>[] = [
+    {},
+    { 1: rated(4), 2: rated(1), 4: rated(3), 5: rated(2) },
+    { 1: rated(2, true), 2: { seen: true, rating: null, skipped: true, private: false }, 4: { seen: false, rating: null, skipped: false, private: false }, 5: rated(4) },
+  ];
+  for (const share of [[false, false], [true, false], [false, true]] as [boolean, boolean][]) {
+    it(`AC-14 form, sharing ${share[0] ? 'on' : 'off'} for A and ${share[1] ? 'on' : 'off'} for B: identical, and few over the 1-or-2-episode series`, async () => {
+      const all: unknown[][] = [];
+      for (const v of VARIANTS) all.push(await fewAnswers(await fewWorld(v, share)));
+      for (let i = 1; i < all.length; i++) expect([i, all[i]]).toEqual([i, all[0]]);
+      const full = (all[0][2] as { items: { id: number; few: boolean }[] }).items.map((x) => [x.id, x.few]);
+      expect(full).toEqual([[3, false], [1, true], [4, true], [2, true], [5, true]]);
+    }, 60_000);
+  }
+
+  it('AC-34 form: sharing on for both, B\'s rated set fixed, values and unrated marks vary: identical, few true over the kept one', async () => {
+    const TWINS: Record<number, FewRow>[] = [
+      { 1: rated(1), 4: rated(1, true) },
+      { 1: rated(4), 4: rated(4, true), 2: { seen: true, rating: null, skipped: false, private: false } },
+      { 1: rated(2), 4: rated(3, true), 2: { seen: true, rating: null, skipped: true, private: false }, 5: { seen: false, rating: null, skipped: false, private: false } },
+    ];
+    const all: unknown[][] = [];
+    for (const t of TWINS) all.push(await fewAnswers(await fewWorld(t, [true, true])));
+    for (let i = 1; i < all.length; i++) expect([i, all[i]]).toEqual([i, all[0]]);
+    const full = (all[0][2] as { items: { id: number; few: boolean }[] }).items.map((x) => [x.id, x.few]);
+    // 1 put first (B rated it, shared): not few; 4 is kept by B: it stays in the last group under the heading
+    expect(full).toEqual([[1, false], [3, false], [4, true], [2, true], [5, true]]);
+  }, 60_000);
+});

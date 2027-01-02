@@ -548,6 +548,63 @@ describe('code review round 1 (review-m3-r1.md)', () => {
     expect([(byKey('keep-r-movie:1') as HTMLInputElement).checked, (byKey('together-r-movie:1') as HTMLInputElement).checked]).toEqual([false, true]);
   });
 
+  // F3-2 (review-m3-fix1.md, the reviewer's probe): the card's save lands while the person is already on Your ratings
+  // with its read in flight; the list is read again and drawn, not left on its placeholder rows
+  for (const [fn, prefix] of [['set_together', 'together'], ['set_private', 'keep']] as const) {
+    it(`F3-2: a card save (${fn}) landing while Your ratings is open with its read in flight draws the list`, async () => {
+      await w.rest.rpc(A.id, 'tap_marks', { p_me: A.id, p_items: [{ media: 'movie', id: 1, seen: true, title: title(1) }] });
+      await open(A, '#/card');
+      await until(() => !!byKey(`${prefix}-card-movie:1`), 'the card');
+      const save = gate();
+      const read = gate();
+      const held = new Set<string>();
+      w.rest.holdAnswer = (f) => {
+        if ((f === fn || f === 'my_ratings') && !held.has(f)) {
+          held.add(f);
+          return f === fn ? save.wait : read.wait;
+        }
+        return undefined;
+      };
+      check(`${prefix}-card-movie:1`, true);
+      await until(() => held.has(fn), 'the save held');
+      location.hash = '#/ratings';
+      await until(() => held.has('my_ratings'), 'the list read held');
+      save.open();
+      await turns(30);
+      read.open();
+      w.rest.holdAnswer = undefined;
+      await until(() => !!byKey(`${prefix}-r-movie:1`), 'the list drawn');
+      expect(w.root.querySelectorAll('ul.stubs').length).toBe(0);
+      expect(w.rest.calls.filter((c) => c.url.endsWith('/my_ratings')).length).toBe(2);
+      expect((byKey(`${prefix}-r-movie:1`) as HTMLInputElement).checked).toBe(true);
+    });
+  }
+
+  it('F3-2, the nearest case: a card save while the person is on the card still leaves Your ratings for the next visit', async () => {
+    await w.rest.rpc(A.id, 'tap_marks', { p_me: A.id, p_items: [{ media: 'movie', id: 1, seen: true, title: title(1) }] });
+    const read = gate();
+    let holding = false;
+    w.rest.holdAnswer = (f) => {
+      if (f !== 'my_ratings' || holding) return;
+      holding = true;
+      return read.wait;
+    };
+    await open(A, '#/ratings');
+    await until(() => holding, 'the list read held');
+    location.hash = '#/card';
+    await until(() => !!byKey('together-card-movie:1'));
+    check('together-card-movie:1', true);
+    await until(() => byKey('together-card-movie:1')!.getAttribute('aria-disabled') !== 'true', 'pressed');
+    read.open();
+    w.rest.holdAnswer = undefined;
+    await turns(30);
+    // no read was started while the person is on the card; the visit reads it
+    expect(w.rest.calls.filter((c) => c.url.endsWith('/my_ratings')).length).toBe(1);
+    location.hash = '#/ratings';
+    await until(() => !!byKey('together-r-movie:1'), 'the list drawn');
+    expect((byKey('together-r-movie:1') as HTMLInputElement).checked).toBe(true);
+  });
+
   for (const [fn, prefix] of [['set_private', 'keep'], ['set_together', 'together']] as const) {
     it(`R3.1-5 (P4c): a late answer of A's does not end B's save on the same title (${fn})`, async () => {
       for (const p of [A, B]) await w.rest.rpc(p.id, 'tap_marks', { p_me: p.id, p_items: [{ media: 'movie', id: 1, seen: true, title: title(1) }] });

@@ -5,7 +5,7 @@
  * address the page asks for, and nothing is logged. Also the netlify wrapper's POST body, in base64 or not.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { handle, MAX_SEARCH_BODY, searchParams, type ApiDeps, type HealthMemo, type Membership } from '../src/server/api';
+import { API_DEADLINE_MS, handle, MAX_SEARCH_BODY, searchParams, withDeadline, type ApiDeps, type HealthMemo, type Membership } from '../src/server/api';
 import { handler } from '../src/server/netlify';
 import { normName, sameName, exactMatches } from '../src/core/match';
 import { TITLE_FIELDS, validTitle } from '../src/core/title';
@@ -136,6 +136,65 @@ describe('AC-51: POST /api/search', () => {
     const r = await p;
     expect(most).toBe(5);
     expect((json(r).results as { id: number }[][]).map((x) => x.map((t) => t.id))).toEqual(names.map((n) => (n === 'Orchard Lane' ? [21] : [])));
+  });
+
+  // R3.2-3 (review-m3-r2.md): one call's TMDB requests share a time limit, under Netlify's 10 seconds, so a slow TMDB
+  // answers the function's own 503 (`tmdb: unreachable`) and never the platform's error
+  it('R3.2-3: a TMDB that does not answer by the deadline gives 503 unreachable, and every request carried the signal', async () => {
+    const stop = new AbortController();
+    const signals: (AbortSignal | null | undefined)[] = [];
+    let asked = 0;
+    const hung = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      asked += 1;
+      signals.push(init?.signal);
+      // a request that never answers and ignores its signal: only the deadline ends it
+      return new Promise<Response>(() => undefined);
+    }) as typeof fetch;
+    const names = Array.from({ length: 12 }, (_, i) => `Invented Name ${i}`);
+    const p = handle({ method: 'POST', path: '/api/search', headers: { authorization: 'Bearer t' }, body: JSON.stringify({ kind: 'movie', names }) }, deps({ tmdbFetch: hung, deadline: () => stop.signal }));
+    while (asked < 5) await new Promise((r) => setTimeout(r, 0));
+    stop.abort();
+    const r = await p;
+    expect([r.status, json(r)]).toEqual([503, { error: 'tmdb', tmdb: 'unreachable' }]);
+    // the first five were asked, then the deadline ended the call: no later batch started
+    expect(asked).toBe(5);
+    expect(signals.every((s) => s === stop.signal)).toBe(true);
+  });
+
+  it('R3.2-3, the nearest case: a TMDB that answers before the deadline is unchanged, and titles, details and health share it', async () => {
+    const stop = new AbortController();
+    const seen: (AbortSignal | null | undefined)[] = [];
+    const inner = tmdb.fetch;
+    const watch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      seen.push(init?.signal);
+      return inner(input, init);
+    }) as typeof fetch;
+    const d = deps({ tmdbFetch: watch, deadline: () => stop.signal });
+    expect((await post({ kind: 'movie', names: ['Orchard Lane'] }, 'Bearer t', d)).status).toBe(200);
+    expect((await handle({ method: 'GET', path: '/api/titles?kind=movie&decade=1990&page=1', headers: { authorization: 'Bearer t' } }, d)).status).toBe(200);
+    expect((await handle({ method: 'GET', path: '/api/details?kind=movie&ids=100001', headers: { authorization: 'Bearer t' } }, d)).status).toBe(200);
+    expect((await handle({ method: 'GET', path: '/api/health' }, d)).status).toBe(200);
+    expect(seen.length).toBeGreaterThanOrEqual(4);
+    expect(seen.every((s) => s === stop.signal)).toBe(true);
+    // a deadline already passed asks TMDB nothing
+    stop.abort();
+    const before = seen.length;
+    const late = await handle({ method: 'GET', path: '/api/titles?kind=movie&decade=1990&page=2', headers: { authorization: 'Bearer t' } }, d);
+    expect([late.status, json(late)]).toEqual([503, { error: 'tmdb', tmdb: 'unreachable' }]);
+    expect(seen.length).toBe(before);
+  });
+
+  it('R3.2-3: the default deadline is AbortSignal.timeout of 8 seconds, below Netlify\'s 10; a body cut off reads as unreachable', async () => {
+    expect(API_DEADLINE_MS).toBe(8_000);
+    const spy = vi.spyOn(AbortSignal, 'timeout');
+    await post({ kind: 'movie', names: ['Orchard Lane'] });
+    expect(spy).toHaveBeenCalledWith(API_DEADLINE_MS);
+    // a body whose reading fails (the deadline passing while it comes) is TMDB unreachable, as one word
+    const cut = (async () => new Response(new ReadableStream({ start(c) { c.error(new Error('cut')); } }), { status: 200 })) as typeof fetch;
+    expect(json(await post({ kind: 'movie', names: ['Orchard Lane'] }, 'Bearer t', deps({ tmdbFetch: cut })))).toEqual({ error: 'tmdb', tmdb: 'unreachable' });
+    // withDeadline passes a request through unchanged while the deadline has not passed
+    const ok = withDeadline((async () => new Response('{}')) as typeof fetch, new AbortController().signal);
+    expect((await ok('https://api.themoviedb.org/3/x')).status).toBe(200);
   });
 
   it('AC-45: logs nothing, so no name, whatever happens', async () => {

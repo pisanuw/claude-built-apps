@@ -104,7 +104,13 @@ export interface TitlePage {
 export const MAX_TMDB_BYTES = 2_000_000;
 
 async function readJson(res: Response): Promise<unknown> {
-  const text = await res.text();
+  let text: string;
+  try {
+    text = await res.text();
+  } catch {
+    // the body was cut off, or the call's deadline passed while it came (R3.2-3)
+    throw new TmdbError('unreachable');
+  }
   if (text.length > MAX_TMDB_BYTES) throw new TmdbError('unreachable');
   try {
     return JSON.parse(text);

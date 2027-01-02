@@ -1107,6 +1107,8 @@ export class App {
     if (this.ratings.busy) {
       const l = this.ratings;
       this.ratings = freshRatings({ media: l.media, rating: l.rating, language: l.language });
+      // the person is on Your ratings now: nothing else would read it again, so read it here (F3-2)
+      if (this.route === 'ratings') void this.loadRatings(false);
       return;
     }
     for (const x of this.ratings.items) if (keyOf(x) === keyOf(item)) Object.assign(x, over);

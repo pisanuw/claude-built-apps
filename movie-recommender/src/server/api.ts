@@ -50,6 +50,8 @@ export interface ApiDeps {
   now: () => number;
   /** Where the health check is remembered (one per function instance). */
   health: HealthMemo;
+  /** The time limit of one call's TMDB requests (R3.2-3); by default `AbortSignal.timeout(API_DEADLINE_MS)`. */
+  deadline?: () => AbortSignal;
 }
 
 export interface HealthMemo {
@@ -58,6 +60,28 @@ export interface HealthMemo {
 }
 
 export const HEALTH_MEMO_MS = 10 * 60 * 1000;
+
+/**
+ * The longest one call waits for TMDB, all its requests together (R3.2-3): Netlify stops a synchronous function after
+ * 10 seconds and answers with its own error, so the function gives up first and answers its own 503 with `tmdb`
+ * `unreachable`, which the page shows as "Try again".
+ */
+export const API_DEADLINE_MS = 8_000;
+
+/** fetch for TMDB that gives up when the call's deadline passes: the request is aborted and its promise rejects. */
+export function withDeadline(fetchImpl: typeof fetch, signal: AbortSignal): typeof fetch {
+  return ((input: RequestInfo | URL, init?: RequestInit) => {
+    if (signal.aborted) return Promise.reject(new TmdbError('unreachable'));
+    let stop = () => undefined as void;
+    const stopped = new Promise<never>((_, reject) => {
+      stop = () => reject(new TmdbError('unreachable'));
+      signal.addEventListener('abort', stop, { once: true });
+    });
+    const asked = fetchImpl(input, { ...init, signal });
+    // a fetch that ignores the signal still gives up at the deadline
+    return Promise.race([asked, stopped]).finally(() => signal.removeEventListener('abort', stop));
+  }) as typeof fetch;
+}
 
 const HEADERS = {
   'content-type': 'application/json; charset=utf-8',
@@ -177,8 +201,10 @@ async function health(deps: ApiDeps): Promise<TmdbState> {
   return state;
 }
 
-export async function handle(req: ApiRequest, deps: ApiDeps): Promise<ApiResponse> {
+export async function handle(req: ApiRequest, given: ApiDeps): Promise<ApiResponse> {
   const route = routeOf(req.path);
+  const deadline = given.deadline ? given.deadline() : AbortSignal.timeout(API_DEADLINE_MS);
+  const deps: ApiDeps = { ...given, tmdbFetch: withDeadline(given.tmdbFetch, deadline) };
   const method = req.method.toUpperCase();
   if (route === '/health') {
     if (method !== 'GET' && method !== 'HEAD') return json(405, { error: 'method_not_allowed' }, method, { allow: 'GET, HEAD' });
