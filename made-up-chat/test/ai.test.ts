@@ -2,7 +2,7 @@
 // test and no real key is used.
 import * as Sdk from '@anthropic-ai/sdk';
 import { describe, expect, it, vi } from 'vitest';
-import { KEY_STORAGE, askOwnKey, browserStorage, classify, cleanKey, forgetKey, isMemoryStorage, keepKey, readKey, type OwnKeyDeps } from '../src/ai';
+import { KEY_MAX, KEY_STORAGE, askOwnKey, browserStorage, classify, cleanKey, forgetKey, isMemoryStorage, keepKey, readKey, type OwnKeyDeps } from '../src/ai';
 import { replyInput, requestBody } from '../src/replies';
 
 const KEY = 'sk-ant-test-not-a-real-key';
@@ -205,6 +205,35 @@ describe('R2.1-4: a pasted key as it is sent', () => {
     expect(cleanKey(`sk-ant te`)).toBeNull();
     expect(cleanKey('“”')).toBeNull();
     expect(cleanKey('   ')).toBeNull();
+  });
+  it('takes off every zero-width character the browser trims at either end (review-m2-r3, test gap)', () => {
+    for (const z of ['\u200b', '\u200c', '\u200d', '\u2060', '\ufeff']) expect(cleanKey(`${z}${KEY}${z}`), JSON.stringify(z)).toBe(KEY);
+  });
+  // D-54 (review-m2-r3's note): the old end-anchored pattern took 1.3 s for 50,000 spaces inside a value. The check is
+  // now linear: ten times the input takes about ten times as long, not a hundred (two sizes compared, no clock limit).
+  it('D-54: its time grows with the length only, for a long run of spaces or quotes inside the value', () => {
+    const inside = (n: number, c: string) => `sk-${c.repeat(n)}x`;
+    const time = (text: string) => {
+      let best = Infinity;
+      for (let i = 0; i < 5; i++) {
+        const t0 = performance.now();
+        cleanKey(text);
+        best = Math.min(best, performance.now() - t0);
+      }
+      return best;
+    };
+    for (const c of [' ', '"', '\u200b']) {
+      // A quote inside is printable, so it stays part of the key; a space or a zero-width character is refused.
+      expect(cleanKey(inside(10, c))).toBe(c == '"' ? inside(10, c) : null);
+      time(inside(20_000, c));
+      const small = time(inside(20_000, c));
+      const large = time(inside(200_000, c));
+      expect(large / Math.max(small, 0.05), `${JSON.stringify(c)}: ${small} ms, then ${large} ms`).toBeLessThan(40);
+    }
+  });
+  it('D-54: the key field takes at most KEY_MAX characters, well above a real key', () => {
+    expect(KEY_MAX).toBeGreaterThanOrEqual(4 * 108);
+    expect(cleanKey('k'.repeat(KEY_MAX))).toBe('k'.repeat(KEY_MAX));
   });
 });
 

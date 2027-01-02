@@ -28,7 +28,7 @@ import { BotCheck, FREE_REPLIES_ON, askFree, turnstileLoader } from '../free';
 import { FILE_NAME, bufferOf, makePng, saveWay, type Device, type SaveWay } from '../export';
 import { browserPhotoDeps, decodePhoto } from '../photo';
 import { isApple } from '../render/common';
-import { drawPicture, type Plan } from '../render/picture';
+import { SCREEN_H, drawPicture, type Plan } from '../render/picture';
 import { el } from './dom';
 import { repliesPanel } from './replies';
 import type { ReplyInput } from '../replies';
@@ -44,6 +44,10 @@ export const TEXT = {
   full: `A chat holds at most ${MAX_MESSAGES} messages.`,
   replace: 'Replace the chat you have typed?',
   hold: 'Press and hold the picture to save it.',
+  hint: 'Press the picture to see it large.',
+  zoom: 'See the picture large',
+  large: 'The picture, large',
+  close: 'Close',
   // AC-25 replaces AC-16's sentence now that replies can be asked for.
   privacy: 'What you type stays on your device unless you ask for AI replies. The photo you choose never leaves it. Visits are counted without cookies.',
   notShown: 'not shown in this look',
@@ -157,7 +161,12 @@ export function mount(root: HTMLElement, given: Partial<AppDeps> = {}): App {
   let removePhoto: HTMLButtonElement | null = null;
 
   // ---- The preview ----
-  const canvas = el('canvas', { role: 'img', 'aria-label': 'Preview' });
+  // A press on the picture shows it large (D-61). The button lies under the canvas, at its size: a keyboard and a screen
+  // reader use it, and the canvas on top hands its presses to it. So the chat's text stays the name of an image of its
+  // own (inside a button it would be lost), and a right click still reaches the canvas ("Save image as", "Copy image").
+  const zoom = el('button', { type: 'button', class: 'zoom', 'aria-label': TEXT.zoom, 'aria-haspopup': 'dialog', onclick: openLarge });
+  const canvas = el('canvas', { role: 'img', 'aria-label': 'Preview', onclick: () => zoom.click() });
+  const hint = el('p', { class: 'tip' }, TEXT.hint);
   const loadingLine = el('p', {}, TEXT.loading);
   const fontsLine = el('p', { hidden: true }, TEXT.fontsFailed, ' ', el('button', { type: 'button', onclick: () => void loadFonts() }, TEXT.tryAgain));
   const tooLongLine = el('p', { hidden: true }, TEXT.tooLong);
@@ -167,15 +176,37 @@ export function mount(root: HTMLElement, given: Partial<AppDeps> = {}): App {
   const holdImg = el('img', { alt: 'The chat picture. Press and hold it to save it.' });
   const holdLink = el('a', { class: 'btn', download: FILE_NAME, href: '#' }, 'Download the picture');
   const hold = el('div', { class: 'hold', hidden: true }, el('p', {}, TEXT.hold), holdImg, holdLink);
+  // The frame says whether the picture is a whole chat taller than one screen: on a phone only a picture of one screen
+  // is kept short enough for the main button to show with it; a taller whole chat keeps the column's width and the page
+  // scrolls (R4.1-1, R4.2-1, D-59).
+  const frame = el('div', { class: 'frame' }, zoom, canvas);
   const preview = el(
     'section',
     { class: 'pv', 'aria-label': 'Picture' },
-    el('div', { class: 'frame' }, canvas),
+    frame,
     status,
-    el('div', { class: 'row' }, main),
+    el('div', { class: 'row' }, main, hint),
     hold,
     el('p', { class: 'note' }, TEXT.privacy),
   );
+
+  // The browser's own modal dialog: Escape closes it, the focus stays in it and the page behind is inert. Any press in it
+  // that is not on the picture closes it, the one on "Close" too.
+  const largeImg = el('img');
+  const large = el(
+    'dialog',
+    {
+      class: 'large',
+      'aria-label': TEXT.large,
+      onclick: (e) => {
+        if (e.target !== largeImg) large.close();
+      },
+      onclose: closedLarge,
+    },
+    el('div', { class: 'bar' }, el('button', { type: 'button' }, TEXT.close)),
+    largeImg,
+  );
+  let largeUrl: string | null = null;
 
   // ---- The editor ----
   const looks = el('div', { class: 'seg', role: 'group', 'aria-label': 'Look' });
@@ -188,7 +219,7 @@ export function mount(root: HTMLElement, given: Partial<AppDeps> = {}): App {
   const examples = el(
     'div',
     { class: 'row' },
-    el('span', { id: 'ex-label' }, 'Examples:'),
+    el('span', { id: 'ex-label' }, 'Start from an example:'),
     el(
       'span',
       { class: 'seg', role: 'group', 'aria-labelledby': 'ex-label' },
@@ -229,15 +260,20 @@ export function mount(root: HTMLElement, given: Partial<AppDeps> = {}): App {
     fullNote,
     ai.element,
   );
-  root.replaceChildren(el('div', { class: 'layout' }, preview, editor));
+  root.replaceChildren(el('div', { class: 'layout' }, preview, editor), large);
 
   // ---- Drawing ----
   function redraw(): void {
     plan = drawPicture(canvas, st, deps.apple);
+    // Only a picture taller than one screen is the whole chat here: a chat that fits one screen is drawn at SCREEN_H,
+    // the same picture as the screen-size view, and keeps its cap (R4.2-1); a chat too long is drawn at SCREEN_H too.
+    frame.classList.toggle('whole', st.full && plan.H > SCREEN_H);
     drawSeq++;
     canvas.setAttribute('aria-label', describe(st));
     hold.hidden = true;
     renderStatus();
+    // A photo or the fonts can arrive while the picture is open large.
+    if (large.open && !showLarge()) large.close();
     ai.update();
   }
 
@@ -247,6 +283,9 @@ export function mount(root: HTMLElement, given: Partial<AppDeps> = {}): App {
     tooLongLine.hidden = !plan?.tooLong;
     pngLine.hidden = !pngFailed;
     main.disabled = fonts == 'loading' || !!plan?.tooLong;
+    // Only a picture that can be saved is shown large.
+    zoom.disabled = main.disabled;
+    hint.hidden = !!plan?.tooLong;
   }
 
   function changed(): void {
@@ -259,6 +298,50 @@ export function mount(root: HTMLElement, given: Partial<AppDeps> = {}): App {
     if (lastUrl) deps.revokeUrl(lastUrl);
     lastUrl = deps.createUrl(new Blob([bufferOf(bytes)], { type: 'image/png' }));
     return lastUrl;
+  }
+
+  /** The picture's file as it is drawn now, or null when it cannot be made, which the page then says. */
+  function png(): Uint8Array | null {
+    let bytes: Uint8Array | null = null;
+    try {
+      bytes = makePng(canvas);
+    } catch {
+      // Said below.
+    }
+    if (pngFailed !== !bytes) {
+      pngFailed = !bytes;
+      renderStatus();
+    }
+    return bytes;
+  }
+
+  /** Puts the file that would be saved now in the large view, at an address of its own: the picture to press and hold
+   * keeps its address. Draws nothing, so a share under way is not touched (`drawSeq`). */
+  function showLarge(): boolean {
+    const bytes = png();
+    if (!bytes) return false;
+    if (largeUrl) deps.revokeUrl(largeUrl);
+    largeUrl = deps.createUrl(new Blob([bufferOf(bytes)], { type: 'image/png' }));
+    largeImg.width = canvas.width;
+    largeImg.height = canvas.height;
+    largeImg.alt = describe(st);
+    largeImg.src = largeUrl;
+    return true;
+  }
+
+  function openLarge(): void {
+    if (!showLarge()) return;
+    document.documentElement.classList.add('still');
+    large.showModal();
+    large.scrollTop = 0;
+  }
+
+  function closedLarge(): void {
+    document.documentElement.classList.remove('still');
+    if (largeUrl) deps.revokeUrl(largeUrl);
+    largeUrl = null;
+    largeImg.removeAttribute('src');
+    zoom.focus({ preventScroll: true });
   }
 
   function showHold(bytes: Uint8Array): void {
@@ -281,18 +364,8 @@ export function mount(root: HTMLElement, given: Partial<AppDeps> = {}): App {
     // Draw the current state first, so the file is never behind the last edit (S2-1). Nothing is awaited between the
     // press and navigator.share: the file is made synchronously (AC-14).
     redraw();
-    let bytes: Uint8Array;
-    try {
-      bytes = makePng(canvas);
-    } catch {
-      pngFailed = true;
-      renderStatus();
-      return;
-    }
-    if (pngFailed) {
-      pngFailed = false;
-      renderStatus();
-    }
+    const bytes = png();
+    if (!bytes) return;
     if (sharing) {
       showHold(bytes);
       return;

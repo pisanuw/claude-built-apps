@@ -167,3 +167,86 @@ test('AC-18 with AI replies (milestone 2): the replies fit at 375 px, and every 
   await page.getByRole('button', { name: 'Use this one (reply 1)' }).tap();
   await expect(page.getByLabel('Message 8', { exact: true })).toHaveValue(/^A reply that is long/);
 });
+
+// Design guide, section 2 (D-53): on a phone the picture and the main button are both in the first screen.
+for (const [w, h] of [
+  [375, 667],
+  [360, 640],
+] as const) {
+  test(`design guide: at ${w} by ${h}, with the footer, the picture and the main button are in the first screen, in each look`, async ({ page }) => {
+    await page.setViewportSize({ width: w, height: h });
+    await withFooter(page);
+    await open(page);
+    for (const look of ['Claude in a browser', 'Claude app, Code tab', 'WhatsApp']) {
+      await page.getByRole('button', { name: look, exact: true }).tap();
+      await page.evaluate(() => window.scrollTo(0, 0));
+      const box = await page.evaluate(() => {
+        const r = (s: string) => document.querySelector(s)!.getBoundingClientRect();
+        return { canvas: r('.pv canvas'), button: r('button.pri'), width: document.documentElement.scrollWidth };
+      });
+      expect(box.button.bottom, look).toBeLessThanOrEqual(h);
+      expect(box.canvas.top, look).toBeGreaterThanOrEqual(0);
+      // The picture keeps its shape, and is not shrunk to a stamp.
+      expect(box.canvas.height / box.canvas.width, look).toBeCloseTo(2634 / 1179, 1);
+      expect(box.canvas.width, look).toBeGreaterThanOrEqual(180);
+      expect(box.width, look).toBeLessThanOrEqual(w);
+    }
+  });
+}
+
+// R4.1-1: the height cap is for the screen-size picture only; the whole chat keeps the column's width and the page
+// scrolls, as in milestone 3 (D-59). Reviewer's test, at both small sizes.
+for (const [w, h] of [
+  [375, 667],
+  [360, 640],
+] as const) {
+  test(`R4.1-1: at ${w} by ${h}, with "Show the whole chat" on, a long chat is shown at the column width`, async ({ page }) => {
+    await page.setViewportSize({ width: w, height: h });
+    await open(page);
+    const width = () => page.locator('.pv canvas').evaluate((c) => c.getBoundingClientRect().width);
+    const column = await page.locator('.pv').evaluate((p) => p.getBoundingClientRect().width);
+    // The nearest case the old code got right: the screen-size picture stays short, so the main button shows with it.
+    expect(await width()).toBeLessThan(column - 40);
+    await page.getByLabel('Show the whole chat').check();
+    await page.evaluate(() => {
+      const add = [...document.querySelectorAll('button')].find((b) => b.textContent == 'Add a message')!;
+      for (let i = 0; i < 20; i++) add.click();
+      for (const t of document.querySelectorAll<HTMLTextAreaElement>('.msgs textarea'))
+        if (!t.value) {
+          t.value = 'Another line of the joke, a little longer than one line on the phone.';
+          t.dispatchEvent(new Event('input'));
+        }
+    });
+    await expect(page.locator('.frame')).toHaveClass(/\bwhole\b/);
+    expect(await width()).toBeGreaterThanOrEqual(300); // 62 at 7bdb2dd
+    expect(Math.abs((await width()) - column)).toBeLessThanOrEqual(1);
+    const wide = await page.evaluate(() => document.documentElement.scrollWidth);
+    expect(wide).toBeLessThanOrEqual(w);
+    // Off again: the screen-size picture is short again.
+    await page.getByLabel('Show the whole chat').uncheck();
+    expect(await width()).toBeLessThan(column - 40);
+  });
+}
+
+// R4.2-1: a whole chat that fits one screen is the same picture as the screen-size view, so it keeps the cap and the
+// main button stays in the first screen.
+for (const [w, h] of [
+  [375, 667],
+  [360, 640],
+] as const) {
+  test(`R4.2-1: at ${w} by ${h}, "Show the whole chat" on a chat of one short message keeps the main button in the first screen`, async ({ page }) => {
+    await page.setViewportSize({ width: w, height: h });
+    await open(page);
+    page.on('dialog', (d) => void d.accept());
+    await page.getByRole('button', { name: 'New chat' }).tap();
+    await page.getByRole('button', { name: 'Add a message' }).tap();
+    await page.getByLabel('Message 1', { exact: true }).fill('Hi');
+    await page.getByLabel('Show the whole chat').check();
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await expect(page.locator('.frame')).not.toHaveClass(/\bwhole\b/);
+    expect(await page.locator('.pv canvas').evaluate((c: HTMLCanvasElement) => [c.width, c.height])).toEqual([1179, 2634]);
+    const bottom = await page.locator('button.pri').evaluate((b) => b.getBoundingClientRect().bottom);
+    expect(bottom).toBeLessThanOrEqual(h);
+  });
+}
+

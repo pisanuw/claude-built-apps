@@ -163,3 +163,41 @@ describe('the README on free replies (milestone 3)', () => {
     expect(readFileSync('netlify/functions/api.ts', 'utf8')).not.toMatch(/console\./);
   });
 });
+
+describe('AC-33: the README, for a reader who is not a developer (milestone 4)', () => {
+  const raw = readFileSync('README.md', 'utf8');
+  const readme = raw.replace(/\s+/g, ' ');
+  // Everything a visitor reads comes before the part for developers.
+  const forReaders = readme.slice(0, readme.indexOf('## For developers'));
+
+  it('says what the app does and for whom, how to use it, and where it is', () => {
+    expect(forReaders).toContain('Write both sides of a chat and save it as a picture of a phone screen. It is for anyone who makes up chats for fun');
+    expect(forReaders).toContain('## How to use it');
+    expect(forReaders).toContain('https://made-up-chat.hintwise.org');
+    expect(readme.indexOf('## For developers')).toBeGreaterThan(readme.indexOf('## Limitations'));
+  });
+
+  it('says what is kept and where, and how to forget the key, as src/ai.ts does it', () => {
+    expect(forReaders).toContain('## What is kept, and where');
+    expect(forReaders).toContain('**To forget your key:** press "Forget my key" under "AI replies".');
+    const app = readFileSync('src/ui/replies.ts', 'utf8');
+    expect(app).toContain("forget: 'Forget my key',");
+    expect(app).toContain("heading: 'AI replies',");
+    expect(app).toMatch(/type: 'password'/);
+    expect(forReaders).toContain('The key field is a password field');
+  });
+
+  it('says it is not connected with the three companies, and names limitations, the guessed light looks among them', () => {
+    expect(forReaders).toContain('Made-Up Chat is not made by or connected with Anthropic, WhatsApp or Meta.');
+    expect(forReaders).toContain('## Limitations');
+    expect(forReaders).toContain('the light looks, a few icons and some spacing are guesses');
+  });
+
+  it('shows the demo picture, a GIF of the app with a description for people who cannot see it', () => {
+    const alt = /!\[([^\]]{40,})\]\(demo\.gif\)/.exec(raw);
+    expect(alt).not.toBeNull();
+    const gif = readFileSync('demo.gif');
+    expect(gif.subarray(0, 6).toString('latin1')).toBe('GIF89a');
+    expect(gif.length).toBeLessThan(1_000_000);
+  });
+});

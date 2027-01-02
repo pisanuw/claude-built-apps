@@ -170,9 +170,20 @@ export function newMessageAfter(st: Chat, i: number): Message {
 /** The canvas's accessible name: the chat's text, message by message, as the look shows it (AC-18). */
 export function describe(st: Chat): string {
   const who = (k: Kind) => ({ me: 'You: ', them: (st.skin == 'whatsapp' ? st.name : 'Claude') + ': ', step: '', day: '' })[k];
-  const parts = st.m.filter((m) => drawnIn(st.skin, m.kind) && m.text.trim()).map((m) => who(m.kind) + m.text);
+  // The two Claude looks draw `**` and `*` in Claude's messages as bold and italic, not as characters, so the name
+  // leaves them out there and a screen reader does not read out asterisks (m1 acceptance, observation 2; D-55).
+  // WhatsApp draws them as typed, so there they stay.
+  const said = (m: Message) => (st.skin != 'whatsapp' && m.kind == 'them' ? plainOf(m.text) : m.text);
+  const parts = st.m.filter((m) => drawnIn(st.skin, m.kind) && m.text.trim()).map((m) => who(m.kind) + said(m));
   return parts.length ? 'Preview: ' + parts.join(' ') : 'Preview: an empty chat';
 }
+
+/** A message's text as the Claude looks draw it: the markers of `wrap(…, rich)` in src/render/common.ts left out. */
+export const plainOf = (text: string): string =>
+  text
+    .split(/(\*\*|\*)/)
+    .filter((seg) => seg != '**' && seg != '*')
+    .join('');
 
 /**
  * Puts a chosen reply in the chat as the other side's message (AC-23): in place of the blank messages after the last

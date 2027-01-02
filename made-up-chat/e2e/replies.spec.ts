@@ -54,6 +54,22 @@ test.describe('AI replies with your own key', () => {
     await expect(note).toHaveValue('dry, like a butler');
   });
 
+  test('R4.1-2: a paste into the key field is cut at 500 characters; a key of a real length is taken whole', async ({ page }) => {
+    await open(page);
+    const field = page.getByLabel('Your Anthropic API key');
+    await field.focus();
+    await page.keyboard.insertText('k'.repeat(600));
+    expect((await field.inputValue()).length).toBe(500);
+    // The nearest case the old field got right: a key of about 110 characters goes in whole, and is kept as typed.
+    const real = `sk-ant-api03-${'A1b2'.repeat(24)}-xyzAA`;
+    await field.fill('');
+    await field.focus();
+    await page.keyboard.insertText(real);
+    await expect(field).toHaveValue(real);
+    await page.getByRole('button', { name: 'Keep my key' }).click();
+    expect(await page.evaluate(() => localStorage.getItem('hintwise.anthropicKey'))).toBe(real);
+  });
+
   test('AC-21: the key is kept in this browser until "Forget my key"; forgotten in one tab, the other tab asks for a key', async ({ page, context }) => {
     const calls = await standIn(context, () => ({ json: replies('x') }));
     await open(page);
