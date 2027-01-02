@@ -35,16 +35,28 @@ const inMemory = new WeakSet<Storage>();
 /** True for the store `browserStorage()` makes when the browser refuses its own: it lasts for this visit only. */
 export const isMemoryStorage = (s: Storage): boolean => inMemory.has(s);
 
+/** One character that may come around a pasted key: a quote, a space or a zero-width character. */
+const AROUND_KEY = /["'`‘’“”«»\s\u200b-\u200d\u2060\ufeff]/;
+
 /**
  * A pasted key as it is sent: spaces and quotes around it taken off (a key copied from a document or a chat often has
  * them), or null when what is left is empty or has a character no key has (anything but printable ASCII), which an
  * HTTP header cannot carry, so no request would be made (R2.1-4).
  */
 export function cleanKey(typed: string): string | null {
-  // Zero-width characters at either end (a copy from a chat or a document) go too (review round 2's note).
-  const key = typed.replace(/^["'`‘’“”«»\s\u200b-\u200d\u2060\ufeff]+|["'`‘’“”«»\s\u200b-\u200d\u2060\ufeff]+$/g, '');
+  // Zero-width characters at either end (a copy from a chat or a document) go too (review round 2's note). Walked from
+  // each end one character at a time, so the time grows with the length only: an end-anchored pattern was quadratic in
+  // a long run of spaces inside the value (review-m2-r3's note; D-54).
+  let a = 0;
+  let b = typed.length;
+  while (a < b && AROUND_KEY.test(typed[a])) a++;
+  while (b > a && AROUND_KEY.test(typed[b - 1])) b--;
+  const key = typed.slice(a, b);
   return key && /^[\x21-\x7e]+$/.test(key) ? key : null;
 }
+
+/** The key field takes at most this many characters (an Anthropic key is about 110): a paste is cut there (D-54). */
+export const KEY_MAX = 500;
 
 /** The kept key, or null. Read at every press, so a key forgotten in another tab is not used (AC-21). */
 export function readKey(storage: Storage): string | null {

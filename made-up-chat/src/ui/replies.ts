@@ -1,7 +1,7 @@
 // "AI replies" (AC-20 to AC-30): the note, free replies or the person's own key, "Suggest replies", and up to three
 // replies to edit and use. Nothing is added to the chat without a press of "Use this one". Free replies are offered
 // only when the build switches them on (AC-26); without that, nothing here mentions them or asks for them.
-import { cleanKey, forgetKey, keepKey, readKey, type Outcome, type Why } from '../ai';
+import { KEY_MAX, cleanKey, forgetKey, keepKey, readKey, type Outcome, type Why } from '../ai';
 import type { Chat } from '../chat';
 import { startsAgain } from '../free';
 import { NOTE_MAX, canSuggest, cutCodePoints, replyInput, type ReplyInput } from '../replies';
@@ -120,7 +120,9 @@ export function repliesPanel(host: RepliesHost, deps: RepliesDeps): RepliesPanel
   });
   const noteField = el('label', { class: 'f' }, AI_TEXT.note, note, el('span', { class: 'hint', id: 'ai-note-hint' }, AI_TEXT.noteHint));
 
-  const keyInput = el('input', { type: 'password', autocomplete: 'off', spellcheck: 'false', 'aria-describedby': 'ai-key-hint' });
+  // A password field, so the key is not shown on the screen or read out letter by letter (D-54). maxlength bounds what a
+  // paste can put in it, and so the work of every check on it.
+  const keyInput = el('input', { type: 'password', autocomplete: 'off', spellcheck: 'false', maxlength: KEY_MAX, 'aria-describedby': 'ai-key-hint' });
   const keepButton = el('button', { type: 'button', onclick: () => keep() }, AI_TEXT.keepKey);
   const askKey = el(
     'div',

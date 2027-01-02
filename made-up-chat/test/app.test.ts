@@ -1381,6 +1381,43 @@ describe('AI replies (milestone 2)', () => {
       expect(calls).toHaveLength(2);
     });
 
+    // Reviewer's test gap (review-m3-r1.md, Notes): the focus in the bot check's box, where Cloudflare may ask the person
+    // to tick a box, counts as the press's own when the answer lands; a mutant without `checkBox.contains(a)` survived.
+    it('m3 test gap: the focus inside the bot check\'s box when the replies land moves to Reply 1; a failure gives it to the press', async () => {
+      const { calls } = withFree();
+      await h.app.fontsReady;
+      yourTurn();
+      suggest().click();
+      const inBox = document.createElement('button');
+      calls[0].box.append(inBox);
+      inBox.focus();
+      expect(document.activeElement).toBe(inBox);
+      calls[0].answer({ kind: 'replies', replies: ['After the check'] });
+      await settle();
+      expect(document.activeElement).toBe(replyBoxes()[0]);
+      // A failure with the focus in the box: back to the press (R2.3-1's rule).
+      again().click();
+      const again2 = document.createElement('button');
+      calls[1].box.append(again2);
+      again2.focus();
+      calls[1].answer({ kind: 'failed', why: 'check' });
+      await settle();
+      expect(document.activeElement).toBe(suggest());
+    });
+
+    it('m3 test gap: the nearest right case: the focus in a message box when the replies land stays there', async () => {
+      const { calls } = withFree();
+      await h.app.fontsReady;
+      yourTurn();
+      suggest().click();
+      const box = h.boxes().at(-1)!;
+      box.focus();
+      calls[0].answer({ kind: 'replies', replies: ['Later'] });
+      await settle();
+      expect(replyBoxes().map((b) => b.value)).toEqual(['Later']);
+      expect(document.activeElement).toBe(box);
+    });
+
     it('AC-26: with a key kept, the own key is the choice; either can be chosen, and the own key path is as before', async () => {
       localStorage.setItem('hintwise.anthropicKey', KEY);
       const { calls, own } = withFree();

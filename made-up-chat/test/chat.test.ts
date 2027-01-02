@@ -1,7 +1,7 @@
 // The chat model: the sketch's examples and defaults (AC-4), the kinds per look (AC-6), new messages (AC-5) and the
 // canvas's accessible name (AC-18).
 import { describe, expect, it } from 'vitest';
-import { EXAMPLES, EXAMPLE_NAMES, LOOKS, MAX_MESSAGES, applyExample, defaultChat, describe as describeChat, drawnIn, kindsFor, newMessageAfter, placeReply, type Kind } from '../src/chat';
+import { EXAMPLES, EXAMPLE_NAMES, LOOKS, MAX_MESSAGES, applyExample, defaultChat, describe as describeChat, drawnIn, kindsFor, newMessageAfter, placeReply, plainOf, type Kind } from '../src/chat';
 
 describe('the chat', () => {
   it('names the three looks as the spec does', () => {
@@ -55,12 +55,31 @@ describe('the chat', () => {
     const st = defaultChat();
     applyExample(st, 'Laptop');
     expect(describeChat(st)).toBe(
-      'Preview: You: Make my laptop more secure. Claude: Done. I changed **all your passwords**. You: What are the new passwords? Claude: I can’t tell you. That would compromise security. You: BRO, IT’S MY LAPTOP! Claude: That’s exactly what an unauthorized user would say.',
+      'Preview: You: Make my laptop more secure. Claude: Done. I changed all your passwords. You: What are the new passwords? Claude: I can’t tell you. That would compromise security. You: BRO, IT’S MY LAPTOP! Claude: That’s exactly what an unauthorized user would say.',
     );
     applyExample(st, 'Mum');
     expect(describeChat(st).startsWith('Preview: Today Mum: How do I turn off the computer You: Start menu')).toBe(true);
     st.m = [];
     expect(describeChat(st)).toBe('Preview: an empty chat');
+  });
+
+  it('D-55: the name leaves out the bold and italic markers the Claude looks draw as styles, and only those', () => {
+    const st = defaultChat();
+    st.m = [
+      { ...newMessageAfter(st, 0), kind: 'me', text: 'Is **this** *fine*?' },
+      { ...newMessageAfter(st, 1), kind: 'them', text: 'It is **very** *much* fine: 2 * 3 = 6.' },
+      { ...newMessageAfter(st, 2), kind: 'step', text: 'Read **file**' },
+    ];
+    for (const look of ['web', 'code'] as const) {
+      st.skin = look;
+      // Claude's message, as drawn: the markers are styles; the person's own message and a step are drawn as typed.
+      expect(describeChat(st)).toBe('Preview: You: Is **this** *fine*? Claude: It is very much fine: 2  3 = 6. Read **file**');
+    }
+    // The nearest case the old name got right: WhatsApp draws the markers as typed, so the name keeps them.
+    st.skin = 'whatsapp';
+    st.m = st.m.slice(0, 2);
+    expect(describeChat(st)).toBe(`Preview: You: Is **this** *fine*? ${st.name}: It is **very** *much* fine: 2 * 3 = 6.`);
+    expect(plainOf('***both*** and **unclosed')).toBe('both and unclosed');
   });
 });
 
