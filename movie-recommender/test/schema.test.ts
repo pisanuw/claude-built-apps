@@ -1,5 +1,5 @@
 /**
- * AC-25, the files themselves: every migration (0001_init.sql, 0002_rate_fast.sql, 0003_imports.sql) applies a second time, in order; section 5's tables row by row (columns, bounds, policies); row
+ * AC-25, the files themselves: every migration (0001_init.sql to 0005_show_each_other.sql) applies a second time, in order; section 5's tables row by row (columns, bounds, policies); row
  * level security on every table; every security definer function fixes search_path; the exact set of functions each
  * role can execute, the helpers for none (S3-2); a signed-in stranger sees no row; deleting a person removes every row
  * of theirs; the caps (10,000 marks, 100 items, 50,000 titles). The functions' answers are in schema-pair.test.ts and
@@ -36,7 +36,8 @@ const CONTRACT: Record<string, string> = {
   save_titles: 'p_me uuid, p_items jsonb',
   set_private: 'p_me uuid, p_media text, p_id integer, p_private boolean',
   my_ratings: 'p_media text, p_rating integer, p_language text, p_offset integer, p_limit integer',
-  set_sharing: 'p_me uuid, p_titles boolean, p_loved boolean',
+  // replaced in 0005 with the partner's key the page shows (D-116, DEVIATION)
+  set_sharing: 'p_me uuid, p_titles boolean, p_loved boolean, p_partner text',
   other_rated: 'p_media text, p_from_year integer, p_to_year integer, p_language text',
   export_my_data: '',
   purge_stale_titles: '',
@@ -49,6 +50,10 @@ const CONTRACT: Record<string, string> = {
   my_seeds: 'p_media text',
   new_for_both: 'p_media text',
   test_suggestions: 'p_media text',
+  // milestone 5
+  set_intent: 'p_me uuid, p_media text, p_id integer, p_intent text, p_title jsonb',
+  show_lists: 'p_media text, p_offset integer, p_limit integer',
+  disagreements: 'p_media text, p_offset integer, p_limit integer',
 };
 
 async function clean() {
@@ -64,7 +69,7 @@ beforeEach(clean);
 
 describe('AC-25: the file', () => {
   it('holds one file per milestone so far, and every file applies a second time, in order, without an error', async () => {
-    expect(MIGRATION_FILES).toEqual(['0001_init.sql', '0002_rate_fast.sql', '0003_imports.sql', '0004_new_for_both.sql']);
+    expect(MIGRATION_FILES).toEqual(['0001_init.sql', '0002_rate_fast.sql', '0003_imports.sql', '0004_new_for_both.sql', '0005_show_each_other.sql']);
     for (let round = 0; round < 2; round++) for (const m of MIGRATIONS) await expect(d.db.exec(m)).resolves.toBeDefined();
   });
 
@@ -203,7 +208,7 @@ describe('AC-25 and S3-2: grants', () => {
     expect(await count(`select count(*) filter (where has_schema_privilege('anon', $1, 'usage')) as n`, [S])).toBe(1);
   });
 
-  it('lets each role execute exactly the contract rows of milestones 1 to 4: none for public, anon only purge_stale_titles, the helpers for nobody', async () => {
+  it('lets each role execute exactly the contract rows of milestones 1 to 5: none for public, anon only purge_stale_titles, the helpers for nobody', async () => {
     const fns = await d.su<{ name: string; args: string; pub: boolean; anon: boolean; authn: boolean; definer: boolean; config: string[] | null; vol: string }>(
       `select p.proname as name, pg_get_function_identity_arguments(p.oid) as args,
          coalesce(p.proacl is null or exists (select 1 from aclexplode(p.proacl) a where a.grantee = 0 and a.privilege_type = 'EXECUTE'), true) as pub,
@@ -229,7 +234,7 @@ describe('AC-25 and S3-2: grants', () => {
     expect(fns.find((f) => f.name === '_claim_marks')).toMatchObject({ pub: false, anon: false, authn: false });
     // every function that writes is volatile, so each statement after a lock sees the rows committed before it
     for (const w of ['touch_person', 'start_group', 'create_invite', 'accept_invite', 'leave_group', 'remove_partner', 'set_marks', 'tap_marks', '_claim_marks', '_save_listings', '_lock_person', '_lock_catalog',
-      'delete_my_data', 'unset_marks', 'save_titles', 'set_private', 'set_sharing', 'purge_stale_titles', 'import_marks', 'set_together', 'answer_together'])
+      'delete_my_data', 'unset_marks', 'save_titles', 'set_private', 'set_sharing', 'purge_stale_titles', 'import_marks', 'set_together', 'answer_together', 'set_intent'])
       expect([w, fns.find((f) => f.name === w)?.vol]).toEqual([w, 'v']);
   });
 

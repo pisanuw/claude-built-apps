@@ -141,7 +141,25 @@ async function script(d: Db): Promise<[string, unknown][]> {
   await call('my_seeds after', 'my_seeds', ['movie']);
   await call('new_for_both after', 'new_for_both', ['movie']);
   await call('new_for_both bad kind', 'new_for_both', ['book']);
+  // milestone 5, "Share my Loved list" on for A only (B's is off in every twin): both Show lists empty; We disagree
+  // shows only titles both rated; "Want to see" and "Not for me" on titles only B's rows differ on, and taken back
+  await call('set_sharing loved on', 'set_sharing', [A, null, true]);
+  for (const m of [null, 'movie', 'tv']) for (const [o, l] of [[0, 60], [0, 1], [1, 1]]) {
+    await call(`show_lists ${m} ${o} ${l}`, 'show_lists', [m, o, l]);
+    await call(`disagreements ${m} ${o} ${l}`, 'disagreements', [m, o, l]);
+  }
+  await call('set_intent want', 'set_intent', [A, 'movie', 7, 'want', null]);
+  await call('set_intent not for me', 'set_intent', [A, 'tv', 8, 'not_for_me', null]);
+  await call('set_intent on a title B varies, taken back', 'set_intent', [A, 'movie', 4, null, null]);
+  await call('set_intent back', 'set_intent', [A, 'tv', 8, null, null]);
+  await call('set_intent bad', 'set_intent', [A, 'movie', 7, 'maybe', null]);
+  await call('my_marks after the intents', 'my_marks', [KEYS]);
+  await call('show_lists after the intents', 'show_lists', [null, 0, 60]);
+  await call('new_for_both after the intents', 'new_for_both', ['movie']);
+  await call('set_sharing loved off', 'set_sharing', [A, null, false]);
   await call('remove_partner', 'remove_partner', [A]);
+  await call('show_lists alone', 'show_lists', [null, 0, 60]);
+  await call('disagreements alone', 'disagreements', [null, 0, 60]);
   await call('set_together alone', 'set_together', [A, 'movie', 9, true]);
   await call('both_liked alone', 'both_liked', [null, 0, 60, null]);
   await call('new_for_both alone', 'new_for_both', ['movie']);
@@ -167,7 +185,7 @@ describe('AC-14: twin databases that differ only in B\'s rows on titles A has no
     }
   }, 120_000);
 
-  it('give A identical answers from every function of 0001 to 0004 a member can call, codes and times aside', () => {
+  it('give A identical answers from every function of 0001 to 0005 a member can call, codes and times aside', () => {
     for (let i = 1; i < answers.length; i++) expect([`twin ${i}`, answers[i]]).toEqual([`twin ${i}`, answers[0]]);
   });
 
@@ -177,6 +195,12 @@ describe('AC-14: twin databases that differ only in B\'s rows on titles A has no
     expect(calls.get('next_to_rate movie 20')).toMatchObject({ ok: true, items: [{ id: 4 }], waiting: 1 });
     expect(calls.get('my_status')).toMatchObject({ member: true, partner: { name: 'Person B' } });
     expect(calls.get('create_invite')).toEqual({ ok: false, error: 'group_full' });
+    // milestone 5: We disagree holds the title both rated three steps apart; the Show lists are off; the intents saved
+    expect(calls.get('disagreements null 0 60')).toMatchObject({ ok: true, items: [{ media: 'tv', id: 3, mine: 1, theirs: 4 }], partner: { name: 'Person B' } });
+    expect(calls.get('show_lists null 0 60')).toMatchObject({ ok: true, on: false, for_me: [], for_them: [] });
+    expect(calls.get('set_intent want')).toEqual({ ok: true });
+    expect(calls.get('set_intent bad')).toEqual({ ok: false, error: 'bad_input' });
+    expect(calls.get('show_lists alone')).toEqual({ ok: false, error: 'no_partner' });
     const [d0, d4] = [await build(VARIANTS[0]), await build(VARIANTS[4])];
     const bRows = async (d: Db) => d.su(`select media, tmdb_id, seen, rating from ${S}.marks where user_id = $1 order by 1, 2`, [B]);
     expect(await bRows(d0)).not.toEqual(await bRows(d4));

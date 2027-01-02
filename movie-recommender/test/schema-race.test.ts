@@ -2,7 +2,8 @@
  * The cases that need separate connections, on a real Postgres (PGlite has one): AC-7 (two people accepting one code
  * at the same moment: exactly one joins), AC-25 (the 10,000-mark cap when two set_marks calls, or a set_marks and a
  * tap_marks, run at once), R2.1-9 (the purge takes the catalog lock only when something is old), AC-44 (the cap with an
- * import beside a set_marks call) and R1.1-6 (set_together and answer_together beside remove_partner and leave_group). It needs a
+ * import beside a set_marks call), R1.1-6 (set_together and answer_together beside remove_partner and leave_group) and D-116
+ * (set_sharing with the partner's key beside a leaving). It needs a
  * throwaway server, for example:
  *   docker run -d --rm -e POSTGRES_PASSWORD=race -p 127.0.0.1:55441:5432 postgres:17
  *   MR_PG_URL=postgres://postgres:race@127.0.0.1:55441/postgres npx vitest run test/schema-race.test.ts
@@ -292,6 +293,44 @@ describe.skipIf(!URL_)('concurrent calls on a real Postgres', () => {
     await t1.query('commit');
     await t2.query('commit');
     expect(Number((await setup.query(`select count(*)::int n from ${S}.together where user_id in ($1, $2)`, [a, b])).rows[0].n)).toBe(2);
+  });
+
+  it('D-56, D-116: a switch turned on with the key shown waits while the partner is leaving, then answers partner_changed and writes nothing', async () => {
+    const { a, b } = await pair();
+    await begin(setup, a);
+    const key = ((await call(setup, 'my_status', [])).partner as { key: string }).key;
+    await setup.query('commit');
+    const [t1, t2] = [await connect(), await connect()];
+    const pid2 = await pidOf(t2);
+    await begin(t1, b);
+    await begin(t2, a);
+    expect(await call(t1, 'leave_group', [b])).toEqual({ ok: true });
+    const p2 = call(t2, 'set_sharing', [a, null, true, key]);
+    // A waits on the group row that the leaving holds for update, so it reads the partner after the leaving
+    expect(await waitsOnLock(pid2)).toMatch(/^(transactionid|tuple)$/);
+    await t1.query('commit');
+    expect(await p2).toEqual({ ok: false, error: 'partner_changed' });
+    await t2.query('commit');
+    expect((await setup.query(`select share_loved from ${S}.members where user_id = $1`, [a])).rows[0].share_loved).toBe(false);
+  });
+
+  it('D-116, the nearest right case: both switching on at once with the right keys do not wait for each other', async () => {
+    const { a, b } = await pair();
+    const keyOf = async (who: string) => {
+      await begin(setup, who);
+      const k = ((await call(setup, 'my_status', [])).partner as { key: string }).key;
+      await setup.query('commit');
+      return k;
+    };
+    const [ka, kb] = [await keyOf(a), await keyOf(b)];
+    const [t1, t2] = [await connect(), await connect()];
+    await begin(t1, a);
+    await begin(t2, b);
+    expect(await call(t1, 'set_sharing', [a, null, true, ka])).toMatchObject({ ok: true });
+    expect(await call(t2, 'set_sharing', [b, null, true, kb])).toMatchObject({ ok: true });
+    await t1.query('commit');
+    await t2.query('commit');
+    expect(Number((await setup.query(`select count(*)::int n from ${S}.members where share_loved and user_id in ($1, $2)`, [a, b])).rows[0].n)).toBe(2);
   });
 
   it('R2.1-9: with nothing older than 180 days, anon\'s purge takes no catalog lock; with something old, it waits for it', async () => {
