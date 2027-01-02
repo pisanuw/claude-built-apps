@@ -60,7 +60,53 @@ export const T = {
   fewEpisodes: 'You watched only a few episodes of these',
   seenYes: 'Yes, I have seen it',
   seenNo: 'No',
+  // milestone 4
+  newForBoth: 'New for both',
+  newChecking: 'Checking the details of the titles you rated',
+  newAsking: 'Looking at what you have both rated',
+  newWellKnown: 'Finding well-known titles',
+  newSeeds: 'Finding titles recommended from what you liked',
+  newRanking: 'Working out suggestions for both of you',
+  guesses: 'These are guesses',
+  tested: 'On your past ratings this did better than listing popular titles',
+  someUnchecked: 'Some titles could not be checked',
+  noSuggestions: 'No suggestions for both of you yet. Rate more titles, or look again later.',
+  testMine: 'Test my suggestions',
+  wantToSee: 'Want to see',
+  wellKnown: 'Well known',
 };
+
+/** AC-61: what the screen is doing while it fetches the details of candidates. */
+export const newDetails = (n: number): string => `Checking the details of ${n} title${n === 1 ? '' : 's'}`;
+
+/** AC-55: before "New for both" is shown. */
+export const needMore = (n: number, media: 'movie' | 'tv'): string => `Rate ${n} more ${media === 'movie' ? (n === 1 ? 'film' : 'films') : n === 1 ? 'series' : 'series'} to see suggestions for both of you.`;
+export const partnerNotReady = (name: string): string => `${name} has not rated enough yet.`;
+/** The thresholds of AC-55: 20 films, 10 series. */
+export const NEED = { movie: 20, tv: 10 } as const;
+
+/** AC-58: a suggestion's reason, in words. */
+export function reasonText(r: { kind: string; via?: string; name?: string }, media: 'movie' | 'tv'): string {
+  if (r.kind === 'well_known') return T.wellKnown;
+  const who = r.kind === 'both' ? 'which you both liked' : 'which you liked';
+  const name = `\u201c${r.name ?? 'a title'}\u201d`;
+  if (r.via === 'recommends') return `TMDB recommends it for ${name}, ${who}`;
+  if (r.via === 'maker') return `${media === 'movie' ? 'Same director as' : 'Same creator as'} ${name}, ${who}`;
+  return `Shares cast with ${name}, ${who}`;
+}
+
+/** AC-56: the person's own test, in words. */
+export function testText(r: { liked: number; not_liked: number; ours: number | null; popular: number | null; passes: boolean }, media: 'movie' | 'tv'): string[] {
+  const kind = media === 'movie' ? 'films' : 'series';
+  const pct = (x: number) => `${Math.round(x * 100)}%`;
+  const out: string[] = [];
+  if (r.ours !== null && r.popular !== null)
+    out.push(`Each ${media === 'movie' ? 'film' : 'series'} you rated was hidden in turn and scored from the rest. Paired with one you did not like, a title you liked scored higher ${pct(r.ours)} of the time; ordering by popularity alone got ${pct(r.popular)}.`);
+  if (r.liked < 10 || r.not_liked < 5)
+    out.push(`The test needs at least 10 ${kind} you liked and 5 you did not (you have ${r.liked} and ${r.not_liked}), so it does not pass yet.`);
+  else out.push(r.passes ? 'It passes: it beat popularity by at least 5 points.' : 'It does not pass: it needs to beat popularity by at least 5 points.');
+  return out;
+}
 
 /** AC-50: the question, and the note above the rating buttons of a title already marked seen, with the other's name. */
 export const togetherAsk = (name: string): string => `${name} says you watched this together. Seen it?`;

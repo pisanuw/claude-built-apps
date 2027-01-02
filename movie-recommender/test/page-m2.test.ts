@@ -689,8 +689,10 @@ describe('R2.1-6: "Show more" under a rating filter after a change', () => {
 });
 
 describe('R2.1-3: every stale card a page shows is fetched again, 20 ids a call', () => {
-  it('30 rated films with no stored listing: two /api/details calls, and all 30 named', async () => {
-    await w.rest.su(`insert into ${S}.marks (user_id, media, tmdb_id, seen, rating, created_at) select $1, 'movie', 100000 + g, true, 3, now() - g * interval '1 minute' from generate_series(1, 30) g`, [A.id]);
+  // seen and not rated: from M4 a visit also completes the details of rated titles (AC-52), which would ask /api/details
+  // for the same 30 ids beside this refresh
+  it('30 seen films with no stored listing: two /api/details calls, and all 30 named', async () => {
+    await w.rest.su(`insert into ${S}.marks (user_id, media, tmdb_id, seen, rating, created_at) select $1, 'movie', 100000 + g, true, null, now() - g * interval '1 minute' from generate_series(1, 30) g`, [A.id]);
     await open(A, '#/ratings');
     await until(() => {
       const shown = [...w.root.querySelectorAll('.rating-row .stub-name')].map((e) => e.textContent);

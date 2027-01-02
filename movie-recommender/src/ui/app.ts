@@ -14,14 +14,14 @@
  */
 import { h, type Child } from './dom';
 import { aboutPage } from './about';
-import { BackendError, type Backend, type Card, type Mark, type Partner, type QueueCard, type Status, type TitlePage } from '../app/backend';
+import { BackendError, type Backend, type Card, type Mark, type NewAnswer, type NewItem, type Partner, type QueueCard, type Status, type TestResult, type TitlePage } from '../app/backend';
 import { ImportPage } from './import-page';
 import { codeFromHash, forgetCode, freshHeld, inviteLink, keepCode, keptCode, normalizeCode, type HeldCode, type KeyStore } from '../core/invite';
-import { acceptText, APP_NAME, episodesLine, KEYS, keepText, PROMISE, RATINGS, ratingLabel, shareText, SKIP_LABEL, T, togetherAsk, togetherNote, togetherText } from '../core/words';
-import { DECADES, DEFAULT_DECADE, GRID_LANGUAGES, isGridLanguage, MAX_DETAIL_IDS, type Decade, type Media, type TitleItem } from '../core/title';
+import { acceptText, APP_NAME, episodesLine, KEYS, keepText, needMore, newDetails, partnerNotReady, PROMISE, RATINGS, ratingLabel, reasonText, shareText, SKIP_LABEL, T, testText, togetherAsk, togetherNote, togetherText } from '../core/words';
+import { DECADES, DEFAULT_DECADE, GRID_LANGUAGES, isGridLanguage, MAX_DETAIL_IDS, TOP_PAGES, type Decade, type DetailItem, type Media, type TitleItem } from '../core/title';
 
-export type Route = 'home' | 'rate' | 'card' | 'lists' | 'ratings' | 'import' | 'pair' | 'about';
-const ROUTES: Route[] = ['rate', 'card', 'lists', 'ratings', 'import', 'pair', 'about'];
+export type Route = 'home' | 'rate' | 'card' | 'lists' | 'new' | 'ratings' | 'import' | 'pair' | 'about';
+const ROUTES: Route[] = ['rate', 'card', 'lists', 'new', 'ratings', 'import', 'pair', 'about'];
 /** Where this browser keeps the decades picked (AC-27). */
 export const DECADES_KEY = 'movie-recommender.decades';
 /** The most of the other's rated titles one grid screen mixes in, with sharing on for both (AC-33). */
@@ -37,6 +37,12 @@ export const GRID_PAGE_TRIES = 10;
  * page; "No more titles" is said only when TMDB's list has ended.
  */
 export const GRID_RUN_PAGES = 30;
+/** AC-52: the most candidates whose details one visit fetches (a visit: one page load, per kind). */
+export const CANDIDATE_DETAILS = 100;
+/** AC-52: the rounds of missing_details (40 titles each) one visit takes to complete the person's own rated titles. */
+export const OWN_DETAIL_ROUNDS = 5;
+/** TMDB's most-voted list is read this many pages at a time. */
+export const TOP_PARALLEL = 5;
 
 export interface Person {
   id: string;
@@ -167,6 +173,22 @@ interface RatingsState {
   busy: boolean;
   message: string;
 }
+/** Screen 13, "New for both" (AC-52 to AC-61): one kind at a time, films and series apart. */
+interface NewState {
+  kind: Media;
+  /** 'alone': no partner now (no_partner). */
+  state: 'idle' | 'working' | 'ok' | 'error' | 'alone';
+  /** What the screen is doing while it works (AC-61). */
+  step: string;
+  answer: NewAnswer | null;
+  /** Some titles' details could not be fetched: it ranks what it has and says so (AC-61). */
+  partial: boolean;
+  test: { state: 'idle' | 'loading' | 'ok' | 'error'; result: TestResult | null };
+}
+function freshNew(kind: Media = 'movie'): NewState {
+  return { kind, state: 'idle', step: '', answer: null, partial: false, test: { state: 'idle', result: null } };
+}
+
 function freshRatings(over: Partial<RatingsState> = {}): RatingsState {
   return { media: null, rating: null, language: null, items: [], more: false, state: 'idle', busy: false, message: '', ...over };
 }
@@ -219,6 +241,14 @@ export class App {
   private card: Record<Media, CardState> = { movie: freshCard(), tv: freshCard() };
   private liked: LikedState = freshLiked();
   private ratings: RatingsState = freshRatings();
+  private news: NewState = freshNew();
+  /**
+   * AC-52: the kinds whose well-known titles and candidates' details this page load has fetched, with whether every
+   * fetch worked. Once per visit (a page load), so at most CANDIDATE_DETAILS candidates a visit per kind.
+   */
+  private prepared = new Map<Media, boolean>();
+  /** AC-52: this visit's completion of the person's own rated titles' details: true when every fetch worked. */
+  private ownRun: Promise<boolean> | null = null;
   /** The decades picked (AC-27), kept in this browser; the language filter (AC-28), for this page only. */
   decades: Decade[];
   language: string | null = null;
@@ -386,6 +416,9 @@ export class App {
     this.card = { movie: freshCard(), tv: freshCard() };
     this.liked = freshLiked();
     this.ratings = freshRatings();
+    this.news = freshNew();
+    this.prepared = new Map();
+    this.ownRun = null;
     this.data = { confirm: false, typed: '', busy: false, message: '' };
     this.shareBusy = false;
     this.refreshed = new Set();
@@ -449,6 +482,8 @@ export class App {
       if (!r.member && this.invite.code && this.invite.state === 'idle') void this.previewInvite();
       this.render();
       this.loadRoute();
+      // AC-52: each visit completes the stored details of the person's own rated titles, in the background
+      if (r.member) void this.ownDetails();
       return true;
     } catch {
       if (!this.still(t)) return false;
@@ -512,6 +547,7 @@ export class App {
     if (this.route === 'card') void this.loadCard(this.kind);
     if (this.route === 'lists') void this.loadLiked(false);
     if (this.route === 'ratings') void this.loadRatings(false);
+    if (this.route === 'new' && this.news.state !== 'working') void this.loadNew();
   }
 
   /** Loads what the route shows, when it has not been loaded yet; Both liked is read again every time (R1.1-1). */
@@ -521,6 +557,7 @@ export class App {
     if ((this.route === 'card' || this.route === 'rate') && this.card[this.kind].state === 'idle') void this.loadCard(this.kind);
     if (this.route === 'lists') void this.loadLiked(false);
     if (this.route === 'ratings' && this.ratings.state === 'idle') void this.loadRatings(false);
+    if (this.route === 'new' && this.news.state === 'idle') void this.loadNew();
   }
 
   // ---- invitations -------------------------------------------------------------------------------------------------
@@ -1409,7 +1446,7 @@ export class App {
           const got = await this.d.backend.details(kind, ids.slice(i, i + MAX_DETAIL_IDS));
           if (!this.still(t)) return;
           if (!got.length) continue;
-          const r = await this.d.backend.rpc('save_titles', { p_me: t.me, p_items: got.map((x) => ({ media: x.media, id: x.id, title: x })) });
+          const r = await this.d.backend.rpc('save_titles', { p_me: t.me, p_items: got.map(saveItem) });
           if (!this.still(t)) return;
           if (!r.ok) continue;
           const byKey = new Map(got.map((x) => [keyOf(x), x]));
@@ -1423,6 +1460,210 @@ export class App {
         }
       }
     }
+  }
+
+  // ---- milestone 4: New for both ---------------------------------------------------------------------------------
+
+  /**
+   * AC-52: this visit's completion of the person's own rated titles' details (run once a page load; again when the
+   * last run could not fetch everything). True when every fetch worked.
+   */
+  private ownDetails(): Promise<boolean> {
+    const run = this.ownRun ?? (this.ownRun = this.completeDetails());
+    return run;
+  }
+
+  /**
+   * missing_details, then /api/details and save_titles for those titles, in rounds of 40, until none is missing, a
+   * round saves nothing, or OWN_DETAIL_ROUNDS have run. A title TMDB no longer knows is asked once a visit.
+   */
+  private async completeDetails(): Promise<boolean> {
+    const t = this.ticket();
+    if (!t || !this.d.backend) return false;
+    const tried = new Set<string>();
+    let ok = true;
+    for (let round = 0; round < OWN_DETAIL_ROUNDS; round++) {
+      let r;
+      try {
+        r = await this.d.backend.rpc<{ me: string; items: { media: Media; id: number }[] }>('missing_details');
+      } catch {
+        return false;
+      }
+      if (!this.still(t) || !r.ok || r.me !== t.me) return false;
+      const fresh = r.items.filter((x) => !tried.has(keyOf(x)));
+      if (!fresh.length) break;
+      for (const x of fresh) tried.add(keyOf(x));
+      const got = await this.fetchDetails(fresh, t);
+      if (!got) return false;
+      if (got.failed) ok = false;
+      if (!got.saved) break;
+    }
+    return ok;
+  }
+
+  /**
+   * Fetches the listing fields and details of the titles given (20 ids a call to /api/details) and saves them
+   * (save_titles, 20 a call). Returns how many were saved and whether a fetch or a save failed; null when the person
+   * changed meanwhile.
+   */
+  private async fetchDetails(keys: { media: Media; id: number }[], t: { me: string; gen: number }): Promise<{ saved: number; failed: boolean } | null> {
+    let saved = 0;
+    let failed = false;
+    for (const kind of ['movie', 'tv'] as Media[]) {
+      const ids = keys.filter((k) => k.media === kind).map((k) => k.id);
+      for (let i = 0; i < ids.length; i += MAX_DETAIL_IDS) {
+        try {
+          const got = await this.d.backend!.details(kind, ids.slice(i, i + MAX_DETAIL_IDS));
+          if (!this.still(t)) return null;
+          if (got.length < Math.min(MAX_DETAIL_IDS, ids.length - i)) failed = true;
+          if (!got.length) continue;
+          const r = await this.d.backend!.rpc<{ saved: number }>('save_titles', { p_me: t.me, p_items: got.map(saveItem) });
+          if (!this.still(t)) return null;
+          if (r.ok) saved += r.saved;
+          else {
+            failed = true;
+            if (r.error === 'session_changed') void this.resync();
+          }
+        } catch {
+          if (!this.still(t)) return null;
+          failed = true;
+        }
+      }
+    }
+    return { saved, failed };
+  }
+
+  /**
+   * Screen 13, "New for both" for the kind shown (AC-52 to AC-61). It says what it is doing at each step: the person's
+   * own titles' details; whether both have rated enough; then, once a visit per kind, TMDB's 500 most-voted titles
+   * stored as well known and the details of at most 100 candidates; then the list. A fetch that fails leaves the
+   * list ranked on what is stored, with "Some titles could not be checked".
+   */
+  private async loadNew(): Promise<void> {
+    const t = this.ticket();
+    const n = this.news;
+    if (!t || !this.d.backend || n.state === 'working') return;
+    const kind = n.kind;
+    const still = () => this.still(t) && this.news === n;
+    n.state = 'working';
+    n.step = T.newChecking;
+    this.render();
+    // the last run of this visit could not fetch everything: try it once more now
+    if (this.ownRun && !(await this.ownRun)) this.ownRun = null;
+    if (!still()) return;
+    const ownOk = await this.ownDetails();
+    if (!still()) return;
+    n.partial = !ownOk;
+    try {
+      n.step = T.newAsking;
+      this.render();
+      let r = await this.d.backend.rpc<NewAnswer>('new_for_both', { p_media: kind });
+      if (!still()) return;
+      if (r.ok && r.ready && !this.prepared.has(kind)) {
+        const ok = await this.prepare(kind, n, t);
+        if (ok === null || !still()) return;
+        this.prepared.set(kind, ok);
+        n.step = T.newRanking;
+        this.render();
+        r = await this.d.backend.rpc<NewAnswer>('new_for_both', { p_media: kind });
+        if (!still()) return;
+      }
+      if (!r.ok) {
+        if (r.error === 'no_partner') {
+          n.state = 'alone';
+          void this.loadStatus(true);
+        } else n.state = 'error';
+      } else if (r.me !== t.me) n.state = 'error';
+      else {
+        n.answer = r;
+        if (this.prepared.get(kind) === false) n.partial = true;
+        n.state = 'ok';
+      }
+    } catch {
+      if (!still()) return;
+      n.state = 'error';
+    }
+    this.render();
+  }
+
+  /** AC-52: TMDB's 500 most-voted titles of the kind stored as well known, then the details of at most 100 candidates.
+   * True when every fetch worked; null when the person or the screen changed meanwhile. */
+  private async prepare(kind: Media, n: NewState, t: { me: string; gen: number }): Promise<boolean | null> {
+    const backend = this.d.backend!;
+    const still = () => this.still(t) && this.news === n;
+    let ok = true;
+    n.step = T.newWellKnown;
+    this.render();
+    let ended = false;
+    for (let first = 1; first <= TOP_PAGES && !ended; first += TOP_PARALLEL) {
+      const numbers = Array.from({ length: Math.min(TOP_PARALLEL, TOP_PAGES - first + 1) }, (_, i) => first + i);
+      const pages = await Promise.all(numbers.map(async (page) => {
+        try {
+          return await backend.topTitles(kind, page);
+        } catch {
+          ok = false;
+          return null;
+        }
+      }));
+      if (!still()) return null;
+      for (const pg of pages) {
+        if (!pg) continue;
+        if (!pg.more) ended = true;
+        if (!pg.items.length) continue;
+        try {
+          const r = await backend.rpc('save_titles', { p_me: t.me, p_items: pg.items.map((x) => ({ media: x.media, id: x.id, title: x, well_known: true })) });
+          if (!still()) return null;
+          if (!r.ok) ok = false;
+        } catch {
+          if (!still()) return null;
+          ok = false;
+        }
+      }
+    }
+    n.step = T.newSeeds;
+    this.render();
+    let missing: number[] = [];
+    try {
+      const s = await backend.rpc<{ me: string; ids: number[]; missing: number[] }>('my_seeds', { p_media: kind });
+      if (!still()) return null;
+      if (s.ok && s.me === t.me) missing = s.missing.slice(0, CANDIDATE_DETAILS);
+      else ok = false;
+    } catch {
+      if (!still()) return null;
+      ok = false;
+    }
+    if (missing.length) {
+      n.step = newDetails(missing.length);
+      this.render();
+      const got = await this.fetchDetails(missing.map((id) => ({ media: kind, id })), t);
+      if (!got || !still()) return null;
+      if (got.failed) ok = false;
+    }
+    return ok;
+  }
+
+  private setNewKind(kind: Media): void {
+    if (this.news.kind === kind && this.news.state !== 'error') return;
+    this.news = freshNew(kind);
+    void this.loadNew();
+  }
+
+  /** AC-56: "Test my suggestions": the person's own numbers for the kind shown. */
+  private async testMine(): Promise<void> {
+    const t = this.ticket();
+    const n = this.news;
+    if (!t || !this.d.backend || n.test.state === 'loading') return;
+    n.test = { state: 'loading', result: null };
+    this.render();
+    try {
+      const r = await this.d.backend.rpc<TestResult>('test_suggestions', { p_media: n.kind });
+      if (!this.still(t) || this.news !== n) return;
+      n.test = r.ok && r.me === t.me ? { state: 'ok', result: r } : { state: 'error', result: null };
+    } catch {
+      if (!this.still(t) || this.news !== n) return;
+      n.test = { state: 'error', result: null };
+    }
+    this.render();
   }
 
   // ---- drawing ----------------------------------------------------------------------------------------------------------
@@ -1440,7 +1681,7 @@ export class App {
   private navItems(): Node[] {
     if (!this.status?.member) return [];
     const link = (r: Route, label: string) => {
-      const current = this.route === r || (r === 'rate' && this.route === 'card') || (r === 'lists' && this.route === 'ratings');
+      const current = this.route === r || (r === 'rate' && this.route === 'card') || (r === 'lists' && (this.route === 'ratings' || this.route === 'new'));
       return h('a', { href: `#/${r}`, class: 'nav-link', 'aria-current': current ? 'page' : null }, label);
     };
     return [link('rate', 'Rate'), link('lists', 'Lists'), link('import', 'Import'), link('pair', 'Pair'), link('about', 'About')];
@@ -1456,6 +1697,7 @@ export class App {
     if (!this.status.member) return this.notMember();
     if (this.route === 'lists') return this.likedScreen();
     if (this.route === 'ratings') return this.ratingsScreen();
+    if (this.route === 'new') return this.newScreen();
     if (this.route === 'import') return this.imp.view();
     if (this.route === 'pair') return this.pairScreen();
     return this.rateScreen();
@@ -1729,10 +1971,52 @@ export class App {
     return out;
   }
 
-  /** Lists: Both liked and Your ratings. */
+  /** Screen 13, "New for both" (US-8). */
+  private newScreen(): Child[] {
+    const s = this.status!;
+    const n = this.news;
+    const kinds = h('div', { class: 'tabs', role: 'group', 'aria-label': 'Films or series' },
+      ...(['movie', 'tv'] as Media[]).map((k) => h('button', { type: 'button', class: 'tab', 'data-key': `new-${k}`, 'aria-pressed': String(n.kind === k), onclick: () => this.setNewKind(k) }, kindWord(k))));
+    const out: Child[] = [h('h1', {}, T.newForBoth), this.listTabs(), kinds];
+    if (!s.partner || n.state === 'alone') {
+      out.push(h('p', {}, s.starter ? T.inviteFirst : 'You are not paired with anyone now.'));
+      if (s.starter) out.push(h('button', { type: 'button', class: 'button primary', 'data-key': 'to-invite', onclick: () => this.go('pair') }, T.invite));
+      return out;
+    }
+    if (n.state === 'error') return [...out, h('p', { class: 'error', role: 'alert' }, T.listError), h('button', { type: 'button', class: 'button', 'data-key': 'retry-new', onclick: () => { this.news = freshNew(n.kind); void this.loadNew(); } }, T.tryAgain)];
+    const a = n.answer;
+    // while it works, the screen says what it is doing (AC-61); an answer already shown stays under it
+    if (n.state === 'working' || n.state === 'idle') out.push(h('p', { class: 'muted', role: 'status', 'data-key': 'new-step' }, n.step || T.loading));
+    if (!a) return [...out, h('ul', { class: 'stubs', 'aria-hidden': 'true' }, ...Array.from({ length: 3 }, () => h('li', { class: 'stub placeholder' })))];
+    if (!a.ready) {
+      out.push(h('p', { 'data-key': 'new-need' }, a.need_mine > 0 ? needMore(a.need_mine, n.kind) : partnerNotReady(s.partner.name)));
+      return out;
+    }
+    out.push(h('h2', { 'data-key': 'new-heading' }, a.tested ? T.tested : T.guesses));
+    if (n.partial && n.state === 'ok') out.push(h('p', { class: 'note', role: 'status' }, T.someUnchecked));
+    if (!a.items.length) out.push(h('p', {}, T.noSuggestions));
+    else out.push(h('ul', { class: 'suggestions' }, ...a.items.map((x, i) => this.suggestion(x, i, n.kind))));
+    out.push(h('div', { class: 'test-mine' },
+      h('button', { type: 'button', class: 'button', 'data-key': 'test-mine', 'aria-disabled': n.test.state === 'loading' ? 'true' : null, onclick: () => void this.testMine() }, T.testMine),
+      n.test.state === 'loading' ? h('p', { class: 'muted', role: 'status' }, T.loading) : null,
+      n.test.state === 'error' ? h('p', { class: 'error', role: 'alert' }, T.listError) : null,
+      n.test.state === 'ok' && n.test.result ? h('div', { role: 'status', 'data-key': 'test-result' }, ...testText(n.test.result, n.kind).map((line) => h('p', {}, line))) : null));
+    return out;
+  }
+
+  private suggestion(x: NewItem, i: number, kind: Media): HTMLElement {
+    return h('li', { class: 'suggestion', 'data-row': keyOf(x) },
+      posterImage(x.poster, i >= 4),
+      h('div', { class: 'suggestion-text' },
+        h('div', { class: 'stub-title' }, h('span', { class: 'stub-name' }, x.name ?? 'A title whose name is not stored yet'), x.year ? h('span', { class: 'muted' }, ` ${x.year}`) : null,
+          x.want ? h('span', { class: 'sample-tag' }, T.wantToSee) : null),
+        h('ul', { class: 'reasons small' }, ...x.reasons.map((r) => h('li', {}, reasonText(r, kind))))));
+  }
+
+  /** Lists: Both liked, New for both and Your ratings. */
   private listTabs(): HTMLElement {
     const link = (r: Route, label: string) => h('a', { href: `#/${r}`, class: 'mode', 'aria-current': this.route === r ? 'page' : null }, label);
-    return h('div', { class: 'modes', role: 'group', 'aria-label': 'Lists' }, link('lists', 'Both liked'), link('ratings', 'Your ratings'));
+    return h('div', { class: 'modes', role: 'group', 'aria-label': 'Lists' }, link('lists', 'Both liked'), link('new', T.newForBoth), link('ratings', 'Your ratings'));
   }
 
   /** AC-37: "Keep to myself", with its two lines. */
@@ -1825,6 +2109,12 @@ function saveFile(win: Window, name: string, text: string): void {
   a.click();
   a.remove();
   win.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** A title from /api/details as save_titles takes it: the listing fields as `title`, and the details when given. */
+function saveItem(x: DetailItem | TitleItem): { media: Media; id: number; title: TitleItem; details?: DetailItem['details'] } {
+  const { details, ...title } = x as DetailItem;
+  return details ? { media: x.media, id: x.id, title, details } : { media: x.media, id: x.id, title };
 }
 
 /** A poster, or a title card where there is none. Each image has a width and a height; later ones load lazily. */

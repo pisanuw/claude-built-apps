@@ -8,8 +8,11 @@
  * - `GET /api/titles?kind=movie|tv&decade=1950..2020&page=N[&language=xx]`: 401 without a signed-in token, 400 for
  *   any other parameter or value, 403 to a non-member (the caller's own token asks `my_status`), else the mapped
  *   fields only. `language` is one of the grid's fixed list (AC-28).
- * - `GET /api/details?kind=movie|tv&ids=1,2,...` (at most 20 ids, AC-36): the same 401, 400 and 403, else the
- *   listing fields of those titles, mapped the same way, for a blanked title shown again.
+ * - `GET /api/titles?kind=movie|tv&list=top&page=1..25` (AC-52): the same, one page of TMDB's 500 most-voted titles of
+ *   the kind, which "New for both" stores as well known.
+ * - `GET /api/details?kind=movie|tv&ids=1,2,...` (at most 20 ids, AC-36, AC-52): the same 401, 400 and 403, else the
+ *   listing fields of those titles, mapped the same way, and their details (running time, directors or creators,
+ *   first 5 cast, recommendations).
  * - `POST /api/search` with the body `{"kind":"movie"|"tv","names":[...]}` (1 to 20 names of 1 to 300 characters,
  *   AC-51): the same 401, 400 and 403, else `{"results":[[...],...]}`, at most 5 mapped results for each name, in the
  *   order of the names. Names come in the body only, never in the address, and no name is logged (AC-45): an
@@ -17,9 +20,9 @@
  *
  * Nothing here logs, and no answer carries the token or TMDB's reply.
  */
-import { checkToken, DECADES, details, discover, MAX_PAGE, search, TmdbError, type TmdbState } from './tmdb';
+import { checkToken, DECADES, details, discover, MAX_PAGE, search, TmdbError, topList, type TmdbState } from './tmdb';
 import { cleanText } from './tmdb';
-import { isGridLanguage, MAX_DETAIL_IDS, MAX_INT, MAX_NAME, MAX_SEARCH_NAMES, type Media } from '../core/title';
+import { isGridLanguage, MAX_DETAIL_IDS, MAX_INT, MAX_NAME, MAX_SEARCH_NAMES, TOP_PAGES, type Media } from '../core/title';
 
 export interface ApiRequest {
   readonly method: string;
@@ -123,8 +126,17 @@ function paramsOf(query: string, required: string[], optional: string[] = []): U
   return q;
 }
 
-/** The parameters of `/api/titles`: kind, decade and page, each once, and an optional language; or null. */
-export function titleParams(query: string): { kind: Media; decade: number; page: number; language: string | null } | null {
+/** The parameters of `/api/titles`: kind, decade and page, each once, and an optional language; or kind, `list=top`
+ * and a page from 1 to 25, TMDB's most-voted titles of the kind (AC-52); or null. */
+export function titleParams(query: string): { kind: Media; decade: number; page: number; language: string | null } | { kind: Media; top: true; page: number } | null {
+  const top = paramsOf(query, ['kind', 'list', 'page']);
+  if (top) {
+    const kind = top.get('kind');
+    const page = top.get('page');
+    if ((kind !== 'movie' && kind !== 'tv') || top.get('list') !== 'top') return null;
+    if (page === null || !/^[1-9]\d?$/.test(page) || Number(page) > TOP_PAGES) return null;
+    return { kind, top: true, page: Number(page) };
+  }
   const q = paramsOf(query, ['kind', 'decade', 'page'], ['language']);
   if (!q) return null;
   const kind = q.get('kind');
@@ -225,7 +237,9 @@ export async function handle(req: ApiRequest, given: ApiDeps): Promise<ApiRespon
     if (who === 'unavailable') return json(503, { error: 'unavailable' });
     try {
       const body = listing
-        ? await discover(listing.kind, listing.decade, listing.page, deps.token(), deps.tmdbFetch, listing.language)
+        ? 'top' in listing
+          ? await topList(listing.kind, listing.page, deps.token(), deps.tmdbFetch)
+          : await discover(listing.kind, listing.decade, listing.page, deps.token(), deps.tmdbFetch, listing.language)
         : { items: await details(byId!.kind, byId!.ids, deps.token(), deps.tmdbFetch) };
       // The browser may keep the answer a day at most, and no shared cache at all (SPEC.md section 6, TMDB's terms).
       return json(200, body, 'GET', { 'cache-control': 'private, max-age=86400' });
