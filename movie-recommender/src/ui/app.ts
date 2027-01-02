@@ -16,11 +16,15 @@ import { h, type Child } from './dom';
 import { aboutPage } from './about';
 import { BackendError, type Backend, type Card, type Mark, type Partner, type Status, type TitlePage } from '../app/backend';
 import { codeFromHash, forgetCode, freshHeld, inviteLink, keepCode, keptCode, normalizeCode, type HeldCode, type KeyStore } from '../core/invite';
-import { acceptText, APP_NAME, PROMISE, RATINGS, ratingLabel, SKIP_LABEL, T } from '../core/words';
-import type { Media, TitleItem } from '../core/title';
+import { acceptText, APP_NAME, KEYS, keepText, PROMISE, RATINGS, ratingLabel, shareText, SKIP_LABEL, T } from '../core/words';
+import { DECADES, DEFAULT_DECADE, GRID_LANGUAGES, isGridLanguage, MAX_DETAIL_IDS, type Decade, type Media, type TitleItem } from '../core/title';
 
-export type Route = 'home' | 'rate' | 'card' | 'lists' | 'pair' | 'about';
-const ROUTES: Route[] = ['rate', 'card', 'lists', 'pair', 'about'];
+export type Route = 'home' | 'rate' | 'card' | 'lists' | 'ratings' | 'pair' | 'about';
+const ROUTES: Route[] = ['rate', 'card', 'lists', 'ratings', 'pair', 'about'];
+/** Where this browser keeps the decades picked (AC-27). */
+export const DECADES_KEY = 'movie-recommender.decades';
+/** The most of the other's rated titles one grid screen mixes in, with sharing on for both (AC-33). */
+export const MIX_MAX = 6;
 export const POSTER_BASE = 'https://image.tmdb.org/t/p/w342';
 /** Titles per grid screen (AC-9). */
 export const GRID_SIZE = 20;
@@ -57,15 +61,40 @@ export interface AppDeps {
   mountSignIn?: (slot: HTMLElement) => void;
   /** Copies text (the invitation link); default the clipboard. */
   copy?: (text: string) => Promise<void>;
+  /** Saves a file (AC-35, "Download my data"); default a download link the page clicks. */
+  download?: (name: string, text: string) => void;
+}
+
+/** A poster on the grid: from TMDB's list (with its title item, saved with the mark) or the other's (stored already). */
+interface GridItem {
+  media: Media;
+  id: number;
+  name: string;
+  year: number | null;
+  poster: string | null;
+  title: TitleItem | null;
+}
+
+/** Where one list (a decade, in one language or any) has got to in this page load. */
+interface GridSource {
+  /** Unmarked titles read but not yet shown. */
+  buffer: GridItem[];
+  nextPage: number;
+  exhausted: boolean;
 }
 
 interface GridState {
-  items: TitleItem[];
+  items: GridItem[];
   taps: Set<string>;
-  /** Unmarked titles read but not yet shown. */
-  buffer: TitleItem[];
+  /** Every key read in this page load, of every list: a title is asked about and shown once. */
   shown: Set<string>;
-  nextPage: number;
+  sources: Record<string, GridSource>;
+  /** Which of the decades picked the next screen comes from (AC-27: each screen from one of them, in turn). */
+  turn: number;
+  /** The decade the screen shown came from, and the key of its list. */
+  decade: number;
+  source: string;
+  /** Every list picked has ended. */
   exhausted: boolean;
   /** 'down': TMDB's list could not be read; 'error': the database refused or could not be reached. */
   state: 'idle' | 'loading' | 'ok' | 'down' | 'error';
@@ -82,6 +111,8 @@ interface CardState {
   undo: Card[];
   /** Bumped by every press and Undo: a queue read begun before it is dropped. */
   version: number;
+  /** The queue's titles the person keeps to themselves (AC-37), from my_marks. */
+  kept: Set<string>;
 }
 
 interface LikedItem extends Card {
@@ -97,6 +128,31 @@ interface LikedState {
   busy: boolean;
   /** The partner the items were computed with, as both_liked's own answer names them (R1.2-1). */
   partner: Partner | null;
+  /** AC-30: "Both liked" gets the same language filter as "Your ratings". */
+  language: string | null;
+  /** Status re-reads since the list last agreed with the status (R1.3-1: at most one, then an error). */
+  rereads: number;
+}
+
+/** "Your ratings" (AC-30). */
+interface RatingItem extends Card {
+  rating: number | null;
+  skipped: boolean;
+  private: boolean;
+}
+interface RatingsState {
+  media: Media | null;
+  /** null any, 1 to 4, or 0 (not rated yet). */
+  rating: number | null;
+  language: string | null;
+  items: RatingItem[];
+  more: boolean;
+  state: 'idle' | 'loading' | 'ok' | 'error';
+  busy: boolean;
+  message: string;
+}
+function freshRatings(over: Partial<RatingsState> = {}): RatingsState {
+  return { media: null, rating: null, language: null, items: [], more: false, state: 'idle', busy: false, message: '', ...over };
 }
 
 const keyOf = (t: { media: Media; id: number }) => `${t.media}:${t.id}`;
@@ -105,13 +161,29 @@ const samePartner = (a: Partner | null | undefined, b: Partner | null | undefine
 const kindWord = (k: Media) => (k === 'movie' ? 'Films' : 'Series');
 
 function freshGrid(): GridState {
-  return { items: [], taps: new Set(), buffer: [], shown: new Set(), nextPage: 1, exhausted: false, state: 'idle', busy: false, message: '' };
+  return { items: [], taps: new Set(), shown: new Set(), sources: {}, turn: 0, decade: DEFAULT_DECADE, source: '', exhausted: false, state: 'idle', busy: false, message: '' };
 }
-function freshLiked(filter: Media | null = null): LikedState {
-  return { filter, items: [], more: false, state: 'idle', busy: false, partner: null };
+const gridItem = (t: TitleItem): GridItem => ({ media: t.media, id: t.id, name: t.name, year: t.year, poster: t.poster, title: t });
+const sourceKey = (decade: number, language: string | null) => `${decade}|${language ?? ''}`;
+
+/** The decades kept in this browser, or the default (AC-27). */
+export function keptDecades(store: KeyStore | null): Decade[] {
+  try {
+    const raw = JSON.parse(store?.getItem(DECADES_KEY) ?? 'null') as unknown;
+    if (Array.isArray(raw)) {
+      const got = DECADES.filter((d) => raw.includes(d));
+      if (got.length) return got;
+    }
+  } catch {
+    // unreadable: the default
+  }
+  return [DEFAULT_DECADE];
+}
+function freshLiked(filter: Media | null = null, language: string | null = null): LikedState {
+  return { filter, items: [], more: false, state: 'idle', busy: false, partner: null, language, rereads: 0 };
 }
 function freshCard(): CardState {
-  return { queue: [], waiting: 0, state: 'idle', busy: false, message: '', undo: [], version: 0 };
+  return { queue: [], waiting: 0, state: 'idle', busy: false, message: '', undo: [], version: 0, kept: new Set() };
 }
 
 export class App {
@@ -130,6 +202,15 @@ export class App {
   private grid: Record<Media, GridState> = { movie: freshGrid(), tv: freshGrid() };
   private card: Record<Media, CardState> = { movie: freshCard(), tv: freshCard() };
   private liked: LikedState = freshLiked();
+  private ratings: RatingsState = freshRatings();
+  /** The decades picked (AC-27), kept in this browser; the language filter (AC-28), for this page only. */
+  decades: Decade[];
+  language: string | null = null;
+  /** "Delete my data" (AC-16): the confirmation asked, the word typed, and the call's state. */
+  private data = { confirm: false, typed: '', busy: false, message: '' };
+  private shareBusy = false;
+  /** Keys whose stale listing this page load has already asked /api/details for (AC-36). */
+  private refreshed = new Set<string>();
   private invite: { code: string | null; state: 'idle' | 'loading' | 'ok' | 'invalid' | 'error'; name: string; busy: boolean; message: string } = { code: null, state: 'idle', name: '', busy: false, message: '' };
   private made: { code: string; link: string; copied: boolean } | null = null;
   /** The invitation code, only while the browser could not store it (R1.1-5, R1.2-2); the hour applies to it too. */
@@ -141,6 +222,7 @@ export class App {
 
   constructor(deps: AppDeps) {
     this.d = deps;
+    this.decades = keptDecades(deps.storage);
     const root = deps.root;
     root.replaceChildren();
     const slot = h('div', { class: 'signin-slot', role: 'region', 'aria-label': 'Account' });
@@ -159,6 +241,7 @@ export class App {
   /** Starts: reads the invitation in the address, the route, and the sign-in. */
   start(): void {
     const w = this.d.win;
+    this.decades = keptDecades(this.d.storage);
     this.takeInviteFromHash();
     this.route = this.routeFromHash(w.location.hash);
     const onHash = () => this.onHash();
@@ -166,13 +249,16 @@ export class App {
     const onVisible = () => {
       if (w.document.visibilityState === 'visible') this.onFocus();
     };
+    const onKey = (e: KeyboardEvent) => this.onKey(e);
     w.addEventListener('hashchange', onHash);
     w.addEventListener('focus', onFocus);
     w.document.addEventListener('visibilitychange', onVisible);
+    w.document.addEventListener('keydown', onKey);
     this.stops.push(() => {
       w.removeEventListener('hashchange', onHash);
       w.removeEventListener('focus', onFocus);
       w.document.removeEventListener('visibilitychange', onVisible);
+      w.document.removeEventListener('keydown', onKey);
     });
     this.render();
     if (!this.d.auth) {
@@ -204,14 +290,13 @@ export class App {
     const before = this.person;
     if (before !== undefined && (before?.id ?? null) === (p?.id ?? null)) return;
     this.authFailed = false;
-    // A code held in memory (storage blocked) stays across the first sign-in answer and a sign-in from nobody, for its
-    // hour; a sign-out or another person drops it (R1.1-5). With storage working, only the stored code counts (R1.2-2).
-    if (before) this.held = null;
+    // The invitation code, stored or held in memory, stays across the first sign-in answer and a sign-in from nobody
+    // (for its hour, R1.1-5, R1.2-2). A sign-out, or another person's session taking this one's place without one,
+    // drops it in both storage modes (R1.3-3): the next person is never offered the last one's invitation.
+    if (before) this.forget();
     this.reset();
     this.person = p;
     if (!p) {
-      // a sign-out (not the first answer of a page that was never signed in) clears the invitation code held
-      if (before) this.forget();
       this.invite = { code: this.codeNow(), state: 'idle', name: '', busy: false, message: '' };
       this.render();
       return;
@@ -247,6 +332,10 @@ export class App {
     this.grid = { movie: freshGrid(), tv: freshGrid() };
     this.card = { movie: freshCard(), tv: freshCard() };
     this.liked = freshLiked();
+    this.ratings = freshRatings();
+    this.data = { confirm: false, typed: '', busy: false, message: '' };
+    this.shareBusy = false;
+    this.refreshed = new Set();
     this.invite = { code: null, state: 'idle', name: '', busy: false, message: '' };
     this.made = null;
     this.pair = { busy: false, message: '', confirm: null };
@@ -281,16 +370,17 @@ export class App {
     }
   }
 
-  private async loadStatus(quiet = false): Promise<void> {
+  /** Reads the status; true when it was read (a quiet read that fails draws nothing and says false). */
+  private async loadStatus(quiet = false): Promise<boolean> {
     const t = this.ticket();
-    if (!t || !this.d.backend) return;
+    if (!t || !this.d.backend) return false;
     if (!quiet) {
       this.statusState = 'loading';
       this.render();
     }
     try {
       const r = await this.d.backend.rpc<Status>('my_status');
-      if (!this.still(t)) return;
+      if (!this.still(t)) return false;
       if (!r.ok || r.me !== t.me) throw new BackendError('server');
       const first = !this.status;
       const old = this.status;
@@ -306,12 +396,14 @@ export class App {
       if (!r.member && this.invite.code && this.invite.state === 'idle') void this.previewInvite();
       this.render();
       this.loadRoute();
+      return true;
     } catch {
-      if (!this.still(t)) return;
+      if (!this.still(t)) return false;
       if (!quiet) {
         this.statusState = 'error';
         this.render();
       }
+      return false;
     }
   }
 
@@ -366,6 +458,7 @@ export class App {
     if (!this.status.member) return;
     if (this.route === 'card') void this.loadCard(this.kind);
     if (this.route === 'lists') void this.loadLiked(false);
+    if (this.route === 'ratings') void this.loadRatings(false);
   }
 
   /** Loads what the route shows, when it has not been loaded yet; Both liked is read again every time (R1.1-1). */
@@ -374,6 +467,7 @@ export class App {
     if (this.route === 'rate' && this.grid[this.kind].state === 'idle') void this.loadGrid(this.kind);
     if ((this.route === 'card' || this.route === 'rate') && this.card[this.kind].state === 'idle') void this.loadCard(this.kind);
     if (this.route === 'lists') void this.loadLiked(false);
+    if (this.route === 'ratings' && this.ratings.state === 'idle') void this.loadRatings(false);
   }
 
   // ---- invitations -------------------------------------------------------------------------------------------------
@@ -517,39 +611,82 @@ export class App {
     g.state = 'loading';
     g.message = '';
     this.render();
+    const language = this.language;
+    const decades = this.decades;
     // worked on copies and kept only when the screen has loaded: a failed load skips nothing (R1.1-4)
-    const got: TitleItem[] = g.buffer.slice(0, GRID_SIZE);
-    const buffer = g.buffer.slice(GRID_SIZE);
     const shown = new Set(g.shown);
-    let nextPage = g.nextPage;
-    let exhausted = g.exhausted;
-    let step: 'titles' | 'marks' = 'titles';
+    const sources: Record<string, GridSource> = {};
+    const sourceOf = (d: number): GridSource => {
+      const k = sourceKey(d, language);
+      const was = g.sources[k];
+      return (sources[k] ??= was ? { buffer: [...was.buffer], nextPage: was.nextPage, exhausted: was.exhausted } : { buffer: [], nextPage: 1, exhausted: false });
+    };
+    let step: 'titles' | 'marks' = 'marks';
     try {
-      let tries = 0;
-      while (got.length < GRID_SIZE && !exhausted && tries < (got.length ? GRID_PAGE_TRIES : GRID_RUN_PAGES)) {
-        tries += 1;
-        step = 'titles';
-        const page: TitlePage = await this.d.backend.titles(kind, nextPage);
-        if (!this.still(t)) return;
-        nextPage += 1;
-        if (!page.more) exhausted = true;
-        // a title listed twice (on one page, or on two as the list moves) is asked about and shown once
-        const fresh: TitleItem[] = [];
-        for (const x of page.items) {
-          if (x.media !== kind || shown.has(keyOf(x))) continue;
-          shown.add(keyOf(x));
-          fresh.push(x);
+      let got: GridItem[] = [];
+      let mixed: GridItem[] = [];
+      let turn = g.turn;
+      let decade = decades[turn % decades.length];
+      let ended = true;
+      // each screen from the next decade in turn; a decade whose list has ended gives its turn to the next
+      for (let tried = 0; tried < decades.length; tried++) {
+        decade = decades[(g.turn + tried) % decades.length];
+        turn = (g.turn + tried) % decades.length;
+        const src = sourceOf(decade);
+        if (src.exhausted && !src.buffer.length) continue;
+        ended = false;
+        // AC-33: with title sharing on for both, up to 6 of the other's rated titles of this kind and decade
+        mixed = [];
+        if (this.status?.share.titles_on) {
+          step = 'marks';
+          const r = await this.d.backend.rpc<{ me: string; items: Card[] }>('other_rated', { p_media: kind, p_from_year: decade, p_to_year: decade + 9, p_language: language });
+          if (!this.still(t)) return;
+          if (!r.ok || r.me !== t.me) throw new BackendError('server');
+          for (const c of r.items.slice(0, MIX_MAX)) {
+            if (shown.has(keyOf(c)) || !c.name) continue;
+            shown.add(keyOf(c));
+            mixed.push({ media: c.media, id: c.id, name: c.name, year: c.year, poster: c.poster, title: null });
+          }
         }
-        step = 'marks';
-        const marked = await this.marked(fresh, t);
-        if (!this.still(t)) return;
-        for (const x of fresh) {
-          if (marked.has(keyOf(x))) continue;
-          if (got.length < GRID_SIZE) got.push(x);
-          else buffer.push(x);
+        const want = GRID_SIZE - mixed.length;
+        got = src.buffer.splice(0, want);
+        let tries = 0;
+        while (got.length < want && !src.exhausted && tries < (got.length ? GRID_PAGE_TRIES : GRID_RUN_PAGES)) {
+          tries += 1;
+          step = 'titles';
+          const page: TitlePage = await this.d.backend.titles(kind, src.nextPage, decade, language);
+          if (!this.still(t)) return;
+          src.nextPage += 1;
+          if (!page.more) src.exhausted = true;
+          // a title listed twice (on one page, or on two as the list moves) is asked about and shown once
+          const fresh: TitleItem[] = [];
+          for (const x of page.items) {
+            if (x.media !== kind || shown.has(keyOf(x))) continue;
+            shown.add(keyOf(x));
+            fresh.push(x);
+          }
+          step = 'marks';
+          const marked = await this.marked(fresh, t);
+          if (!this.still(t)) return;
+          for (const x of fresh) {
+            if (marked.has(keyOf(x))) continue;
+            if (got.length < want) got.push(gridItem(x));
+            else src.buffer.push(gridItem(x));
+          }
         }
+        // this decade's list ended with nothing new: the next decade takes the turn, in the same load
+        if (!got.length && !mixed.length && src.exhausted) {
+          ended = true;
+          continue;
+        }
+        break;
       }
-      Object.assign(g, { items: got, buffer, shown, nextPage, exhausted, taps: new Set(), state: 'ok' });
+      // the other's titles among the rest, not labelled (AC-33): one after every few of the list's
+      const items = [...got];
+      mixed.forEach((m, i) => items.splice(Math.min(items.length, 1 + i * 3), 0, m));
+      const moved = items.length > 0;
+      for (const [k, v] of Object.entries(sources)) g.sources[k] = v;
+      Object.assign(g, { items, shown, taps: new Set(), state: 'ok', decade, source: sourceKey(decade, language), exhausted: ended && !moved, turn: moved ? (turn + 1) % decades.length : turn });
     } catch {
       if (!this.still(t)) return;
       g.state = step === 'titles' ? 'down' : 'error';
@@ -558,7 +695,7 @@ export class App {
   }
 
   /** The keys among `items` the person already has a mark on (my_marks, 200 keys a call). */
-  private async marked(items: TitleItem[], t: { me: string; gen: number }): Promise<Set<string>> {
+  private async marked(items: { media: Media; id: number }[], t: { me: string; gen: number }): Promise<Set<string>> {
     const out = new Set<string>();
     for (let i = 0; i < items.length; i += 200) {
       const keys = items.slice(i, i + 200).map((x) => ({ media: x.media, id: x.id }));
@@ -569,7 +706,7 @@ export class App {
     return out;
   }
 
-  private toggle(kind: Media, item: TitleItem): void {
+  private toggle(kind: Media, item: GridItem): void {
     const g = this.grid[kind];
     if (g.busy) return;
     const k = keyOf(item);
@@ -589,7 +726,7 @@ export class App {
     g.busy = true;
     g.message = '';
     this.render();
-    const items = g.items.map((x) => ({ media: x.media, id: x.id, seen: g.taps.has(keyOf(x)), title: x }));
+    const items = g.items.map((x) => ({ media: x.media, id: x.id, seen: g.taps.has(keyOf(x)), title: x.title }));
     try {
       const r = await this.d.backend.rpc('tap_marks', { p_me: t.me, p_items: items });
       if (!this.still(t)) return;
@@ -630,6 +767,8 @@ export class App {
       c.queue = r.items;
       c.waiting = r.waiting;
       c.state = 'ok';
+      void this.loadKept(kind, t);
+      void this.refreshStale(kind, c.queue);
     } catch {
       if (!this.still(t) || c.version !== version) return;
       if (c.state !== 'ok') c.state = 'error';
@@ -710,15 +849,20 @@ export class App {
     if (!more && l.state !== 'ok') l.state = 'loading';
     this.render();
     try {
-      const r = await this.d.backend.rpc<{ me: string; items: LikedItem[]; more: boolean; partner: Partner | null }>('both_liked', { p_media: filter, p_offset: more ? l.items.length : 0, p_limit: 60, p_language: null });
+      const r = await this.d.backend.rpc<{ me: string; items: LikedItem[]; more: boolean; partner: Partner | null }>('both_liked', { p_media: filter, p_offset: more ? l.items.length : 0, p_limit: 60, p_language: l.language });
       if (!this.still(t) || this.liked !== l || l.filter !== filter) return;
       if (!r.ok || r.me !== t.me) throw new BackendError('server');
       // a page of "Show more" computed with another partner than the first page is not added to it: the list starts
       // again, after the status is read again
       if (more && !samePartner(l.partner, r.partner)) {
-        this.liked = freshLiked(filter);
+        const fresh = (this.liked = freshLiked(filter, l.language));
+        fresh.state = 'loading';
         this.render();
-        void this.loadStatus(true);
+        // R1.3-1: the status read that would read the list again failed: say so, with "Try again"
+        if (!(await this.loadStatus(true)) && this.liked === fresh && (fresh.state as LikedState['state']) !== 'ok') {
+          fresh.state = 'error';
+          this.render();
+        }
         return;
       }
       l.items = more ? [...l.items, ...r.items] : r.items;
@@ -730,15 +874,325 @@ export class App {
       l.state = 'error';
     }
     l.busy = false;
+    if (l.state === 'ok' && samePartner(l.partner, this.status?.partner)) {
+      l.rereads = 0;
+      void this.refreshStale(null, l.items);
+    }
     this.render();
-    // the list and the status name different partners: one of them is older; read the status again, which reads the
-    // list again after it (loadRoute), until both agree; meanwhile the list is not drawn
-    if (l.state === 'ok' && !samePartner(l.partner, this.status?.partner)) void this.loadStatus(true);
+    // the list and the status name different partners: one of them is older. Read the status again once, which reads
+    // the list again after it (loadRoute); meanwhile the list is not drawn. If they still differ, or the status cannot
+    // be read, the list says so with "Try again" (R1.3-1): the reads never go on without end.
+    if (l.state === 'ok' && !samePartner(l.partner, this.status?.partner)) {
+      if (l.rereads >= 1) {
+        l.state = 'error';
+        this.render();
+        return;
+      }
+      l.rereads += 1;
+      if (!(await this.loadStatus(true)) && this.liked === l && l.state === 'ok' && !samePartner(l.partner, this.status?.partner)) {
+        l.state = 'error';
+        this.render();
+      }
+    }
+  }
+
+  /** "Try again" on Both liked: the status first, then the list (R1.3-1). */
+  private async retryLiked(): Promise<void> {
+    const fresh = (this.liked = freshLiked(this.liked.filter, this.liked.language));
+    fresh.state = 'loading';
+    this.render();
+    if (!(await this.loadStatus(true))) {
+      if (this.liked === fresh) {
+        fresh.state = 'error';
+        this.render();
+      }
+      return;
+    }
+    if (this.liked === fresh && fresh.state === 'loading' && this.route === 'lists' && !fresh.busy) void this.loadLiked(false);
   }
 
   private setFilter(f: Media | null): void {
-    this.liked = freshLiked(f);
+    this.liked = freshLiked(f, this.liked.language);
     void this.loadLiked(false);
+  }
+
+  private setLikedLanguage(language: string | null): void {
+    this.liked = freshLiked(this.liked.filter, language);
+    void this.loadLiked(false);
+  }
+
+  // ---- milestone 2: keys, "Keep to myself", Your ratings, sharing, my data, decades, stale titles ----------------
+
+  /** AC-31: on the rating card, 4, 3, 2, 1, 0 and U press Loved, Liked, It was OK, Didn't like, Can't remember, Undo. */
+  private onKey(e: KeyboardEvent): void {
+    if (this.route !== 'card' || !this.status?.member || e.ctrlKey || e.metaKey || e.altKey) return;
+    const target = e.target as HTMLElement | null;
+    if (target && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) return;
+    const rating = ({ '4': 4, '3': 3, '2': 2, '1': 1 } as Record<string, 1 | 2 | 3 | 4>)[e.key];
+    if (rating) void this.press(this.kind, rating);
+    else if (e.key === '0') void this.press(this.kind, null);
+    else if (e.key === 'u' || e.key === 'U') void this.undo(this.kind);
+    else return;
+    e.preventDefault();
+  }
+
+  /** Which of the card's titles the person keeps to themselves (AC-37). */
+  private async loadKept(kind: Media, t: { me: string; gen: number }): Promise<void> {
+    const c = this.card[kind];
+    const keys = c.queue.map((x) => ({ media: x.media, id: x.id }));
+    if (!keys.length || !this.d.backend) return;
+    try {
+      const r = await this.d.backend.rpc<{ me: string; marks: Mark[] }>('my_marks', { p_keys: keys });
+      if (!this.still(t) || !r.ok || r.me !== t.me) return;
+      for (const m of r.marks) if (m.private) c.kept.add(keyOf(m));
+      this.render();
+    } catch {
+      // the control shows "Keep to myself" until it is known; pressing it still sets it
+    }
+  }
+
+  /** "Keep to myself" on one of the person's own titles (AC-37), from the card or from Your ratings. */
+  private async setKept(item: { media: Media; id: number }, on: boolean, then: (ok: boolean) => void): Promise<void> {
+    const t = this.ticket();
+    if (!t || !this.d.backend) return;
+    try {
+      const r = await this.d.backend.rpc('set_private', { p_me: t.me, p_media: item.media, p_id: item.id, p_private: on });
+      if (!this.still(t)) return;
+      if (!r.ok && r.error === 'session_changed') void this.resync();
+      then(r.ok);
+    } catch {
+      if (this.still(t)) then(false);
+    }
+    this.render();
+  }
+
+  private keepOnCard(kind: Media, item: Card, on: boolean): void {
+    const c = this.card[kind];
+    c.message = '';
+    void this.setKept(item, on, (ok) => {
+      if (ok) {
+        if (on) c.kept.add(keyOf(item));
+        else c.kept.delete(keyOf(item));
+      } else c.message = T.notSaved;
+    });
+  }
+
+  private async loadRatings(more: boolean): Promise<void> {
+    const t = this.ticket();
+    const l = this.ratings;
+    if (!t || !this.d.backend || l.busy) return;
+    l.busy = true;
+    if (!more && l.state !== 'ok') l.state = 'loading';
+    this.render();
+    try {
+      const r = await this.d.backend.rpc<{ me: string; items: RatingItem[]; more: boolean }>('my_ratings', { p_media: l.media, p_rating: l.rating, p_language: l.language, p_offset: more ? l.items.length : 0, p_limit: 60 });
+      if (!this.still(t) || this.ratings !== l) return;
+      if (!r.ok || r.me !== t.me) throw new BackendError('server');
+      l.items = more ? [...l.items, ...r.items] : r.items;
+      l.more = r.more;
+      l.state = 'ok';
+      void this.refreshStale(null, l.items);
+    } catch {
+      if (!this.still(t) || this.ratings !== l) return;
+      l.state = 'error';
+    }
+    l.busy = false;
+    this.render();
+  }
+
+  private setRatingsFilter(over: Partial<RatingsState>): void {
+    const l = this.ratings;
+    this.ratings = freshRatings({ media: l.media, rating: l.rating, language: l.language, ...over });
+    void this.loadRatings(false);
+  }
+
+  /** A rating changed from Your ratings: set_marks, as the card does (rating null with skipped for "Can't remember"). */
+  private async rateFromList(item: RatingItem, rating: 1 | 2 | 3 | 4 | null): Promise<void> {
+    const t = this.ticket();
+    const l = this.ratings;
+    if (!t || !this.d.backend || l.busy) return;
+    l.message = '';
+    try {
+      const r = await this.d.backend.rpc('set_marks', { p_me: t.me, p_items: [{ media: item.media, id: item.id, seen: true, rating, skipped: rating === null, title: null }] });
+      if (!this.still(t)) return;
+      if (r.ok) {
+        item.rating = rating;
+        item.skipped = rating === null;
+      } else if (r.error === 'session_changed') {
+        l.message = T.sessionChanged;
+        void this.resync();
+      } else l.message = T.notSaved;
+    } catch {
+      if (this.still(t)) l.message = T.notSaved;
+    }
+    this.render();
+  }
+
+  private async removeFromList(item: RatingItem): Promise<void> {
+    const t = this.ticket();
+    const l = this.ratings;
+    if (!t || !this.d.backend) return;
+    l.message = '';
+    try {
+      const r = await this.d.backend.rpc('unset_marks', { p_me: t.me, p_keys: [{ media: item.media, id: item.id }] });
+      if (!this.still(t)) return;
+      if (r.ok) l.items = l.items.filter((x) => keyOf(x) !== keyOf(item));
+      else if (r.error === 'session_changed') {
+        l.message = T.sessionChanged;
+        void this.resync();
+      } else l.message = T.notSaved;
+    } catch {
+      if (this.still(t)) l.message = T.notSaved;
+    }
+    this.render();
+  }
+
+  /** AC-32: the person's own "Put each other's titles first" switch. */
+  private async setSharing(on: boolean): Promise<void> {
+    const t = this.ticket();
+    if (!t || !this.d.backend || this.shareBusy || !this.status) return;
+    this.shareBusy = true;
+    this.pair.message = '';
+    this.render();
+    try {
+      const r = await this.d.backend.rpc<{ share: Status['share'] }>('set_sharing', { p_me: t.me, p_titles: on, p_loved: null });
+      if (!this.still(t)) return;
+      if (r.ok && this.status) {
+        this.status.share = r.share;
+        // the grid mixes the other's titles only while both have it on: the next screen follows the switch
+        for (const k of ['movie', 'tv'] as Media[]) if (!this.grid[k].items.length) this.grid[k].state = 'idle';
+      } else if (!r.ok && r.error === 'session_changed') {
+        this.pair.message = T.sessionChanged;
+        void this.resync();
+      } else this.pair.message = T.pairError;
+    } catch {
+      if (this.still(t)) this.pair.message = T.pairError;
+    }
+    this.shareBusy = false;
+    this.render();
+  }
+
+  /** AC-35: "Download my data": the export as a JSON file. */
+  private async downloadMyData(): Promise<void> {
+    const t = this.ticket();
+    if (!t || !this.d.backend) return;
+    this.data.message = '';
+    try {
+      const r = await this.d.backend.rpc<Record<string, unknown> & { me: string }>('export_my_data');
+      if (!this.still(t)) return;
+      if (!r.ok || r.me !== t.me) throw new BackendError('server');
+      const { ok: _ok, ...file } = r;
+      const text = JSON.stringify(file, null, 2);
+      (this.d.download ?? ((name: string, body: string) => saveFile(this.d.win, name, body)))('movie-recommender-my-data.json', text);
+    } catch {
+      if (this.still(t)) this.data.message = T.downloadError;
+    }
+    this.render();
+  }
+
+  /** AC-16: "Delete my data", after the word DELETE. */
+  private async deleteMyData(): Promise<void> {
+    const t = this.ticket();
+    const dt = this.data;
+    if (!t || !this.d.backend || dt.busy) return;
+    if (dt.typed.trim() !== 'DELETE') {
+      dt.message = T.typeDelete;
+      this.render();
+      return;
+    }
+    dt.busy = true;
+    dt.message = '';
+    this.render();
+    try {
+      const r = await this.d.backend.rpc('delete_my_data', { p_me: t.me, p_confirm: 'DELETE' });
+      if (!this.still(t)) return;
+      dt.busy = false;
+      if (r.ok) {
+        this.data = { confirm: false, typed: '', busy: false, message: T.dataDeleted };
+        this.clearShared();
+        this.grid = { movie: freshGrid(), tv: freshGrid() };
+        this.card = { movie: freshCard(), tv: freshCard() };
+        this.ratings = freshRatings();
+        this.status = null;
+        this.route = 'home';
+        await this.loadStatus();
+        return;
+      }
+      if (r.error === 'session_changed') {
+        dt.message = T.sessionChanged;
+        void this.resync();
+      } else dt.message = T.pairError;
+    } catch {
+      if (!this.still(t)) return;
+      dt.busy = false;
+      dt.message = T.pairError;
+    }
+    this.render();
+  }
+
+  /** AC-27: a decade on or off (at least one stays on); remembered in this browser. */
+  private toggleDecade(d: Decade): void {
+    const on = this.decades.includes(d);
+    if (on && this.decades.length === 1) return;
+    this.decades = DECADES.filter((x) => (x === d ? !on : this.decades.includes(x)));
+    try {
+      this.d.storage?.setItem(DECADES_KEY, JSON.stringify(this.decades));
+    } catch {
+      // kept for this page only
+    }
+    this.newScreens();
+  }
+
+  /** AC-28: the grid's language filter. */
+  private setLanguage(language: string | null): void {
+    this.language = language && isGridLanguage(language) ? language : null;
+    this.newScreens();
+  }
+
+  /**
+   * The grid's screens start again (after a change of decades or language). The screen shown goes back to the front
+   * of its list, so none of its titles is skipped; the other's mixed-in titles may be mixed in again.
+   */
+  private newScreens(): void {
+    for (const k of ['movie', 'tv'] as Media[]) {
+      const g = this.grid[k];
+      if (g.state === 'loading') continue;
+      const src = g.sources[g.source];
+      if (src) src.buffer.unshift(...g.items.filter((x) => x.title));
+      for (const x of g.items) if (!x.title) g.shown.delete(keyOf(x));
+      Object.assign(g, { items: [], taps: new Set(), state: 'idle', message: '', turn: 0, exhausted: false });
+    }
+    this.render();
+    this.loadRoute();
+  }
+
+  /**
+   * AC-36: a title whose listing fields were blanked (or are old) is fetched again when a page shows it: at most 20
+   * ids of a kind per /api/details call, then save_titles, then the cards shown are filled in. Each key at most once
+   * per page load; a failure leaves the card as it is (the name stays "not stored yet").
+   */
+  private async refreshStale(only: Media | null, cards: Card[]): Promise<void> {
+    const t = this.ticket();
+    if (!t || !this.d.backend) return;
+    for (const kind of (only ? [only] : ['movie', 'tv']) as Media[]) {
+      const ids = cards.filter((c) => c.media === kind && c.stale && !this.refreshed.has(keyOf(c))).map((c) => c.id).slice(0, MAX_DETAIL_IDS);
+      if (!ids.length) continue;
+      for (const id of ids) this.refreshed.add(`${kind}:${id}`);
+      try {
+        const got = await this.d.backend.details(kind, ids);
+        if (!this.still(t) || !got.length) continue;
+        const r = await this.d.backend.rpc('save_titles', { p_me: t.me, p_items: got.map((x) => ({ media: x.media, id: x.id, title: x })) });
+        if (!this.still(t) || !r.ok) continue;
+        const byKey = new Map(got.map((x) => [keyOf(x), x]));
+        for (const c of cards) {
+          const x = byKey.get(keyOf(c));
+          if (x) Object.assign(c, { name: x.name, year: x.year, poster: x.poster, language: x.language, stale: false });
+        }
+        this.render();
+      } catch {
+        // film information not available: the stored card stays
+      }
+    }
   }
 
   // ---- drawing ----------------------------------------------------------------------------------------------------------
@@ -756,7 +1210,7 @@ export class App {
   private navItems(): Node[] {
     if (!this.status?.member) return [];
     const link = (r: Route, label: string) => {
-      const current = this.route === r || (r === 'rate' && this.route === 'card');
+      const current = this.route === r || (r === 'rate' && this.route === 'card') || (r === 'lists' && this.route === 'ratings');
       return h('a', { href: `#/${r}`, class: 'nav-link', 'aria-current': current ? 'page' : null }, label);
     };
     return [link('rate', 'Rate'), link('lists', 'Lists'), link('pair', 'Pair'), link('about', 'About')];
@@ -771,6 +1225,7 @@ export class App {
     if (!this.status) return [h('p', { class: 'muted', role: 'status' }, T.loading)];
     if (!this.status.member) return this.notMember();
     if (this.route === 'lists') return this.likedScreen();
+    if (this.route === 'ratings') return this.ratingsScreen();
     if (this.route === 'pair') return this.pairScreen();
     return this.rateScreen();
   }
@@ -812,7 +1267,32 @@ export class App {
         h('button', { type: 'button', class: 'button quiet', 'data-key': 'signout', onclick: () => void this.signOutHere() }, 'Sign out'),
       ));
     }
+    // AC-16: a person no longer in a pair who has marks keeps them, and may delete or download them
+    if (s.has_marks) out.push(h('section', { class: 'panel', 'aria-labelledby': 'kept-h' }, h('h2', { id: 'kept-h' }, T.notInPair), ...this.dataControls()));
+    else if (this.data.message) out.push(h('p', { role: 'status' }, this.data.message));
     out.push(this.aboutLink());
+    return out;
+  }
+
+  /** "Download my data" and "Delete my data" (AC-35, AC-16), on Pair and on the private screen. */
+  private dataControls(): Child[] {
+    const dt = this.data;
+    const out: Child[] = [
+      h('div', { class: 'row' },
+        h('button', { type: 'button', class: 'button', 'data-key': 'download', onclick: () => void this.downloadMyData() }, T.downloadData),
+        dt.confirm ? null : h('button', { type: 'button', class: 'button quiet', 'data-key': 'delete-data', onclick: () => { dt.confirm = true; dt.message = ''; this.render(); } }, T.deleteData)),
+    ];
+    if (dt.confirm) {
+      out.push(h('form', { class: 'panel danger-zone', 'aria-labelledby': 'delete-h', onsubmit: (e: Event) => { e.preventDefault(); void this.deleteMyData(); } },
+        h('h3', { id: 'delete-h' }, T.deleteData),
+        h('p', {}, T.deleteExplain),
+        h('label', { for: 'delete-word' }, 'Type DELETE to delete your data'),
+        h('input', { id: 'delete-word', 'data-key': 'delete-word', type: 'text', autocomplete: 'off', spellcheck: 'false', value: dt.typed, oninput: (e: Event) => { dt.typed = (e.target as HTMLInputElement).value; } }),
+        h('div', { class: 'row' },
+          h('button', { type: 'submit', class: 'button danger', 'data-key': 'delete-confirm', 'aria-disabled': dt.busy ? 'true' : null }, dt.busy ? 'Deleting' : T.deleteData),
+          h('button', { type: 'button', class: 'button quiet', 'data-key': 'delete-cancel', onclick: () => { this.data = { confirm: false, typed: '', busy: false, message: '' }; this.render(); } }, 'Cancel'))));
+    }
+    if (dt.message) out.push(h('p', { class: dt.message === T.dataDeleted ? '' : 'error', role: dt.message === T.dataDeleted ? 'status' : 'alert' }, dt.message));
     return out;
   }
 
@@ -869,7 +1349,19 @@ export class App {
       }
       out.push(actions);
     }
+    // AC-32: the sharing switch, with what it shares; on only when both have switched it on
+    if (name) {
+      const sh = s.share;
+      out.push(h('section', { class: 'panel', 'aria-labelledby': 'share-h' },
+        h('h2', { id: 'share-h' }, 'Sharing'),
+        h('label', { class: 'switch' },
+          h('input', { type: 'checkbox', 'data-key': 'share-titles', checked: sh.titles_mine, 'aria-describedby': 'share-text', disabled: this.shareBusy, onchange: (e: Event) => void this.setSharing((e.target as HTMLInputElement).checked) }),
+          ' ', T.shareTitles),
+        h('p', { id: 'share-text' }, shareText(name)),
+        h('p', { class: 'muted', role: 'status' }, sh.titles_on ? 'On for both of you.' : sh.titles_mine ? `On for you. It starts when ${name} switches it on too.` : `Off. It works only when you and ${name} both switch it on.`)));
+    }
     if (p.message) out.push(h('p', { class: 'error', role: 'alert' }, p.message));
+    out.push(h('section', { class: 'panel', 'aria-labelledby': 'data-h' }, h('h2', { id: 'data-h' }, 'Your data'), ...this.dataControls()));
     return out;
   }
 
@@ -901,7 +1393,23 @@ export class App {
     const modes = h('div', { class: 'modes', role: 'group', 'aria-label': 'Tap or rate' },
       h('a', { href: '#/rate', class: 'mode', 'aria-current': this.route === 'rate' ? 'page' : null }, 'Tap what you have seen'),
       h('a', { href: '#/card', class: 'mode', 'aria-current': this.route === 'card' ? 'page' : null }, `Rate them (${c.waiting} waiting)`));
-    return [h('h1', {}, this.route === 'card' ? 'Rate what you have seen' : 'Tap what you have seen'), this.kindTabs(pick), modes, ...(this.route === 'card' ? this.cardView(k) : this.gridView(k))];
+    return [h('h1', {}, this.route === 'card' ? 'Rate what you have seen' : 'Tap what you have seen'), this.kindTabs(pick), modes, ...(this.route === 'card' ? this.cardView(k) : [this.gridPickers(), ...this.gridView(k)])];
+  }
+
+  /** AC-27 and AC-28: the decades (any number, each screen from one of them in turn) and the language. */
+  private gridPickers(): HTMLElement {
+    return h('div', { class: 'pickers' },
+      h('div', { class: 'tabs decades', role: 'group', 'aria-label': 'Decades' },
+        ...DECADES.map((d) => h('button', { type: 'button', class: 'tab', 'data-key': `decade-${d}`, 'aria-pressed': String(this.decades.includes(d)), onclick: () => this.toggleDecade(d) }, `${d}s`))),
+      this.languageSelect('grid-language', this.language, (v) => this.setLanguage(v)));
+  }
+
+  private languageSelect(id: string, value: string | null, onPick: (v: string | null) => void): HTMLElement {
+    const select = h('select', { id, 'data-key': id, onchange: (e: Event) => onPick((e.target as HTMLSelectElement).value || null) },
+      h('option', { value: '' }, T.anyLanguage),
+      ...GRID_LANGUAGES.map(([code, label]) => h('option', { value: code }, label)));
+    select.value = value ?? '';
+    return h('span', { class: 'field' }, h('label', { for: id }, 'Language'), ' ', select);
   }
 
   private gridView(kind: Media): Child[] {
@@ -909,13 +1417,13 @@ export class App {
     if (g.state === 'down' || g.state === 'error')
       return [h('p', { class: 'error', role: 'alert' }, g.state === 'down' ? T.filmInfoDown : T.listError), h('button', { type: 'button', class: 'button', 'data-key': 'retry-grid', onclick: () => { g.state = 'idle'; void this.loadGrid(kind); } }, T.tryAgain)];
     if (g.state === 'loading' || g.state === 'idle')
-      return [h('p', { class: 'muted', role: 'status' }, `Loading ${kind === 'movie' ? 'films' : 'series'} from the 1990s`), h('ul', { class: 'grid', 'aria-hidden': 'true' }, ...Array.from({ length: 8 }, () => h('li', { class: 'poster placeholder' })))];
+      return [h('p', { class: 'muted', role: 'status' }, `Loading ${kind === 'movie' ? 'films' : 'series'} from the ${this.decades[g.turn % this.decades.length]}s`), h('ul', { class: 'grid', 'aria-hidden': 'true' }, ...Array.from({ length: 8 }, () => h('li', { class: 'poster placeholder' })))];
     if (!g.items.length && g.exhausted) return [h('p', {}, T.noMoreTitles)];
     if (!g.items.length)
       return [h('p', { role: 'status' }, T.allMarkedSoFar), h('button', { type: 'button', class: 'button primary', 'data-key': 'look-further', onclick: () => { g.state = 'idle'; void this.loadGrid(kind); } }, T.lookFurther)];
     const seen = g.items.filter((x) => g.taps.has(keyOf(x))).length;
     return [
-      h('p', { class: 'muted' }, `${kindWord(kind)} from the 1990s, most voted first. Tap each one you have seen, then press Next.`),
+      h('p', { class: 'muted' }, `${kindWord(kind)} from the ${g.decade}s, most voted first. Tap each one you have seen, then press Next.`),
       h('ul', { class: 'grid' }, ...g.items.map((x, i) => {
         const on = g.taps.has(keyOf(x));
         return h('li', {}, h('button', { type: 'button', class: 'poster', 'data-key': `t-${keyOf(x)}`, 'aria-pressed': String(on), onclick: () => this.toggle(kind, x) },
@@ -932,7 +1440,7 @@ export class App {
 
   private cardView(kind: Media): Child[] {
     const c = this.card[kind];
-    const undoButton = c.undo.length ? h('button', { type: 'button', class: 'button quiet', 'data-key': 'undo', onclick: () => void this.undo(kind) }, 'Undo') : null;
+    const undoButton = c.undo.length ? h('button', { type: 'button', class: 'button quiet', 'data-key': 'undo', 'aria-keyshortcuts': 'U', onclick: () => void this.undo(kind) }, ...keyed('Undo', KEYS.undo)) : null;
     if (c.state === 'error') return [h('p', { class: 'error', role: 'alert' }, T.listError), h('button', { type: 'button', class: 'button', 'data-key': 'retry-card', onclick: () => { c.state = 'idle'; void this.loadCard(kind); } }, T.tryAgain)];
     if (c.state !== 'ok') return [h('div', { class: 'rating-card placeholder', role: 'status' }, T.loading)];
     const current = c.queue[0];
@@ -946,9 +1454,10 @@ export class App {
           current.year ? h('p', { class: 'muted' }, String(current.year)) : null,
           h('div', { class: 'stub-half', 'aria-label': 'Your half of the stub' }, h('span', { class: 'stub-label' }, 'Your half: what did you think?')),
           h('div', { class: 'rate-buttons' },
-            ...RATINGS.map((r) => h('button', { type: 'button', class: 'button rate', 'data-key': `rate-${r.value}`, 'aria-disabled': c.busy ? 'true' : null, onclick: () => void this.press(kind, r.value) }, r.label)),
-            h('button', { type: 'button', class: 'button rate quiet', 'data-key': 'rate-skip', 'aria-disabled': c.busy ? 'true' : null, onclick: () => void this.press(kind, null) }, SKIP_LABEL)),
-          h('div', { class: 'row' }, undoButton))),
+            ...RATINGS.map((r) => h('button', { type: 'button', class: 'button rate', 'data-key': `rate-${r.value}`, 'aria-keyshortcuts': KEYS[r.value], 'aria-disabled': c.busy ? 'true' : null, onclick: () => void this.press(kind, r.value) }, ...keyed(r.label, KEYS[r.value]))),
+            h('button', { type: 'button', class: 'button rate quiet', 'data-key': 'rate-skip', 'aria-keyshortcuts': KEYS.skip, 'aria-disabled': c.busy ? 'true' : null, onclick: () => void this.press(kind, null) }, ...keyed(SKIP_LABEL, KEYS.skip))),
+          h('div', { class: 'row' }, undoButton),
+          this.keepControl(`card-${keyOf(current)}`, c.kept.has(keyOf(current)), (on) => this.keepOnCard(kind, current, on)))),
       c.message ? h('p', { class: 'error', role: 'alert' }, c.message) : null,
     ];
   }
@@ -959,13 +1468,13 @@ export class App {
     const filters = h('div', { class: 'tabs', role: 'group', 'aria-label': 'Show films, series or both' },
       ...([['Both', null], ['Films', 'movie'], ['Series', 'tv']] as [string, Media | null][]).map(([label, f]) =>
         h('button', { type: 'button', class: 'tab', 'data-key': `filter-${label}`, 'aria-pressed': String(l.filter === f), onclick: () => this.setFilter(f) }, label)));
-    const out: Child[] = [h('h1', {}, 'Both liked'), filters];
+    const out: Child[] = [h('h1', {}, 'Both liked'), this.listTabs(), filters, this.languageSelect('liked-language', l.language, (v) => this.setLikedLanguage(v))];
     if (!s.partner) {
       out.push(h('p', {}, s.starter ? T.inviteFirst : 'You are not paired with anyone now.'));
       if (s.starter) out.push(h('button', { type: 'button', class: 'button primary', 'data-key': 'to-invite', onclick: () => this.go('pair') }, T.invite));
       return out;
     }
-    if (l.state === 'error') return [...out, h('p', { class: 'error', role: 'alert' }, T.listError), h('button', { type: 'button', class: 'button', 'data-key': 'retry-liked', onclick: () => { l.state = 'idle'; void this.loadLiked(false); } }, T.tryAgain)];
+    if (l.state === 'error') return [...out, h('p', { class: 'error', role: 'alert' }, T.listError), h('button', { type: 'button', class: 'button', 'data-key': 'retry-liked', onclick: () => void this.retryLiked() }, T.tryAgain)];
     if (l.state !== 'ok' || !l.partner || !samePartner(l.partner, s.partner)) return [...out, h('ul', { class: 'stubs', 'aria-hidden': 'true' }, ...Array.from({ length: 3 }, () => h('li', { class: 'stub placeholder' })))];
     if (!l.items.length) return [...out, h('p', {}, T.nothingYet)];
     const name = l.partner.name;
@@ -973,6 +1482,70 @@ export class App {
     if (l.more) out.push(h('button', { type: 'button', class: 'button', 'data-key': 'more', 'aria-disabled': l.busy ? 'true' : null, onclick: () => void this.loadLiked(true) }, 'Show more'));
     return out;
   }
+
+  /** Lists: Both liked and Your ratings. */
+  private listTabs(): HTMLElement {
+    const link = (r: Route, label: string) => h('a', { href: `#/${r}`, class: 'mode', 'aria-current': this.route === r ? 'page' : null }, label);
+    return h('div', { class: 'modes', role: 'group', 'aria-label': 'Lists' }, link('lists', 'Both liked'), link('ratings', 'Your ratings'));
+  }
+
+  /** AC-37: "Keep to myself", with its two lines. */
+  private keepControl(id: string, on: boolean, onChange: (on: boolean) => void): HTMLElement {
+    const name = this.status?.partner?.name ?? 'The other person';
+    return h('div', { class: 'keep' },
+      h('label', { class: 'switch' },
+        h('input', { type: 'checkbox', 'data-key': `keep-${id}`, checked: on, 'aria-describedby': `keep-text-${id}`, onchange: (e: Event) => onChange((e.target as HTMLInputElement).checked) }),
+        ' ', T.keepToMyself),
+      h('p', { id: `keep-text-${id}`, class: 'small muted' }, keepText(name).join(' ')));
+  }
+
+  /** Screen 9, "Your ratings" (AC-30). */
+  private ratingsScreen(): Child[] {
+    const l = this.ratings;
+    const kinds = h('div', { class: 'tabs', role: 'group', 'aria-label': 'Show films, series or both' },
+      ...([['Both', null], ['Films', 'movie'], ['Series', 'tv']] as [string, Media | null][]).map(([label, f]) =>
+        h('button', { type: 'button', class: 'tab', 'data-key': `rfilter-${label}`, 'aria-pressed': String(l.media === f), onclick: () => this.setRatingsFilter({ media: f }) }, label)));
+    const rating = h('select', { id: 'ratings-rating', 'data-key': 'ratings-rating', onchange: (e: Event) => { const v = (e.target as HTMLSelectElement).value; this.setRatingsFilter({ rating: v === '' ? null : Number(v) }); } },
+      h('option', { value: '' }, 'Any rating'), ...RATINGS.map((r) => h('option', { value: String(r.value) }, r.label)), h('option', { value: '0' }, 'Not rated yet'));
+    rating.value = l.rating === null ? '' : String(l.rating);
+    const out: Child[] = [h('h1', {}, 'Your ratings'), this.listTabs(), kinds,
+      h('div', { class: 'pickers' }, h('span', { class: 'field' }, h('label', { for: 'ratings-rating' }, 'Rating'), ' ', rating), this.languageSelect('ratings-language', l.language, (v) => this.setRatingsFilter({ language: v })))];
+    if (l.state === 'error') return [...out, h('p', { class: 'error', role: 'alert' }, T.listError), h('button', { type: 'button', class: 'button', 'data-key': 'retry-ratings', onclick: () => this.setRatingsFilter({}) }, T.tryAgain)];
+    if (l.state !== 'ok') return [...out, h('ul', { class: 'stubs', 'aria-hidden': 'true' }, ...Array.from({ length: 3 }, () => h('li', { class: 'stub placeholder' })))];
+    if (!l.items.length) return [...out, h('p', {}, T.noRatings)];
+    out.push(h('ul', { class: 'ratings' }, ...l.items.map((x) => {
+      const k = keyOf(x);
+      const now = x.rating ? ratingLabel(x.rating) : x.skipped ? SKIP_LABEL : 'Not rated yet';
+      return h('li', { class: 'rating-row', 'data-row': k },
+        h('div', { class: 'stub-title' }, h('span', { class: 'stub-name' }, x.name ?? 'A title whose name is not stored yet'), x.year ? h('span', { class: 'muted' }, ` ${x.year}`) : null, h('span', { class: 'muted' }, ` · ${kindWord(x.media) === 'Films' ? 'Film' : 'Series'}`)),
+        h('p', { class: 'now' }, 'Your rating: ', h('strong', {}, now)),
+        h('div', { class: 'rate-buttons small', role: 'group', 'aria-label': `Change your rating of ${x.name ?? 'this title'}` },
+          ...RATINGS.map((r) => h('button', { type: 'button', class: 'button rate', 'data-key': `r-${k}-${r.value}`, 'aria-pressed': String(x.rating === r.value), onclick: () => void this.rateFromList(x, r.value) }, r.label)),
+          h('button', { type: 'button', class: 'button rate quiet', 'data-key': `r-${k}-skip`, 'aria-pressed': String(x.skipped), onclick: () => void this.rateFromList(x, null) }, SKIP_LABEL),
+          h('button', { type: 'button', class: 'button quiet', 'data-key': `r-${k}-remove`, onclick: () => void this.removeFromList(x) }, 'Remove mark')),
+        this.keepControl(`r-${k}`, x.private, (on) => void this.setKept(x, on, (ok) => { if (ok) x.private = on; else l.message = T.notSaved; })));
+    })));
+    if (l.message) out.push(h('p', { class: 'error', role: 'alert' }, l.message));
+    if (l.more) out.push(h('button', { type: 'button', class: 'button', 'data-key': 'ratings-more', 'aria-disabled': l.busy ? 'true' : null, onclick: () => void this.loadRatings(true) }, 'Show more'));
+    return out;
+  }
+}
+
+/** A button's text with its key (AC-31): the key shows, and aria-keyshortcuts names it for assistive technology. */
+function keyed(label: string, key: string): Child[] {
+  return [h('span', { class: 'label' }, label), ' ', h('kbd', { 'aria-hidden': 'true' }, key)] as Child[];
+}
+
+/** Saves text as a file through a download link (AC-35). */
+function saveFile(win: Window, name: string, text: string): void {
+  const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+  const a = win.document.createElement('a');
+  a.href = url;
+  a.download = name;
+  win.document.body.append(a);
+  a.click();
+  a.remove();
+  win.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 /** A poster, or a title card where there is none. Each image has a width and a height; later ones load lazily. */

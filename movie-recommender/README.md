@@ -7,17 +7,24 @@ liked. Your rating of a title stays hidden from the other person until both of y
 It is for two invited people only. It is not listed anywhere, and search engines are asked not to index it.
 Address: `https://movie-recommender.hintwise.org` (not live yet).
 
-## What it does now (milestone 1)
+## What it does now (milestones 1 and 2)
 
 - **Pair up.** A HintWise admin starts the pair and makes an invitation link (valid for 7 days, used once). The
   other person opens it, signs in (Google or an emailed code) and accepts. Either can leave; the starter can remove
   the other.
-- **Tap what you have seen.** Films and series from the 1990s, most voted first, 20 at a time.
-- **Rate.** One title at a time, with Undo.
+- **Tap what you have seen.** Films and series, most voted first, 20 at a time, from the decades you pick (1950s to
+  2020s, each screen from one of them in turn; this browser remembers the choice), in any language or one.
+- **Rate.** One title at a time, with Undo; the keys 4, 3, 2, 1, 0 and U press the buttons.
 - **Both liked.** The titles you both rated Liked or Loved, with both ratings, as two joined ticket stubs.
+- **Your ratings.** Everything you marked seen, by kind, rating and language; change a rating or remove a mark.
+- **Put each other's titles first** (off until both of you switch it on): the grid mixes in titles the other has
+  rated, and your card puts them first. It shows that they rated a title, never what they thought. "Keep to myself"
+  takes single titles out.
+- **Download my data** (a JSON file) and **Delete my data** (your marks and ratings, and your membership).
+- **A daily purge** keeps no facts from TMDB longer than 180 days, as TMDB's terms ask.
 
-Later milestones add more decades, imports from Netflix and Prime Video, suggestions for two, and what you can
-stream tonight (see the plan in the project's records).
+Later milestones add imports from Netflix and Prime Video, suggestions for two, and what you can stream tonight
+(see the plan in the project's records).
 
 ## What is stored, and where
 
@@ -28,15 +35,17 @@ stream tonight (see the plan in the project's records).
 - **Your sign-in** (email address and name): Supabase Auth, shared by HintWise apps.
 - **Facts about films and series** (names, years, posters' paths): a shared cache with no person in it, from
   [TMDB](https://www.themoviedb.org/). Posters load from TMDB's image server.
-- **In your browser**: the sign-in, a random browser id, an invitation code for at most an hour, and your light or
-  dark choice.
+- **In your browser**: the sign-in, a random browser id, an invitation code for at most an hour, the decades you
+  picked, and your light or dark choice.
 
 The app calls no AI model. The About page in the app lists all of this row by row.
 
-## How to delete
+## How to download or delete
 
-Sign in, open your account at the top right, and press "Delete my account". It deletes your HintWise account and
-every row this app keeps about you.
+On the Pair page (or the first page, if you are no longer in a pair), "Download my data" saves a JSON file of what
+the app keeps of yours, and "Delete my data" removes your marks and ratings and ends your membership; your sign-in
+stays. "Delete my account", in your account at the top right, deletes your HintWise account and every row this app
+keeps about you.
 
 ## One honest limitation
 
@@ -51,8 +60,11 @@ npm run lint && npm run typecheck && npm run coverage && npm run build
 npm run e2e        # Playwright: two people on a stand-in back end; MR_CHROMIUM=<path> for another Chromium build
 ```
 
-- The database tests run migration 0001 in PGlite. The concurrency tests need a real Postgres:
+- The database tests run every migration (`supabase/migrations/`, in order) in PGlite. The concurrency tests need a
+  real Postgres:
   `MR_PG_URL=postgres://postgres:race@127.0.0.1:55441/postgres` (CI starts one).
 - The function at `/api/*` (`src/server/`) holds `TMDB_READ_TOKEN`. Tests and builds use made-up TMDB answers only.
+- The scheduled function `purge` (`src/server/purge*.ts`) runs daily (its schedule is in the built file) and calls
+  `purge_stale_titles` as `anon`, the one database function `anon` may run.
 
 This product uses the TMDB API but is not endorsed or certified by TMDB.

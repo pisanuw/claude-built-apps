@@ -37,6 +37,7 @@ describe('AC-17: the token is in no built file and no build output', () => {
   it('builds the page and the function, and the sentinel is nowhere in them', () => {
     const all = files(dir);
     expect(all.some((f) => f.endsWith(path.join('functions', 'api.mjs')))).toBe(true);
+    expect(all.some((f) => f.endsWith(path.join('functions', 'purge.mjs')))).toBe(true);
     expect(all.some((f) => f.endsWith('index.html'))).toBe(true);
     for (const f of all) expect([f, fs.readFileSync(f).includes(SENTINEL)]).toEqual([f, false]);
     expect(output).not.toContain(SENTINEL);
@@ -54,6 +55,30 @@ describe('AC-17: the token is in no built file and no build output', () => {
     }
     const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8')) as { dependencies: Record<string, string> };
     expect(Object.keys(pkg.dependencies)).toEqual(['@supabase/supabase-js']);
+  });
+
+  it('AC-36: builds the scheduled purge with its daily schedule in the file, and it calls the purge as anon', async () => {
+    const file = path.join(dir, 'functions', 'purge.mjs');
+    const text = fs.readFileSync(file, 'utf8');
+    expect(text.trimEnd().endsWith('export const config = { schedule: "@daily" };')).toBe(true);
+    expect(text).toContain('public-anon-key');
+    expect(text).toContain('purge_stale_titles');
+    expect(text).not.toContain('TMDB_READ_TOKEN');
+    expect(text).not.toMatch(/console\./);
+    const mod = (await import(file)) as { default: () => Promise<Response>; config: { schedule: string } };
+    expect(mod.config).toEqual({ schedule: '@daily' });
+    const saved = globalThis.fetch;
+    const calls: string[] = [];
+    globalThis.fetch = (async (url: string) => {
+      calls.push(url);
+      return Response.json({ ok: true, blanked: 1, deleted: 2 });
+    }) as unknown as typeof fetch;
+    try {
+      expect(await (await mod.default()).json()).toEqual({ blanked: 1, deleted: 2 });
+    } finally {
+      globalThis.fetch = saved;
+    }
+    expect(calls).toEqual(['https://auth.hintwise.org/rest/v1/rpc/purge_stale_titles']);
   });
 
   it('the bundled function answers /api/health with 503 "missing" and no value when the token is not set', async () => {

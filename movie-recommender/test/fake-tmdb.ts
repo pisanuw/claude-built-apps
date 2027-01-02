@@ -43,13 +43,29 @@ export function fakeTmdb(total = 200): FakeTmdb {
       if (f.mode === 'refused') return new Response('{"success":false}', { status: 401 });
       const u = new URL(url);
       if (u.pathname === '/3/authentication') return Response.json({ success: true, status_code: 1, status_message: 'Success.' });
+      const one = /^\/3\/(movie|tv)\/(\d+)$/.exec(u.pathname);
+      if (one) {
+        // a title's details: genres as objects, as TMDB gives them; an id beyond the made-up list is unknown (404)
+        const media = one[1] as 'movie' | 'tv';
+        const n = Number(one[2]) - (media === 'movie' ? 100000 : 200000);
+        if (n < 1 || n > f.total) return Response.json({ success: false, status_code: 34 }, { status: 404 });
+        const { genre_ids: genreIds, ...rest } = fakeResult(media, n) as Record<string, unknown> & { genre_ids: number[] };
+        return Response.json({ ...rest, genres: genreIds.map((id) => ({ id, name: `Genre ${id}` })), runtime: 100 });
+      }
       const m = /^\/3\/discover\/(movie|tv)$/.exec(u.pathname);
       if (!m) return new Response('{}', { status: 404 });
       const media = m[1] as 'movie' | 'tv';
       const page = Number(u.searchParams.get('page') ?? '1');
       const pages = Math.ceil(f.total / 20);
-      const results = f.override?.(media, page) ?? Array.from({ length: 20 }, (_, i) => (page - 1) * 20 + i + 1).filter((n) => n <= f.total).map((n) => fakeResult(media, n));
-      return Response.json({ page, results, total_pages: pages, total_results: f.total });
+      const lang = u.searchParams.get('with_original_language');
+      // each decade its own made-up titles: the 1990s are 1 to total, another decade d starts at (d - 1900) * 100 + 1
+      const from = u.searchParams.get(media === 'movie' ? 'primary_release_date.gte' : 'first_air_date.gte') ?? '1990';
+      const decade = Number(from.slice(0, 4));
+      const offset = decade === 1990 ? 0 : (decade - 1900) * 100;
+      // with a language, the made-up list holds only the results of that language (every seventh is French)
+      const all = Array.from({ length: f.total }, (_, i) => i + 1).filter((n) => !lang || (n % 7 === 0 ? 'fr' : 'en') === lang);
+      const results = f.override?.(media, page) ?? all.slice((page - 1) * 20, page * 20).map((n) => fakeResult(media, n + offset));
+      return Response.json({ page, results, total_pages: lang ? Math.ceil(all.length / 20) : pages, total_results: lang ? all.length : f.total });
     }) as typeof fetch,
   };
   return f;

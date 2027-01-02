@@ -5,13 +5,16 @@
  *
  * - `GET /api/health`: 200 `{"status":"ok","tmdb":"ok"}` when TMDB accepts the token, else 503 with `tmdb` equal to
  *   `missing`, `refused` or `unreachable`. The check is remembered for 10 minutes.
- * - `GET /api/titles?kind=movie|tv&decade=1990&page=N`: 401 without a signed-in token, 400 for any other parameter or
- *   value, 403 to a non-member (the caller's own token asks `my_status`), else the mapped fields only.
+ * - `GET /api/titles?kind=movie|tv&decade=1950..2020&page=N[&language=xx]`: 401 without a signed-in token, 400 for
+ *   any other parameter or value, 403 to a non-member (the caller's own token asks `my_status`), else the mapped
+ *   fields only. `language` is one of the grid's fixed list (AC-28).
+ * - `GET /api/details?kind=movie|tv&ids=1,2,...` (at most 20 ids, AC-36): the same 401, 400 and 403, else the
+ *   listing fields of those titles, mapped the same way, for a blanked title shown again.
  *
  * Nothing here logs, and no answer carries the token or TMDB's reply.
  */
-import { checkToken, DECADES, discover, MAX_PAGE, TmdbError, type TmdbState } from './tmdb';
-import type { Media } from '../core/title';
+import { checkToken, DECADES, details, discover, MAX_PAGE, TmdbError, type TmdbState } from './tmdb';
+import { isGridLanguage, MAX_DETAIL_IDS, MAX_INT, type Media } from '../core/title';
 
 export interface ApiRequest {
   readonly method: string;
@@ -78,19 +81,43 @@ function queryOf(req: ApiRequest): string {
 /** The longest query `/api/titles` reads; anything longer is refused before it is parsed. */
 export const MAX_QUERY = 200;
 
-/** The three parameters of `/api/titles`, each once and nothing else, or null. */
-export function titleParams(query: string): { kind: Media; decade: number; page: number } | null {
+/** The parameters of a query: each key once, exactly the required ones and at most the optional ones, or null. */
+function paramsOf(query: string, required: string[], optional: string[] = []): URLSearchParams | null {
   if (query.length > MAX_QUERY) return null;
   const q = new URLSearchParams(query);
   const keys = [...q.keys()];
-  if (keys.length !== 3 || new Set(keys).size !== 3) return null;
+  if (new Set(keys).size !== keys.length) return null;
+  if (!required.every((k) => keys.includes(k))) return null;
+  if (!keys.every((k) => required.includes(k) || optional.includes(k))) return null;
+  return q;
+}
+
+/** The parameters of `/api/titles`: kind, decade and page, each once, and an optional language; or null. */
+export function titleParams(query: string): { kind: Media; decade: number; page: number; language: string | null } | null {
+  const q = paramsOf(query, ['kind', 'decade', 'page'], ['language']);
+  if (!q) return null;
   const kind = q.get('kind');
   const decade = q.get('decade');
   const page = q.get('page');
+  const language = q.get('language');
   if (kind !== 'movie' && kind !== 'tv') return null;
   if (decade === null || !DECADES.map(String).includes(decade)) return null;
   if (page === null || !/^[1-9]\d{0,2}$/.test(page) || Number(page) > MAX_PAGE) return null;
-  return { kind, decade: Number(decade), page: Number(page) };
+  if (language !== null && !isGridLanguage(language)) return null;
+  return { kind, decade: Number(decade), page: Number(page), language };
+}
+
+/** The parameters of `/api/details`: a kind and 1 to 20 distinct ids, or null. */
+export function detailParams(query: string): { kind: Media; ids: number[] } | null {
+  const q = paramsOf(query, ['kind', 'ids']);
+  if (!q) return null;
+  const kind = q.get('kind');
+  const raw = q.get('ids');
+  if (kind !== 'movie' && kind !== 'tv') return null;
+  if (raw === null || !/^[1-9]\d{0,9}(,[1-9]\d{0,9})*$/.test(raw)) return null;
+  const ids = raw.split(',').map(Number);
+  if (ids.length > MAX_DETAIL_IDS || new Set(ids).size !== ids.length || ids.some((n) => n > MAX_INT)) return null;
+  return { kind, ids };
 }
 
 /** The bearer token of a request, or null. */
@@ -119,20 +146,24 @@ export async function handle(req: ApiRequest, deps: ApiDeps): Promise<ApiRespons
     const state = await health(deps);
     return state === 'ok' ? json(200, { status: 'ok', tmdb: 'ok' }, method) : json(503, { status: 'error', tmdb: state }, method);
   }
-  if (route === '/titles') {
+  if (route === '/titles' || route === '/details') {
     if (method !== 'GET') return json(405, { error: 'method_not_allowed' }, method, { allow: 'GET' });
     const token = bearerOf(req.headers);
     if (!token) return json(401, { error: 'sign_in' });
-    const params = titleParams(queryOf(req));
-    if (!params) return json(400, { error: 'bad_request' });
+    const query = queryOf(req);
+    const listing = route === '/titles' ? titleParams(query) : null;
+    const byId = route === '/details' ? detailParams(query) : null;
+    if (!listing && !byId) return json(400, { error: 'bad_request' });
     const who = await deps.membership(token);
     if (who === 'unauthorized') return json(401, { error: 'sign_in' });
     if (who === 'not_member') return json(403, { error: 'not_member' });
     if (who === 'unavailable') return json(503, { error: 'unavailable' });
     try {
-      const page = await discover(params.kind, params.decade, params.page, deps.token(), deps.tmdbFetch);
+      const body = listing
+        ? await discover(listing.kind, listing.decade, listing.page, deps.token(), deps.tmdbFetch, listing.language)
+        : { items: await details(byId!.kind, byId!.ids, deps.token(), deps.tmdbFetch) };
       // The browser may keep the answer a day at most, and no shared cache at all (SPEC.md section 6, TMDB's terms).
-      return json(200, page, 'GET', { 'cache-control': 'private, max-age=86400' });
+      return json(200, body, 'GET', { 'cache-control': 'private, max-age=86400' });
     } catch (e) {
       if (e instanceof TmdbError) return json(503, { error: 'tmdb', tmdb: e.state });
       return json(503, { error: 'tmdb', tmdb: 'unreachable' });

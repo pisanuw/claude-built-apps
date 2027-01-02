@@ -35,14 +35,21 @@ describe('AC-22: the About page', () => {
     expect(text).toContain(ABOVE_TABLE);
     const rows = [...page.querySelectorAll('tbody tr')].map((tr) => tr.querySelector('th')!.textContent);
     expect(rows).toEqual(DATA_ROWS.map((r) => r[0]));
-    expect(rows).toHaveLength(8);
+    expect(rows).toHaveLength(9);
     // CR-9: neither is shown when the other joined
     const pairRow = [...page.querySelectorAll('tbody tr')].find((tr) => tr.querySelector('th')!.textContent === 'Your pair, and when you joined it')!;
     expect(pairRow.querySelectorAll('td')[2].textContent).toBe('The two of you see that you are paired; neither is shown when the other joined; the database\'s administrator');
     // R1.1-3: the function gets the sign-in token (email address and name) with every grid request
     const processors = [...page.querySelectorAll('tbody tr')][0].querySelectorAll('td');
     expect(processors[processors.length - 1].textContent).toBe('Supabase; Resend, which sends the sign-in code email; Google, if you sign in with Google; Netlify, which runs this app\'s server function, sees them in passing when the page asks it for film information; it keeps none');
-    for (const must of ['email address', 'first and last used', 'pair', 'invitation', 'ratings', 'Poster', 'invitation code being used', 'Visits']) expect(rows.join(' ')).toContain(must);
+    for (const must of ['email address', 'first and last used', 'pair', 'sharing choice', 'invitation', 'ratings', 'Keep to myself', 'Poster', 'decades you picked', 'Visits']) expect(rows.join(' ')).toContain(must);
+    // milestone 2: the download column, and both controls with what they do
+    expect([...page.querySelectorAll('thead th')].map((t) => t.textContent)).toEqual(['What', 'Where', 'Kept until', 'Who sees it', 'In your download', 'Who processes it']);
+    expect(DATA_ROWS.map((r) => r[4])).toEqual(['No (it is your account\'s, not this app\'s)', 'Yes', 'Yes (when you joined)', 'Yes', 'No', 'Yes', 'No', 'No', 'No']);
+    expect(text).toContain('press "Download my data"');
+    expect(text).toContain('press "Delete my data"');
+    expect(text).toContain('the decades you picked for the grid;');
+    expect(text).toContain('never what they thought. "Keep to myself" takes a title out of it.');
     expect(text).toContain('until you press "Sign out"');
     expect(text).toContain('random browser id');
     expect(text).toContain('for at most 1 hour');
@@ -50,8 +57,8 @@ describe('AC-22: the About page', () => {
     expect(text).toContain(CODE_LOG);
     expect(text).toContain('30 days');
     expect(text).toContain('Delete my account');
-    // only what milestone 1 has
-    for (const later of ['Delete my data', 'Download my data', 'watched together', 'Import', 'Tonight', 'JustWatch', 'sharing']) expect([later, text.includes(later)]).toEqual([later, false]);
+    // only what milestone 2 has
+    for (const later of ['watched together', 'Import', 'Tonight', 'JustWatch', 'Show me', 'New for both', 'Want to see']) expect([later, text.includes(later)]).toEqual([later, false]);
   });
 
   it('is reachable signed out and signed in, and its logo is smaller than the app\'s name in the stylesheet', async () => {

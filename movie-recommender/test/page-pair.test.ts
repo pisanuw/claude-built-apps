@@ -8,7 +8,7 @@
  */
 import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { button, click, makeWorld, until, type PersonInfo, type World } from './page-world';
+import { button, click, closeWorlds, makeWorld, until, type PersonInfo, type World } from './page-world';
 import { INVITE_KEY, INVITE_MAX_MS } from '../src/core/invite';
 import { acceptText, PROMISE, T } from '../src/core/words';
 import { S, uid } from './db';
@@ -23,7 +23,7 @@ beforeEach(async () => {
   history.replaceState(null, '', '/');
   w = await makeWorld();
 });
-afterEach(() => w.app.stop());
+afterEach(closeWorlds);
 
 const main = () => w.root.querySelector('main')!;
 const signedInAs = async (p: PersonInfo, wait: string) => {
@@ -166,6 +166,9 @@ describe('AC-4 to AC-7: invite and accept', () => {
     const { code } = await invite();
     await w.add(C);
     await w.rest.rpc(B.id, 'accept_invite', { p_me: B.id, p_code: code });
+    // A signs out first: a code kept while another person was signed in is dropped when C takes over (R1.3-3)
+    await w.signOut();
+    await until(() => w.text().includes('What have you both liked?'));
     localStorage.setItem(INVITE_KEY, JSON.stringify({ code, at: Date.now() }));
     await w.signIn(C);
     await until(() => w.text().includes(T.invalidCode));

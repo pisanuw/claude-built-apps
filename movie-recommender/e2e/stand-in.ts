@@ -1,7 +1,7 @@
 /**
  * auth.hintwise.org, /api/* and image.tmdb.org as the walkthrough's build uses them, answered in the Playwright process
  * (share-a-deck's e2e/stand-in.ts is the pattern):
- * - the Data API by test/pglite-rest.ts (migration 0001 in PGlite, each request as the person its token names);
+ * - the Data API by test/pglite-rest.ts (every migration in PGlite, each request as the person its token names);
  * - sign-in by stubs: a session put in storage after the first load (knowledge/README.md, 12 December 2026), `/user`
  *   from the token, `logout` with 204, and the emailed code's request answered "sent";
  * - `/api/*` by the function's own handler (src/server/api.ts) with made-up TMDB answers (test/fake-tmdb.ts) and the
