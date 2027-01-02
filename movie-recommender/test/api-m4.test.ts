@@ -107,6 +107,44 @@ describe('AC-52: the details /api/details carries', () => {
     expect(b.items.map((x) => x.id)).toEqual([200003]);
     expect(b.gone).toEqual([200999, 200998]);
   });
+
+  it('R4.1-3 reopened: an answer that is no usable title (another id, no name, not an object) is listed in gone too', async () => {
+    tmdb.detailsOf = (media, id) => {
+      if (id === 100005) return { ...fakeResult(media, 6), id: 100006 }; // another id: merged, or not the title asked for
+      if (id === 100007) return { ...fakeResult(media, 7), title: '', original_title: '' }; // no name
+      return undefined;
+    };
+    const plain = tmdb.fetch;
+    tmdb.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      // a JSON answer that is no object
+      if (String(input).includes('/3/movie/100009?')) return Response.json([1, 2]);
+      return plain(input, init);
+    }) as typeof fetch;
+    const b = body(await get('/api/details?kind=movie&ids=100005,100007,100008,100009')) as { items: DetailItem[]; gone: number[] };
+    expect(b.items.map((x) => x.id)).toEqual([100008]);
+    expect(b.gone).toEqual([100005, 100007, 100009]);
+  });
+
+  it('Manager\'s re-check (D-109): one failing request no longer fails its call; the others come, and the failed id is in neither list', async () => {
+    const plain = tmdb.fetch;
+    tmdb.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const u = String(input);
+      if (u.includes('/3/movie/100003?')) return new Response('{"status_message":"Internal error."}', { status: 500 });
+      if (u.includes('/3/movie/100004?')) return new Response('x'.repeat(2_000_001), { status: 200 }); // over the 2 MB cap
+      return plain(input, init);
+    }) as typeof fetch;
+    const r = await get('/api/details?kind=movie&ids=100002,100003,100004,100005');
+    expect(r.status).toBe(200);
+    const b = body(r) as { items: DetailItem[]; gone: number[] };
+    expect(b.items.map((x) => x.id)).toEqual([100002, 100005]);
+    expect(b.gone).toEqual([]);
+    // every request failing is still the function's 503, and a refusal fails the whole call as before
+    tmdb.fetch = plain;
+    tmdb.mode = 'error';
+    expect((await get('/api/details?kind=movie&ids=100002,100003')).status).toBe(503);
+    tmdb.mode = 'refused';
+    expect(body(await get('/api/details?kind=movie&ids=100002'))).toEqual({ error: 'tmdb', tmdb: 'refused' });
+  });
 });
 
 describe('R4.1-3: the page\'s client reads gone', () => {

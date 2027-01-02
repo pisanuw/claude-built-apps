@@ -206,9 +206,12 @@ export function mapDetails(media: Media, raw: unknown): Details {
 /**
  * Up to 20 titles of one kind, by id, from TMDB's details (AC-36: a blanked title fetched again; AC-52: the details),
  * one request each with `credits` and `recommendations` appended. TMDB's details give `genres` as objects where a list
- * gives `genre_ids`; the listing mapping is otherwise the list's. An id TMDB no longer knows (404) is left out of
- * `items` and listed in `gone`, so the page can record it as checked (R4.1-3); an answer that is not the title asked
- * for is left out of both; a refused or failed request fails the whole call, as one word.
+ * gives `genre_ids`; the listing mapping is otherwise the list's.
+ * - `gone` (R4.1-3, D-108): the ids TMDB no longer knows (404), and those whose answer is no usable title (not an
+ *   object, another id than the one asked for, or no name), so the page records them as checked.
+ * - An id whose request failed otherwise (unreachable, cut off, too large) is in neither list, and the other titles of
+ *   the call still come (Manager's re-check, D-109); the page counts it as not checked.
+ * - A refused request, a missing token, or every request of the call failing, fails the whole call, as one word.
  */
 export async function details(
   media: Media,
@@ -216,7 +219,8 @@ export async function details(
   token: string | undefined,
   fetchImpl: typeof fetch,
 ): Promise<{ items: DetailItem[]; gone: number[] }> {
-  const gone: number[] = [];
+  const gone = new Set<number>();
+  let failed = 0;
   const got = await Promise.all(
     ids.map(async (id) => {
       let body: unknown;
@@ -224,20 +228,28 @@ export async function details(
         body = await get(`/${media}/${id}`, { append_to_response: 'credits,recommendations' }, token, fetchImpl);
       } catch (e) {
         if (e instanceof GoneError) {
-          gone.push(id);
+          gone.add(id);
+          return null;
+        }
+        if (e instanceof TmdbError && e.state === 'unreachable') {
+          failed++;
           return null;
         }
         throw e;
       }
-      if (!body || typeof body !== 'object') return null;
-      const r = body as Record<string, unknown>;
-      const genreIds = Array.isArray(r.genres) ? r.genres.map((g) => (g && typeof g === 'object' ? (g as { id?: unknown }).id : undefined)) : [];
-      const t = mapResult(media, { ...r, genre_ids: genreIds });
-      // the answer must be the title asked for
-      return t && t.id === id ? ({ ...t, details: mapDetails(media, r) } as DetailItem) : null;
+      const r = body && typeof body === 'object' ? (body as Record<string, unknown>) : null;
+      const genreIds = r && Array.isArray(r.genres) ? r.genres.map((g) => (g && typeof g === 'object' ? (g as { id?: unknown }).id : undefined)) : [];
+      const t = r ? mapResult(media, { ...r, genre_ids: genreIds }) : null;
+      // the answer must be the title asked for, with a name
+      if (!r || !t || t.id !== id) {
+        gone.add(id);
+        return null;
+      }
+      return { ...t, details: mapDetails(media, r) } as DetailItem;
     }),
   );
-  return { items: got.filter((t): t is DetailItem => t !== null), gone: ids.filter((id) => gone.includes(id)) };
+  if (ids.length > 0 && failed === ids.length) throw new TmdbError('unreachable');
+  return { items: got.filter((t): t is DetailItem => t !== null), gone: ids.filter((id) => gone.has(id)) };
 }
 
 /**

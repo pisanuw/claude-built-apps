@@ -391,6 +391,22 @@ describe('AC-52: candidates, seeds and details', () => {
     expect((await d.rpc<{ items: unknown[] }>(A, 'missing_details')).items).toHaveLength(40);
   });
 
+  it('missing_details passes over the keys in p_skip (D-110), which are at most 200 keys, none twice', async () => {
+    for (let i = 1; i <= 50; i++) await rate(A, 'movie', i, 3);
+    await rate(A, 'tv', 7, 4);
+    await d.su(`update ${S}.marks set updated_at = '2027-01-01T00:00:00Z'::timestamptz + (tmdb_id + case when media = 'tv' then 100 else 0 end) * interval '1 minute' where user_id = $1`, [A]);
+    const head = (await d.rpc<{ items: { media: string; id: number }[] }>(A, 'missing_details', [[]])).items;
+    expect(head[0]).toEqual({ media: 'tv', id: 7 });
+    expect(head.map((x) => x.id).slice(1, 4)).toEqual([50, 49, 48]);
+    // the first 40 passed over: the older ones come, and a film 7 is not the series 7
+    const skip = head.map((x) => ({ media: x.media, id: x.id }));
+    const next = (await d.rpc<{ items: { media: string; id: number }[] }>(A, 'missing_details', [skip])).items;
+    expect(next.map((x) => `${x.media}:${x.id}`)).toEqual(Array.from({ length: 11 }, (_, k) => `movie:${11 - k}`));
+    for (const bad of [null, '"x"', [{ media: 'movie' }], [{ media: 'film', id: 1 }], [{ media: 'movie', id: 1 }, { media: 'movie', id: 1 }], Array.from({ length: 201 }, (_, k) => ({ media: 'movie', id: k + 1 }))])
+      expect(await d.rpc(A, 'missing_details', [bad])).toEqual({ ok: false, error: 'bad_input' });
+    expect((await d.rpc<{ items: unknown[] }>(A, 'missing_details', [Array.from({ length: 200 }, (_, k) => ({ media: 'movie', id: k + 1 }))])).items).toEqual([{ media: 'tv', id: 7 }]);
+  });
+
   it('AC-36 with AC-52: details the purge blanked (older than 180 days) are missing again, and the well-known mark goes with an old listing', async () => {
     await title('movie', { id: 1 });
     await title('movie', { id: 2, wellKnown: true });
@@ -491,6 +507,13 @@ describe('R4.1-3: save_titles records a title TMDB no longer knows', () => {
       { media: 'movie', id: 2, gone: true, well_known: true },
       { media: 'movie', id: 2, gone: 'yes' },
       { media: 'movie', id: 2, gone: 1 },
+      // R4.2-2: a well-known mark that is no boolean is bad_input, never a raised error
+      { media: 'movie', id: 2, gone: true, well_known: 'abc' },
+      { media: 'movie', id: 2, gone: true, well_known: 5 },
+      { media: 'movie', id: 2, gone: true, well_known: {} },
+      { media: 'movie', id: 2, gone: true, well_known: 'no' },
+      { media: 'movie', id: 2, gone: true, well_known: 'yes' },
+      { media: 'movie', id: 2, title: titleItem(2), well_known: 'abc' },
     ]) expect([it, await d.rpc(A, 'save_titles', [A, [it]])]).toEqual([it, { ok: false, error: 'bad_input' }]);
     expect(await count(`select count(*) as n from ${S}.titles`)).toBe(0);
     // well_known false and null details are nothing, so allowed

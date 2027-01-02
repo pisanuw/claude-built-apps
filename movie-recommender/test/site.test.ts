@@ -12,7 +12,7 @@ import { describe, expect, it } from 'vitest';
 import { aboutPage, ADMIN_SENTENCE, ABOVE_TABLE, CODE_LOG, DATA_ROWS, SUGGESTIONS_TEXT, TMDB_NOTICE_1, TMDB_NOTICE_2 } from '../src/ui/about';
 import { codeFromHash, forgetCode, freshHeld, INVITE_KEY, INVITE_MAX_MS, inviteLink, keepCode, keptCode, normalizeCode, type KeyStore } from '../src/core/invite';
 import { validTitle } from '../src/core/title';
-import { ratingLabel } from '../src/core/words';
+import { FACTS_DISCLOSURE, ratingLabel } from '../src/core/words';
 import { makeBackend, BackendError } from '../src/app/backend';
 import { authSource } from '../src/app/auth-source';
 import { App } from '../src/ui/app';
@@ -95,6 +95,19 @@ describe('AC-22: the About page', () => {
     // heading size of the page name at its line height
     expect(fs.existsSync('public/tmdb-logo.svg')).toBe(true);
     expect(read('public/tmdb-logo.svg')).not.toMatch(/<script|on\w+=/i);
+  });
+});
+
+describe('R4.2-1: the README\'s privacy promises match the disclosure (CR-34 option (b))', () => {
+  it('limits "stays hidden" to the app\'s pages and names both limitations, the disclosure word for word', () => {
+    // the README wraps lines at 120 characters: compare its words on one line
+    const text = read('README.md').replace(/\s+/g, ' ');
+    for (const m of text.matchAll(/[^.]*stays hidden[^.]*\./g)) expect(m[0]).toMatch(/^ ?In the app's pages, /);
+    expect(text).toContain("In the app's pages, your rating of a title stays hidden from the other person until both of you have rated it.");
+    expect(text).not.toContain('## One honest limitation');
+    expect(text).toContain('## Two honest limitations');
+    expect(text).toContain(FACTS_DISCLOSURE);
+    expect(text).toContain("The ratings are hidden from the other person in the app's pages, but whoever runs HintWise's database could read them outside the app.");
   });
 });
 

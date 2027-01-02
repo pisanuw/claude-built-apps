@@ -2,7 +2,8 @@
 
 A private app for two people who watch together. Each of you taps the films and series you have seen, says in
 private what you thought (Loved, Liked, It was OK, Didn't like, or Can't remember), and sees the titles you both
-liked. Your rating of a title stays hidden from the other person until both of you have rated it.
+liked. In the app's pages, your rating of a title stays hidden from the other person until both of you have rated
+it.
 
 It is for two invited people only. It is not listed anywhere, and search engines are asked not to index it.
 Address: `https://movie-recommender.hintwise.org`.
@@ -71,10 +72,14 @@ the app keeps of yours, and "Delete my data" removes your marks and ratings and 
 stays. "Delete my account", in your account at the top right, deletes your HintWise account and every row this app
 keeps about you.
 
-## One honest limitation
+## Two honest limitations
 
-The ratings are hidden from the other person in the app, but whoever runs HintWise's database could read them
-outside the app. For this app, that is the person who started the pair.
+The ratings are hidden from the other person in the app's pages, but whoever runs HintWise's database could read
+them outside the app. For this app, that is the person who started the pair.
+
+Someone who writes made-up title facts into the app's database, outside the app's pages, can learn from New for both
+what the other thought of a title they pick, such as whether they liked it, without rating it. This is accepted while
+both people are invited.
 
 ## For developers
 
@@ -90,8 +95,10 @@ npm run e2e        # Playwright: two people on a stand-in back end; MR_CHROMIUM=
 - The function at `/api/*` (`src/server/`) holds `TMDB_READ_TOKEN`. Tests and builds use made-up TMDB answers only.
   `/api/search` takes names in a POST body only and logs nothing. Each TMDB request, its body included, has a
   3-second limit and each call 8 seconds, so a TMDB that is slow to answer or to send its body gets the function's own
-  503, and an import stops with "Try again", keeping what it found. `/api/details` lists the ids TMDB no longer knows
-  in `gone`, and the page records them as checked.
+  503, and an import stops with "Try again", keeping what it found. `/api/details` lists in `gone` the ids TMDB no
+  longer knows or answers with no usable title, and the page records them as checked; an id whose request fails is
+  left out of its answer without failing the other titles (the call fails only when every request does, or TMDB
+  refuses the token).
   The scoring of New for both is in the database only (`0004_new_for_both.sql`); `test/score-ref.ts` writes section
   5's formula a second time for the tests. The import's parser is `src/core/imports.ts`;
   every test file is invented.

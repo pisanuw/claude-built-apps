@@ -13,7 +13,8 @@
  * - `GET /api/details?kind=movie|tv&ids=1,2,...` (at most 20 ids, AC-36, AC-52): the same 401, 400 and 403, else the
  *   listing fields of those titles, mapped the same way, and their details (running time, directors or creators,
  *   first 5 cast, recommendations), as `{"items":[...],"gone":[...]}`: `gone` holds the ids TMDB no longer knows
- *   (404), which the page records as checked (R4.1-3).
+ *   (404) or answers with no usable title, which the page records as checked (R4.1-3, D-108); an id whose request
+ *   failed is in neither list (D-109), and the call answers 503 only when every request failed or TMDB refused.
  * - `POST /api/search` with the body `{"kind":"movie"|"tv","names":[...]}` (1 to 20 names of 1 to 300 characters,
  *   AC-51): the same 401, 400 and 403, else `{"results":[[...],...]}`, at most 5 mapped results for each name, in the
  *   order of the names. Names come in the body only, never in the address, and no name is logged (AC-45): an

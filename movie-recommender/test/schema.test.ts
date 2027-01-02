@@ -45,7 +45,7 @@ const CONTRACT: Record<string, string> = {
   set_together: 'p_me uuid, p_media text, p_id integer, p_on boolean',
   answer_together: 'p_me uuid, p_media text, p_id integer, p_seen boolean',
   // milestone 4
-  missing_details: '',
+  missing_details: 'p_skip jsonb',
   my_seeds: 'p_media text',
   new_for_both: 'p_media text',
   test_suggestions: 'p_media text',

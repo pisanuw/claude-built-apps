@@ -42,6 +42,10 @@ export const CANDIDATE_DETAILS = 100;
 /** AC-52: the most rounds of missing_details (40 titles each) one run takes to complete the person's own rated titles:
  * 250 × 40 is 10,000, the most marks a person can hold (AC-25), so every rated title is reached (the re-check of AC-52). */
 export const OWN_DETAIL_ROUNDS = 250;
+/** AC-52: a run of own details stops after this many fetching rounds in a row that save nothing (TMDB down, D-110). */
+export const OWN_IDLE_ROUNDS = 2;
+/** The most titles a run passes over after they could not be fetched (missing_details' p_skip, D-110). */
+export const MAX_SKIP = 200;
 /** TMDB's most-voted list is read this many pages at a time. */
 export const TOP_PARALLEL = 5;
 
@@ -1478,29 +1482,39 @@ export class App {
 
   /**
    * missing_details, then /api/details and save_titles for those titles, in rounds of 40, until none is missing (AC-52:
-   * every rated title, the whole backlog included). A title TMDB no longer knows is recorded as checked (R4.1-3); a
-   * title whose fetch failed is not asked again in the same run. True only when missing_details finally answers with
-   * no title: false while any of the person's own rated titles is still without details, which shows "Some titles could
-   * not be checked" (AC-61).
+   * every rated title, the whole backlog included). A title TMDB no longer knows, or answers with no usable title, is
+   * recorded as checked (R4.1-3, D-108). A title missing_details gives again after it was tried in this run could not be
+   * fetched or saved: it is passed over from then on (p_skip, at most MAX_SKIP, D-110), so failures at the head do not
+   * hide the older titles. The run stops after OWN_IDLE_ROUNDS fetching rounds in a row that save nothing (TMDB down).
+   * True only when missing_details finally answers with no title and nothing was passed over: false while any of the
+   * person's own rated titles is still without details, which shows "Some titles could not be checked" (AC-61).
    */
   private async completeDetails(): Promise<boolean> {
     const t = this.ticket();
     if (!t || !this.d.backend) return false;
     const tried = new Set<string>();
+    const skip: { media: Media; id: number }[] = [];
+    let idle = 0;
     for (let round = 0; ; round++) {
       let r;
       try {
-        r = await this.d.backend.rpc<{ me: string; items: { media: Media; id: number }[] }>('missing_details');
+        r = await this.d.backend.rpc<{ me: string; items: { media: Media; id: number }[] }>('missing_details', { p_skip: skip });
       } catch {
         return false;
       }
       if (!this.still(t) || !r.ok || r.me !== t.me) return false;
-      if (!r.items.length) return true;
+      if (!r.items.length) return skip.length === 0;
+      if (round >= OWN_DETAIL_ROUNDS) return false;
+      const again = r.items.filter((x) => tried.has(keyOf(x)));
+      if (skip.length + again.length > MAX_SKIP) return false;
+      skip.push(...again.map((x) => ({ media: x.media, id: x.id })));
       const fresh = r.items.filter((x) => !tried.has(keyOf(x)));
-      if (!fresh.length || round >= OWN_DETAIL_ROUNDS) return false;
+      if (!fresh.length) continue;
       for (const x of fresh) tried.add(keyOf(x));
       const got = await this.fetchDetails(fresh, t);
-      if (!got || !got.saved) return false;
+      if (!got) return false;
+      idle = got.saved ? 0 : idle + 1;
+      if (idle >= OWN_IDLE_ROUNDS) return false;
     }
   }
 

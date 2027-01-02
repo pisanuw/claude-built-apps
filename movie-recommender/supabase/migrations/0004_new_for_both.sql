@@ -274,7 +274,9 @@ begin
   end if;
   if not app_movie_recommender._valid_keys(p_items, 40) then return app_movie_recommender._no('bad_input'); end if;
   for it in select e from pg_catalog.jsonb_array_elements(p_items) e loop
+    -- both flags' types first, so that no cast below can raise (R4.2-2)
     if coalesce(pg_catalog.jsonb_typeof(it -> 'gone'), 'null') not in ('null', 'boolean') then return app_movie_recommender._no('bad_input'); end if;
+    if coalesce(pg_catalog.jsonb_typeof(it -> 'well_known'), 'null') not in ('null', 'boolean') then return app_movie_recommender._no('bad_input'); end if;
     if coalesce((it ->> 'gone')::boolean, false) then
       -- a title TMDB no longer knows (R4.1-3): nothing else comes with it
       if coalesce(pg_catalog.jsonb_typeof(it -> 'title'), 'null') <> 'null' or coalesce(pg_catalog.jsonb_typeof(it -> 'details'), 'null') <> 'null'
@@ -285,7 +287,6 @@ begin
     if coalesce(pg_catalog.jsonb_typeof(it -> 'details'), 'null') <> 'null' and not app_movie_recommender._valid_details(it -> 'details') then
       return app_movie_recommender._no('bad_input');
     end if;
-    if coalesce(pg_catalog.jsonb_typeof(it -> 'well_known'), 'null') not in ('null', 'boolean') then return app_movie_recommender._no('bad_input'); end if;
   end loop;
   select coalesce(pg_catalog.jsonb_agg(e), '[]'::jsonb) into mine
   from pg_catalog.jsonb_array_elements(p_items) e
@@ -336,14 +337,18 @@ begin
 end $$;
 
 -- AC-52: the caller's own rated titles whose details are not stored (never fetched, or blanked by the purge), at most
--- 40, the latest changed first, so a title just rated is completed at the next visit.
-create or replace function app_movie_recommender.missing_details() returns jsonb
+-- 40, the latest changed first, so a title just rated is completed at the next visit. p_skip (DEVIATION, D-110): at
+-- most 200 keys {media, id}, none twice (as my_marks' keys), that the page already tried in this run and could not
+-- fetch; they are passed over, so titles failing at the head do not hide the older ones (R4.1-3 reopened). Absent:
+-- none.
+create or replace function app_movie_recommender.missing_details(p_skip jsonb default '[]'::jsonb) returns jsonb
 language plpgsql stable security definer set search_path = '' as $$
 declare me uuid := app_movie_recommender._me();
 begin
   if not exists (select 1 from app_movie_recommender.members m where m.user_id = me) then
     return app_movie_recommender._no('not_member');
   end if;
+  if not app_movie_recommender._valid_keys(p_skip, 200) then return app_movie_recommender._no('bad_input'); end if;
   return pg_catalog.jsonb_build_object('ok', true, 'me', me, 'items', coalesce((
     select pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object('media', q.media, 'id', q.tmdb_id) order by q.updated_at desc, q.media, q.tmdb_id)
     from (
@@ -351,6 +356,8 @@ begin
       from app_movie_recommender.marks m
         left join app_movie_recommender.titles t on t.media = m.media and t.tmdb_id = m.tmdb_id
       where m.user_id = me and m.rating is not null and t.details_at is null
+        and not exists (select 1 from pg_catalog.jsonb_array_elements(p_skip) k
+                        where k ->> 'media' = m.media and (k ->> 'id')::numeric::integer = m.tmdb_id)
       order by m.updated_at desc, m.media, m.tmdb_id
       limit 40
     ) q), '[]'::jsonb));
@@ -476,12 +483,12 @@ revoke all on function app_movie_recommender._candidates(uuid, text) from public
 revoke all on function app_movie_recommender._scores(uuid, text, integer[]) from public, anon, authenticated;
 revoke all on function app_movie_recommender._test(uuid, text) from public, anon, authenticated;
 revoke all on function app_movie_recommender._reasons(uuid, uuid, text, integer) from public, anon, authenticated;
-revoke all on function app_movie_recommender.missing_details() from public, anon, authenticated;
+revoke all on function app_movie_recommender.missing_details(jsonb) from public, anon, authenticated;
 revoke all on function app_movie_recommender.my_seeds(text) from public, anon, authenticated;
 revoke all on function app_movie_recommender.new_for_both(text) from public, anon, authenticated;
 revoke all on function app_movie_recommender.test_suggestions(text) from public, anon, authenticated;
 
-grant execute on function app_movie_recommender.missing_details() to authenticated;
+grant execute on function app_movie_recommender.missing_details(jsonb) to authenticated;
 grant execute on function app_movie_recommender.my_seeds(text) to authenticated;
 grant execute on function app_movie_recommender.new_for_both(text) to authenticated;
 grant execute on function app_movie_recommender.test_suggestions(text) to authenticated;

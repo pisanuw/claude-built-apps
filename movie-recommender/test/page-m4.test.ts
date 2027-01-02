@@ -9,7 +9,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { click, closeWorlds, makeWorld, until, type PersonInfo, type World } from './page-world';
-import { gate } from './fake-tmdb';
+import { fakeResult, gate } from './fake-tmdb';
 import { CANDIDATE_DETAILS } from '../src/ui/app';
 import { needMore, newDetails, partnerNotReady, T } from '../src/core/words';
 import { S, uid } from './db';
@@ -321,6 +321,65 @@ describe('AC-52: each visit completes the details of the person\'s own rated tit
     // the next round finds only the film, already tried: the run stops there, and says so
     expect(await bare()).toBe(1);
     expect(w.root.textContent).toContain(T.someUnchecked);
+  });
+
+  it('R4.2-3: an opening while the visit\'s run is in flight waits for it: each bare title is asked once (the reviewer\'s probe)', async () => {
+    await ready();
+    await w.rest.su(`insert into ${S}.marks (user_id, media, tmdb_id, seen, rating) select $1, 'movie', 100000 + g, true, case when g % 3 = 0 then 1 else 4 end from generate_series(1, 40) g`, [A.id]);
+    const held = gate();
+    let holding = 0;
+    w.tmdb.hold = (u) => (/^\/3\/movie\/1000[0-4]\d$/.test(u.pathname) && Number(u.pathname.slice(9)) <= 100040 ? (holding++, held.wait) : undefined);
+    await open(A, '#/lists');
+    await until(() => holding > 0, 'the visit\'s run is fetching');
+    location.hash = '#/new';
+    await turns(40);
+    held.open();
+    w.tmdb.hold = undefined;
+    await done();
+    const own = detailIds().filter((id) => id > 100000 && id <= 100040);
+    expect(own.length).toBe(40);
+    expect(new Set(own).size).toBe(40);
+    expect(await bare()).toBe(0);
+  });
+
+  it('R4.1-3 reopened: 40 titles failing at the head of missing_details do not stop the older backlog', async () => {
+    w.tmdb.total = 400;
+    await ready();
+    // 45 older films TMDB answers, then 40 newer ones whose every request fails
+    await w.rest.su(`insert into ${S}.marks (user_id, media, tmdb_id, seen, rating, updated_at) select $1, 'movie', 100000 + g, true, 4, now() - interval '1 day' from generate_series(1, 45) g`, [A.id]);
+    await w.rest.su(`insert into ${S}.marks (user_id, media, tmdb_id, seen, rating, updated_at) select $1, 'movie', 100300 + g, true, 1, now() from generate_series(1, 40) g`, [A.id]);
+    w.tmdb.hold = (u) => (/^\/3\/movie\/1003\d\d$/.test(u.pathname) ? Promise.reject(new TypeError('fetch failed')) : undefined);
+    const first = bareAtFirstList();
+    await open(A);
+    await done();
+    // only the 40 that fail are bare, when the list is first asked and after; the note says so
+    expect(first.value).toBe(40);
+    expect(await bare()).toBe(40);
+    expect(w.root.textContent).toContain(T.someUnchecked);
+    // each failing title was asked once in the run, and passed over from then on
+    const failing = detailIds().filter((id) => id > 100300 && id <= 100340);
+    expect(new Set(failing).size).toBe(40);
+    expect(failing.length).toBe(40);
+  });
+
+  it('Manager\'s re-check: one title failing does not hold back the other titles of its call', async () => {
+    await ready();
+    await w.rest.su(`insert into ${S}.marks (user_id, media, tmdb_id, seen, rating) select $1, 'movie', 100000 + g, true, 4 from generate_series(1, 21) g`, [A.id]);
+    w.tmdb.hold = (u) => (u.pathname === '/3/movie/100007' ? Promise.reject(new TypeError('fetch failed')) : undefined);
+    await open(A);
+    await done();
+    expect(await bare()).toBe(1);
+    expect(w.root.textContent).toContain(T.someUnchecked);
+  });
+
+  it('R4.1-3 reopened: a title TMDB answers with another id is recorded as checked: no note', async () => {
+    await ready();
+    await w.rest.rpc(A.id, 'set_marks', { p_me: A.id, p_items: [{ media: 'movie', id: 100005, seen: true, rating: 4, skipped: false, title: null }] });
+    w.tmdb.detailsOf = (media, id) => (id === 100005 ? { ...fakeResult(media, 6), id: 100006 } : undefined);
+    await open(A);
+    await done();
+    expect(await bare()).toBe(0);
+    expect(w.root.textContent).not.toContain(T.someUnchecked);
   });
 
   it('R4.1-3: a candidate TMDB no longer knows is checked, not failed: no note', async () => {
