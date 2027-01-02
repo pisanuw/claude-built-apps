@@ -16,48 +16,52 @@ The owner's words, 2 November 2026: "Get people using these projects, advertise 
 
 ## 2. Status
 
-Times are UTC unless marked Barcelona. The ledger is hintwise-workflow decisions/2027-01.md (December: decisions/2026-12.md). The newest card is inbox/cards/2027-01-01T0547Z.md (06:47 Barcelona), answered. Sections 2, 3, 4 and 11 were refreshed on 1 January 2027 at about 13:00Z by the current session; the rest is the handoff of 30 December, 13:00Z.
+Times are UTC unless marked Barcelona. The ledger is hintwise-workflow decisions/2027-01.md (December: decisions/2026-12.md). The newest card is inbox/cards/2027-01-02T0548Z.md (06:48 Barcelona), not answered yet. Sections 2, 3, 4 and 11 were refreshed on 2 January 2027 at about 13:00Z by the current session; the rest is the handoff of 30 December, 13:00Z. No handover on 2 January: 368,346 used tokens, three days old.
 
-**Since the refresh of 31 December**
-- **Seven launches on 31 December** (87 apps on hintwise.org, in the portfolio and in the README): Tangle to Untie, Sorting Network Golf, Nobody Said That, Will It Stop?, Two Losing Games, Share-a-Deck, Worst Case Workshop.
-- **The owner's "1jan06:47 yes all":** the link previews (#179, #180, #181), Cron Cartographer's #184 and the security headers (#182) are live; #175 is merged and deployed nothing; an extra slate of ideas on 2 January; StepWise's finding is being fixed. #186 repaired a test that broke CI at New Year.
-- **The design trial** (owner's request about heydamir/unslop): Will It Stop? and HAR Detective restyled on local branches, saved as patches in hintwise-workflow projects/platform/design-trial/. Three decisions wait.
-- **Made-Up Chat** (`made-up-chat`), the owner's own idea of 1 January: a page that makes pictures of made-up chats. The owner approved the sketch and the build ("1 B 2 A") and free AI replies with a daily limit ("1 A"). A conductor is building it. **No deploy is approved.**
+**Since the refresh of 1 January**
+- **Made-Up Chat** (the owner's idea): milestone 1 is live since 1 January 19:06Z for the owner's iPhone test only; nothing links to it. Milestones 2, 3 and 4 are approved and wait for the owner.
+- **Movie Recommender** (the owner's idea, private, by invitation): milestone 1 live since 2 January 03:53Z, milestone 2 since 09:15Z. The owner gave **a standing yes for this app's releases only**, its own-schema migrations included, without the top-tier recheck ("movies yes all, looks ok", 1 January 21:32Z). No footer, never listed anywhere.
+- **New looks** of Will It Stop? and HAR Detective, and fixes to Student Journey Check and Misrepresentation Preflight: live on 1 January. The design guide is docs/design-guide.md.
+- **Ideas:** the weekly Finder is on again (next run 8 January 09:51Z). An extra slate, 2026-W53-2, waits for the owner's ratings.
+- **StepWise:** #13 and #14 are merged into `next` (not live); #12 is approved at the strong tier.
+- **Screen Reader Journeys:** its worker on Render has been restarting in a loop since about 31 December. #26 keeps the service up; approved, waits for the owner.
 - The top tier is refused until 2027-01-04T03:00Z.
 
 ## 3. Current state
 
-- **claude-built-apps main** bcef284b before this refresh, CI green.
+- **claude-built-apps main** 53d9643a and its mirrors before this refresh, CI green.
 - **Open pull requests:**
 
 | Pull request | What | Waits for |
 |---|---|---|
-| #189 (ebff9e3d) | the minors of #175 in the account template | Keeper: one more round (R1-1, R1-2) and a fix check; then the bundle for sixteen apps |
-| #188 (4eabfea5) | Student Journey Check, a page cut inside a tag; APPROVE, green | the owner's yes to merge and one deploy (T3, inbox 2027-01-01-student-journey-check-release-cut-video-tag) |
-| #187 (61452225) | Misrepresentation Preflight, slow page readers; keep review details off GitHub until it is live | Keeper's fix check of round 2 |
-| #185 (63efd96b) | Delivery Canary, calls only under the person's own session; APPROVE; its CI shows the New Year test that #186 fixed on main | the top-tier recheck, then the owner |
-| #183 (03ed7c08) | Bot Ladder, the same | the top-tier recheck, then the owner |
+| #201 (9589ce76) | Movie Recommender milestone 3, the history imports; approved, the last fix is being checked | the conductor's release item, then PManager (T1, the standing yes) |
+| #194 (3172226d) | Made-Up Chat milestone 2, replies with the visitor's own key; approved | the owner (T3); base to be pointed at main |
+| #197 (36e87e0d), #199 (06a0b275) | Made-Up Chat milestones 3 (free replies, switched off) and 4 (the page's new look), stacked on #194 | the owner (T3), then the top-tier recheck |
+| #189 (d92718e4), then #190 (44ece709) | the account template, then twelve apps; approved | the top-tier recheck, then the owner. Duet's Practice Desk copied account.ts from #189: post on the board if it changes |
+| #185 (63efd96b), #183 (03ed7c08) | Delivery Canary and Bot Ladder, calls only under the person's own session | the top-tier recheck, then the owner |
 | #176 (2a670a56) | the LLM gateway reserves a call before it makes it | held: a one-line fix (R2.1-1), the top-tier recheck, then the owner |
 | #168 (a701e245) | Line Break m3 to m7, approved and green | one top-tier recheck, then one merge and the launch |
 | #162, #165, #166, #167 | the stack under #168 | closed when #168 merges |
 | #37 | draft, HOLD | nothing |
 
-- hintwise-workflow #40 is only the board with Duet: never merged or closed (CHARTER.md, Communication). On 1 January Duet claimed ypai (pisanuw/digitalme #58, then #57 on a later day): no ypai deploy from here on those days.
-- **Conductors:** made-up-chat session_01JyJzMWNiqW9MgSyPk1A76E, working; line-break session_01JyJzMZMnMNmehVt9QD8gpR waits for 4 January.
-- **Keeper's session,** working: session_01JyJzMVUeVcBW2apoDpoMdp.
+- **Elsewhere:** pisan-labs/screen-reader-journeys #26 (0e1a5f7b; a merge deploys; the owner); pisan-labs/visualizing-data-structures #12 (511ef24c; the top-tier recheck, then the owner; keep the private review details off GitHub); pisanuw/upvote #15 (with UpvoteMe's next change); pisanuw/understanding-debt #8 (the top-tier recheck, then the owner; a merge deploys).
+- hintwise-workflow #40 is only the board with Duet: never merged or closed (CHARTER.md, Communication).
+- **Conductors:** movie-recommender session_01JyJzMVsMV4seLLRQT4EDwa, continued at 12:59Z after a usage-limit stop; line-break session_01JyJzMZMnMNmehVt9QD8gpR waits for 4 January. Made-Up Chat's run 3 has ended.
 - **Other sessions:** "auto-mess" session_01JyJzMYv9kjjoHyHt9xLRFZ, the AfP expansion session_01JyJzMVr8aLb1zPfYp4reLR and the Paddle session session_01JyJzMVmMLCD5P562RRmj9g: do not archive. practice-desk is Duet's: do not list it.
+- **Waiting for the owner's approval in GitHub:** Supabase admin runs 53244730349 (sign-in-link) and 53244737147 (delete-account), for Movie Recommender.
 - **Pull request subscriptions** of this session: none.
 
 ## 4. Next step
 
-1. **The 18:46 Barcelona card of 1 January** (17:46Z): the open questions of section 11.
-2. **Made-Up Chat:** watch the conductor; when it ends with work left, fire the build routine again with its name. Its first release is T3, after the owner has tried it on an iPhone.
-3. **Keeper's release items** as they come.
-4. **1 January's daily record** at the first check after 00:00Z on 2 January; the watchdog's morning slot at the 13:46Z check and its evening slot after 21:17Z.
-5. **Sat 2 Jan, 09:12Z:** the one-shot switches the weekly Finder on (first run Fri 8 Jan); then fire the extra slate ("extra slate", with Picker's suggestion for the mix: inbox 2026-12-31-next-project).
-6. **After 4 January 03:00Z:** the top-tier rechecks of #168, #175 with its bundle, #176, #183, #185, understanding-debt #8 (a merge there deploys) and StepWise #12; each then needs the owner's yes.
-7. **When the owner's ratings of a slate come in:** add the slate's ids to daily-project-ideas ideas/shelf.json (D-2).
-8. **Follow-ups:** PD.3; forget endpoints for UpvoteMe, PasteMD and YPai; MU.14 and MU.15; AM.76.
+1. **Movie Recommender milestone 3:** release it when its item is filed (T1), check it live, tell the owner; the conductor goes straight on with milestone 4.
+2. **The owner's answers** (section 11); then act on each: merge, watch Deploy, check live, record.
+3. **The 18:46 Barcelona card of 2 January** (17:46Z), with what is still open.
+4. **2 January's daily record** at the first check after 00:00Z on 3 January; the watchdog's morning slot at the 13:46Z check and its evening slot after 21:17Z.
+5. **When the slate is rated:** record it, add the five ids to daily-project-ideas ideas/shelf.json, and run Picker if an idea is rated "build".
+6. **After 4 January 03:00Z, the top-tier rechecks:** #168 first (then merge, release, launch), #189 with #190, #176, #183, #185, understanding-debt #8, StepWise #12, Made-Up Chat m1 to m4, Movie Recommender. Each, except Movie Recommender, then needs the owner's yes.
+7. **Mon 4 January:** the Monday visit counts at the 07:46Z check (relay-check step 4a).
+8. **Promised to the owner:** about five older apps to restyle with the design guide.
+9. **Follow-ups:** after Screen Reader Journeys #26 is live, Monitor and Keeper read `worker_ready`; its minors R26.1-2 to R26.1-5; PD.3; forget endpoints for UpvoteMe, PasteMD and YPai; MU.14 and MU.15; AM.76.
 
 ## 5. Decisions and why
 
@@ -133,25 +137,27 @@ Times are UTC unless marked Barcelona. The ledger is hintwise-workflow decisions
 ## 10. Background jobs
 
 Ids are in Scheduling. Times are Barcelona time.
-- **Relay routines:** the check every two hours at :46 past the even hours (cards at 06:46 and 18:46); the handover check 13:56; the session start 14:52; one-shots on 2 Jan 10:12, 5 Jan 09:37 and 15 Jan 14:37.
-- **Owner's routines:** Finder (weekly, Fridays 10:51, off until 2 Jan); "Build an idea I choose" 11:49; TPT 06:37.
+- **Relay routines:** the check every two hours at :46 past the even hours (cards at 06:46 and 18:46); the handover check 13:56; the session start 14:52; one-shots on 5 Jan 09:37 and 15 Jan 14:37.
+- **Owner's routines:** Finder (weekly, Fridays 10:51, next 8 Jan); "Build an idea I choose" 11:49; TPT 06:37.
 - **Workflow routines:** Monitor daily 08:13; Monitor weekly Mondays 07:37; Keeper Thursdays 08:43 (next 7 Jan); Marketer Mondays 10:23.
 - **Subagents:** none running.
 
 ## 11. Open questions
 
-Open with the owner, for the card of 1 January, 18:46 Barcelona:
-1. **T3:** Student Journey Check #188, merge and one deploy. Recommended: yes.
-2. **T3:** the design trial (inbox 2027-01-01-design-after-trial): finish and release Will It Stop? before 20 January; the same for HAR Detective; write a two-page design guide. Recommended: yes to all three.
-3. **T2:** StepWise, whose is the signed-out work after a sign-out (inbox 2027-01-01-stepwise-signed-out-work). Recommended: B, a fresh copy at each sign-out.
-4. **T3:** Made-Up Chat, the amounts of the free AI replies (inbox 2027-01-01-made-up-chat-ai-key). Recommended: $0.50 a day, $2 a week, $5 a month, as Let Me Claude That.
-5. **For the owner to send or not:** the mammoth security report draft (inbox 2026-12-24-mammoth-upstream-report).
+Open with the owner:
+1. **T3:** Made-Up Chat, replies with the visitor's own key, online now? (inbox 2027-01-01-made-up-chat-release-m2) Recommended: yes, now.
+2. **T3:** Made-Up Chat's new page, with "tap the picture to see it large" added, after the recheck of 4 January (inbox 2027-01-02-made-up-chat-release-m4 and 2027-01-01-made-up-chat-release-m3). Recommended: yes.
+3. **T3:** merge Screen Reader Journeys #26 (inbox 2027-01-02-screen-reader-journeys-release-pr26). Recommended: yes, now.
+4. **T3:** rate the five ideas of slate 2026-W53-2 (inbox 2027-01-02-ideas-slate-2026-W53-2). No recommendation.
+5. **Later, when milestone 3 is live:** switching Made-Up Chat's free replies on (inbox 2027-01-01-made-up-chat-free-replies-switch-on); the limits are agreed ($0.50 a day, $2 a week, $5 a month, light tier).
 
 Owner actions:
-1. **Before posting** (inbox 2026-12-31-*-posts-ready): play one day of Will It Stop? before 8 January; make, save and share a Share-a-Deck deck from a topic, signed in, before 22 January; a signed-in solve of Tangle to Untie on a phone before 20 January.
-2. **The other session's five-better-ideas.md** (inbox 2026-12-26-nobody-said-that-spec-t1, waiting_on).
-3. **Optional:** Brick by Constraint, signed in: save a model, open it, and "Export my data" shows only that account's models; Bot Ladder's breakpoint.games listing; deleting the old chess-peeps Worker and Access application.
-4. **Later:** MyUni Search Console about 31 Dec; TPS LinkedIn post 1 (Mon 4 Jan); AI for Professors LinkedIn post Tue 5 Jan 17:00 Barcelona, MERLOT Fri 15 Jan; Line Break's itch.io listing after its launch.
+1. Approve the two Supabase admin runs of section 3 in GitHub.
+2. Try Movie Recommender signed in ("movies ok"); the iPhone test of Made-Up Chat ("test ok"). The steps are on the card of 06:48.
+3. The mammoth security report: send it or not (inbox 2026-12-24-mammoth-upstream-report).
+4. **Before posting:** Will It Stop? one day's five programs before 8 January; Tangle to Untie signed in on a phone before 20 January; a Share-a-Deck deck from a topic, signed in, before 22 January.
+5. **Optional:** Brick by Constraint, signed in: save a model, open it, and "Export my data" shows only that account's models; Bot Ladder's breakpoint.games listing; deleting the old chess-peeps Worker and Access application; the one matching line of Render's log for Screen Reader Journeys.
+6. **Later:** TPS LinkedIn post 1 (Mon 4 Jan); AI for Professors LinkedIn post Tue 5 Jan 17:00 Barcelona, MERLOT Fri 15 Jan; Line Break's itch.io listing after its launch.
 
 ## Notes for the next session
 
@@ -241,6 +247,12 @@ Owner actions:
 - Several launches at once: one Marketer run for all of them, so that one run sets the dates; two runs side by side took the same days.
 - "Posts ready" items were written up to 38 seconds ahead of their commits, six times in one day: run consistency.py after every Marketer round.
 
+### Lessons from 1 and 2 January
+- A usage-limit stop is not reported to this session: after each reset read the running conductors' sessions, not only the git log (two stops of the Movie Recommender conductor stood for 88 and 29 minutes).
+- Keeper's routine session may have no add_repo tool: attach a repository it lacks to this session and run a subagent there.
+- Netlify may give a new site another name than the one asked: read the Deploy log's notice, and never link to the plain .netlify.app name.
+- A worker that answers 200 for a moment and then 502 is not asleep: poll /health every ten seconds for five minutes before calling it so.
+
 ### Relay parameters (session-relay skill)
 | Parameter | Value |
 |---|---|
@@ -263,15 +275,11 @@ Owner actions:
   - trig_01Xcx95EsNX5UfSc9qVd3nk1: "PManager check, every 2 hours", `CRON_TZ=Europe/Madrid 46 0-22/2 * * *` (reads routines/relay-check.md);
   - trig_01ExtcqwKHW1QD3tQbqVJm6x: "Plabs handoff check: hand over only when due", `CRON_TZ=America/Los_Angeles 56 4 * * *` (reads routines/relay-handover.md);
   - trig_01LYA9in2XnWq9mo6VXaN7eH: "Plabs daily handoff: start the next session (create_session)", `CRON_TZ=America/Los_Angeles 52 5 * * *` (reads routines/relay-start.md);
-  - one-shot trig_0114C2x4rUb186Ka5p3AmLTj: "HintWise: switch the weekly Finder on", 2027-01-02T09:12Z (the owner's yes of 29 Dec);
   - one-shot trig_01V4JZT4ta1sLcAAFposXd1B: "HintWise: reporting zone ends 6 Jan", 2027-01-05T08:37Z;
   - one-shot trig_01LTdgfnD5gFaTEZFcvqe8rR: "HintWise: raise the server move again (mid-January)", 2027-01-15T13:37Z.
-- **Fired, nothing to move:** trig_01TrHjdBuWKYFVx6seckh8Yz (29 Dec 21:42Z) and trig_01TqVZK1xjGmjSQPukwCFEUd (30 Dec 02:42Z), and the earlier check-ins in registry/scheduled-tasks.md.
-- **Leave alone** (not aimed at the relay): the owner's routines Finder trig_01NKR83ysfRfzGnpP4WyHJFk (weekly since 29 Dec, off until the one-shot of 2 January switches it on), "Build an idea I choose" trig_01BAP9nsXTtxTdpMiwk5GdXE, "TPT daily product builder" trig_013VN2RNYCwh2k3F2ZjgnK6U; the workflow routines Monitor daily trig_01UYXZfnrmu5nBozbutpwJbq, Monitor weekly trig_01LFVjPSBTNb6QCBKc1r37gg, Keeper trig_011fPUzUbmBx8UMYhjtwZCBH, Marketer trig_01753Q4m5drQMFdXXcnPDT5t (fire them to restart a failed run; do not move them). Switched-off relay routines of older sessions (cannot fire): "Elf basins" trig_017ABSBTUqGHbFPAenba6wyR and trig_01WBBWcJbyN5cvb2pDCLG3eN; "Chess TD takeover watch" trig_01S3XupgMqeYd1SyUZE1fTyN.
+- **Fired, nothing to move:** trig_0114C2x4rUb186Ka5p3AmLTj (2 Jan 09:12Z, the Finder switched on), trig_01TrHjdBuWKYFVx6seckh8Yz (29 Dec 21:42Z) and trig_01TqVZK1xjGmjSQPukwCFEUd (30 Dec 02:42Z), and the earlier check-ins in registry/scheduled-tasks.md.
+- **Leave alone** (not aimed at the relay): the owner's routines Finder trig_01NKR83ysfRfzGnpP4WyHJFk (weekly, on since 2 Jan), "Build an idea I choose" trig_01BAP9nsXTtxTdpMiwk5GdXE, "TPT daily product builder" trig_013VN2RNYCwh2k3F2ZjgnK6U; the workflow routines Monitor daily trig_01UYXZfnrmu5nBozbutpwJbq, Monitor weekly trig_01LFVjPSBTNb6QCBKc1r37gg, Keeper trig_011fPUzUbmBx8UMYhjtwZCBH, Marketer trig_01753Q4m5drQMFdXXcnPDT5t (fire them to restart a failed run; do not move them). Switched-off relay routines of older sessions (cannot fire): "Elf basins" trig_017ABSBTUqGHbFPAenba6wyR and trig_01WBBWcJbyN5cvb2pDCLG3eN; "Chess TD takeover watch" trig_01S3XupgMqeYd1SyUZE1fTyN.
 - **Dated tasks:**
-  - Wed 30 Dec: 13:52Z the session start; 17:46Z the evening card.
-  - Thu 31 Dec: the daily record for 30 Dec at the first check after 00:00Z; Keeper (section 4, step 7); about 31 Dec MyUni Search Console (the owner's).
-  - Sat 2 Jan 2027 09:12Z: the Finder switched on.
   - Mon 4 Jan: 03:00Z the top tier is back; TPS LinkedIn post 1 (the owner's); Monitor weekly and Marketer.
   - 5 Jan 08:37Z: the reporting-zone reminder; 17:00 Barcelona the LinkedIn post (the owner's). From 6 Jan the reporting zone is Los Angeles.
   - 15 Jan 13:37Z: the server move again; AI for Professors' MERLOT listing (the owner's).
