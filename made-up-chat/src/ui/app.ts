@@ -1,5 +1,7 @@
-// The page around the picture: look, examples, settings, messages, the preview and the main button. It keeps the
-// sketch's order and arrangement (SPEC, "Starting point"); nothing typed or chosen is stored or sent anywhere.
+// The page around the picture: look, examples, settings, messages, AI replies, the preview and the main button. It keeps
+// the sketch's order and arrangement (SPEC, "Starting point"). Nothing typed or chosen is stored; the chat and the note
+// leave the device only when the person asks for AI replies, and then only to Anthropic (src/ai.ts). The person's own
+// key is kept in this browser until "Forget my key".
 import {
   EXAMPLE_NAMES,
   KIND_NAMES,
@@ -13,6 +15,7 @@ import {
   drawnIn,
   kindsFor,
   newMessageAfter,
+  placeReply,
   type Chat,
   type ClockIcon,
   type ExampleName,
@@ -20,10 +23,14 @@ import {
   type Look,
   type Photo,
 } from '../chat';
+import { askOwnKey, browserStorage, isMemoryStorage, type Outcome } from '../ai';
 import { FILE_NAME, bufferOf, makePng, saveWay, type Device, type SaveWay } from '../export';
 import { browserPhotoDeps, decodePhoto } from '../photo';
 import { isApple } from '../render/common';
 import { drawPicture, type Plan } from '../render/picture';
+import { el } from './dom';
+import { repliesPanel } from './replies';
+import type { ReplyInput } from '../replies';
 
 export const TEXT = {
   loading: 'Loading fonts…',
@@ -36,7 +43,8 @@ export const TEXT = {
   full: `A chat holds at most ${MAX_MESSAGES} messages.`,
   replace: 'Replace the chat you have typed?',
   hold: 'Press and hold the picture to save it.',
-  privacy: 'What you type and the photo you choose stay on your device. Visits are counted without cookies.',
+  // AC-25 replaces AC-16's sentence now that replies can be asked for.
+  privacy: 'What you type stays on your device unless you ask for AI replies. The photo you choose never leaves it. Visits are counted without cookies.',
   notShown: 'not shown in this look',
   share: 'Share picture',
   save: 'Save picture',
@@ -59,6 +67,12 @@ export interface AppDeps {
   apple: boolean;
   /** Milliseconds, for the share's grace period. */
   now(): number;
+  /** This browser's localStorage: the own key is kept there (AC-21). */
+  storage: Storage;
+  /** One request for replies with the person's own key (AC-22). */
+  askReplies(key: string, input: ReplyInput, signal: AbortSignal): Promise<Outcome>;
+  /** Calls back when another tab changes localStorage. */
+  onStorage(listener: () => void): void;
 }
 
 export interface App {
@@ -68,19 +82,6 @@ export interface App {
   readonly canvas: HTMLCanvasElement;
   /** Resolves when the first font load has settled. */
   readonly fontsReady: Promise<void>;
-}
-
-type Attrs = Record<string, string | number | boolean | ((e: Event) => void) | undefined>;
-
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Attrs = {}, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] {
-  const e = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs)) {
-    if (v === undefined || v === false) continue;
-    if (typeof v === 'function') e.addEventListener(k.slice(2), v);
-    else e.setAttribute(k, v === true ? '' : String(v));
-  }
-  e.append(...kids);
-  return e;
 }
 
 export function defaultDeps(win: Window): AppDeps {
@@ -100,6 +101,9 @@ export function defaultDeps(win: Window): AppDeps {
     track: (name, props) => win.hintwise?.track?.(name, props),
     apple: isApple(nav),
     now: () => Date.now(),
+    storage: browserStorage(win),
+    askReplies: (key, input, signal) => askOwnKey(key, input, signal),
+    onStorage: (listener) => win.addEventListener('storage', listener),
   };
 }
 
@@ -132,6 +136,10 @@ export function mount(root: HTMLElement, given: Partial<AppDeps> = {}): App {
   let sharing = false;
   let sharedAt = 0;
   let photoSeq = 0;
+  /** Raised by every redraw: a share that fails after the picture changed shows nothing (R1.3-2). */
+  let drawSeq = 0;
+  /** The "Remove photo" button on the page now: the settings are rebuilt at every change of look (R1.3-3). */
+  let removePhoto: HTMLButtonElement | null = null;
 
   // ---- The preview ----
   const canvas = el('canvas', { role: 'img', 'aria-label': 'Preview' });
@@ -178,6 +186,21 @@ export function mount(root: HTMLElement, given: Partial<AppDeps> = {}): App {
   const empty = el('p', { class: 'empty' }, TEXT.empty);
   const add = el('button', { type: 'button', onclick: () => addAt(st.m.length) }, 'Add a message');
   const fullNote = el('p', { class: 'note', hidden: true }, TEXT.full);
+  const ai = repliesPanel(
+    {
+      chat: () => st,
+      use: (text) => {
+        const at = placeReply(st, text);
+        if (at < 0) return false;
+        dirty = true;
+        renderMessages();
+        redraw();
+        msgs.querySelectorAll('textarea')[at]?.focus();
+        return true;
+      },
+    },
+    { storage: deps.storage, askReplies: deps.askReplies, onStorage: deps.onStorage, keyForVisitOnly: isMemoryStorage(deps.storage) },
+  );
   const editor = el(
     'section',
     { class: 'ed', 'aria-label': 'Chat' },
@@ -189,15 +212,18 @@ export function mount(root: HTMLElement, given: Partial<AppDeps> = {}): App {
     msgs,
     el('div', { class: 'row' }, add),
     fullNote,
+    ai.element,
   );
   root.replaceChildren(el('div', { class: 'layout' }, preview, editor));
 
   // ---- Drawing ----
   function redraw(): void {
     plan = drawPicture(canvas, st, deps.apple);
+    drawSeq++;
     canvas.setAttribute('aria-label', describe(st));
     hold.hidden = true;
     renderStatus();
+    ai.update();
   }
 
   function renderStatus(): void {
@@ -268,17 +294,21 @@ export function mount(root: HTMLElement, given: Partial<AppDeps> = {}): App {
       sharing = true;
       sharedAt = deps.now();
       const mine = sharedAt;
+      const drawn = drawSeq;
       shared
         .then(
           () => deps.track('picture', { look: st.skin, way: 'share' }),
           (e: unknown) => {
             // Cancelled: nothing to say. Another share open (InvalidStateError): quiet only within the grace.
             if (isAbort(e) || (isBusy(e) && deps.now() - mine < SHARE_GRACE_MS)) return;
+            // The picture changed since this press (an edit, or a later press that offered the picture to hold): these
+            // bytes are behind it, so show nothing; the next press makes the current picture (R1.3-2).
+            if (drawSeq !== drawn || !hold.hidden) return;
             showHold(bytes);
           },
         )
         .finally(() => {
-          if (sharedAt === mine) sharing = false;
+          sharing = false;
         });
     } else if (way == 'download') {
       deps.download(setUrl(bytes), FILE_NAME);
@@ -317,6 +347,7 @@ export function mount(root: HTMLElement, given: Partial<AppDeps> = {}): App {
     if (!replaceOk()) return;
     applyExample(st, n);
     dirty = false;
+    ai.reset();
     renderAll();
   }
 
@@ -324,6 +355,7 @@ export function mount(root: HTMLElement, given: Partial<AppDeps> = {}): App {
     if (!replaceOk()) return;
     st.m = [];
     dirty = false;
+    ai.reset();
     renderAll();
   }
 
@@ -377,6 +409,7 @@ export function mount(root: HTMLElement, given: Partial<AppDeps> = {}): App {
   function photoField(): HTMLElement {
     const file = el('input', { type: 'file', accept: 'image/*' });
     const remove = el('button', { type: 'button', disabled: !st.photo }, 'Remove photo');
+    removePhoto = remove;
     file.addEventListener('change', () => {
       const f = file.files?.[0];
       file.value = '';
@@ -388,7 +421,8 @@ export function mount(root: HTMLElement, given: Partial<AppDeps> = {}): App {
           if (id !== photoSeq) return;
           st.photo = p;
           photoError.textContent = '';
-          remove.disabled = false;
+          // The field may have been rebuilt since the choice (a change of look): enable the button shown now (R1.3-3).
+          if (removePhoto) removePhoto.disabled = false;
           redraw();
         },
         () => {

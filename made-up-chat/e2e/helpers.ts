@@ -80,6 +80,8 @@ export const SHARE_STUB = (mode: string) => {
       w.__shared.push(d);
       if (mode === 'abort') return Promise.reject(new DOMException('Share canceled', 'AbortError'));
       if (mode === 'fail') return Promise.reject(new DOMException('Permission denied', 'NotAllowedError'));
+      // Held: the test rejects it later through window.__failShare (CR-5).
+      if (mode === 'held') return new Promise<void>((_, reject) => ((w as unknown as { __failShare: () => void }).__failShare = () => reject(new DOMException('Permission denied', 'NotAllowedError'))));
       return Promise.resolve();
     },
   });

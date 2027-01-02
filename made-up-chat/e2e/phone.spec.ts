@@ -2,6 +2,7 @@
 // and AC-18 (layout with the deploy's footer, tap targets).
 import { expect, test } from '@playwright/test';
 import { SHARE_STUB, differsFromPreview, open, withFooter } from './helpers';
+import { TEST_KEY, replies, standIn } from './stand-in';
 
 test('the phone is touch-first, as AC-14 defines it', async ({ page }) => {
   await open(page);
@@ -56,6 +57,30 @@ test('AC-14: any other failure shows the picture with "Press and hold the pictur
   const link = page.getByRole('link', { name: 'Download the picture' });
   await expect(link).toHaveAttribute('download', 'made-up-chat.png');
   await expect(link).toBeFocused();
+});
+
+test('AC-14 as CR-5 words it (D-36): a share that fails after an edit shows nothing, and the next press shares the current picture', async ({ page }) => {
+  await page.addInitScript(SHARE_STUB, 'held');
+  await open(page);
+  await page.locator('button.pri').tap();
+  await page.getByLabel('Message 2', { exact: true }).fill('Edited while the share sheet was open');
+  await page.evaluate(() => (window as unknown as { __failShare: () => void }).__failShare());
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __shared: unknown[] }).__shared.length)).toBe(1);
+  await page.evaluate(() => new Promise((r) => setTimeout(r, 50)));
+  await expect(page.locator('.hold')).toBeHidden();
+  await page.locator('button.pri').tap();
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __shared: unknown[] }).__shared.length)).toBe(2);
+  const b64 = await page.evaluate(async () => {
+    const f = (window as unknown as { __shared: { files: File[] }[] }).__shared[1].files[0];
+    const bytes = new Uint8Array(await f.arrayBuffer());
+    let s = '';
+    for (const b of bytes) s += String.fromCharCode(b);
+    return btoa(s);
+  });
+  expect(await differsFromPreview(page, b64)).toBe(0);
+  // The nearest right case: a failure with no edit in between shows the picture to hold.
+  await page.evaluate(() => (window as unknown as { __failShare: () => void }).__failShare());
+  await expect(page.getByText('Press and hold the picture to save it.')).toBeVisible();
 });
 
 test('S2-6: a touch-first device without file sharing shows the picture to press and hold, with the download link', async ({ page }) => {
@@ -114,4 +139,31 @@ test('AC-18: at 375 px with the footer, no sideways scroll, the preview first, e
   const f = await page.locator('site-footer').boundingBox();
   const about = await page.locator('.about').boundingBox();
   expect(f!.y).toBeGreaterThan(about!.y);
+});
+
+test('AC-18 with AI replies (milestone 2): the replies fit at 375 px, and every control in them is at least 44 by 44', async ({ page }) => {
+  await standIn(page, () => ({ json: replies('A reply that is long enough to wrap onto a second line on a phone', 'Two', 'Three') }));
+  await withFooter(page);
+  await open(page);
+  await page.getByLabel('Your Anthropic API key').fill(TEST_KEY);
+  await page.getByRole('button', { name: 'Keep my key' }).tap();
+  await page.getByRole('button', { name: 'Add a message' }).tap();
+  await page.keyboard.type('Go on then');
+  await page.getByRole('button', { name: 'Suggest replies' }).tap();
+  await expect(page.getByLabel('Reply 3', { exact: true })).toHaveValue('Three');
+  const wide = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
+  expect(wide[0]).toBeLessThanOrEqual(wide[1]);
+  const small = await page.evaluate(() => {
+    const out: string[] = [];
+    for (const el of document.querySelectorAll('.ai button, .ai input, .ai textarea')) {
+      const e = el as HTMLElement;
+      if (e.closest('[hidden]') || e.getClientRects().length === 0) continue;
+      const r = e.getBoundingClientRect();
+      if (r.width < 44 || r.height < 44) out.push(`${e.outerHTML.slice(0, 80)} ${r.width}x${r.height}`);
+    }
+    return out;
+  });
+  expect(small).toEqual([]);
+  await page.getByRole('button', { name: 'Use this one (reply 1)' }).tap();
+  await expect(page.getByLabel('Message 8', { exact: true })).toHaveValue(/^A reply that is long/);
 });

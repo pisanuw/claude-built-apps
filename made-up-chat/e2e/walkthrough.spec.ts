@@ -291,11 +291,14 @@ test('AC-16: with a marker in every field and a photo, nothing leaves the page o
     for (const box of await page.locator('textarea').all()) await box.fill(M);
   }
   for (const t of await page.locator('.msgs input').all()) await t.fill(M);
+  // The note for AI replies too: nothing is sent until "Suggest replies" is pressed (AC-25).
+  await page.getByLabel('How should they sound?').fill(M);
   await page.getByLabel('Photo').setInputFiles({ name: `${M}.png`, mimeType: 'image/png', buffer: OG });
   await page.getByRole('button', { name: 'Claude in a browser' }).click();
   const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Save picture' }).click()]);
   await download.path();
-  await expect(page.getByText('What you type and the photo you choose stay on your device. Visits are counted without cookies.')).toBeVisible();
+  // AC-25 replaced AC-16's sentence once replies can be asked for.
+  await expect(page.getByText('What you type stays on your device unless you ask for AI replies. The photo you choose never leaves it. Visits are counted without cookies.')).toBeVisible();
   const web = requests.filter((r) => /^https?:/.test(r.url));
   expect(web.length).toBeGreaterThan(10);
   for (const r of web) {

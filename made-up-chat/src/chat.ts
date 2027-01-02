@@ -173,3 +173,18 @@ export function describe(st: Chat): string {
   const parts = st.m.filter((m) => drawnIn(st.skin, m.kind) && m.text.trim()).map((m) => who(m.kind) + m.text);
   return parts.length ? 'Preview: ' + parts.join(' ') : 'Preview: an empty chat';
 }
+
+/**
+ * Puts a chosen reply in the chat as the other side's message (AC-23): in place of the blank messages after the last
+ * message that has text, if there are any, and otherwise at the end (S2-2). Returns its index, or -1 when the chat is
+ * full and there is no blank message to replace.
+ */
+export function placeReply(st: Chat, text: string): number {
+  let at = st.m.length;
+  while (at > 0 && !st.m[at - 1].text.trim()) at--;
+  const blanks = st.m.length - at;
+  if (!blanks && st.m.length >= MAX_MESSAGES) return -1;
+  const reply: Message = { ...newMessageAfter(st, at), kind: 'them', text };
+  st.m.splice(at, blanks, reply);
+  return at;
+}

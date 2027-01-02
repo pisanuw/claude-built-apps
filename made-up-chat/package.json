@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Made-Up Chat: write both sides of a chat and save it as a phone-screen picture. Nothing you type leaves your device.",
+  "description": "Made-Up Chat: write both sides of a chat and save it as a phone-screen picture. What you type stays on your device unless you ask for AI replies.",
   "license": "MIT",
   "engines": {
     "node": ">=20"
@@ -31,5 +31,8 @@
     "typescript-eslint": "^8.19.0",
     "vite": "^6.0.7",
     "vitest": "^2.1.8"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0"
   }
 }

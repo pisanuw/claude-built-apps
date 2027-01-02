@@ -89,7 +89,8 @@ describe("the README's sentence on analytics (R1.1-1)", () => {
     for (const said of Object.values(KINDS)) expect(readme).toContain(said);
     expect(readme).toContain('that a picture was saved, shared or shown to press and hold, with the look.');
     expect(readme).toContain('Never what you type or the photo.');
-    expect(readme).toContain('None of it is sent anywhere or saved');
+    // Milestone 2: what is typed leaves only when replies are asked for (AC-25).
+    expect(readme).toContain('None of it is saved: a reload starts again. None of it is sent anywhere unless you press "Suggest replies" or "Try again".');
     expect(readme).not.toContain('Nothing is sent anywhere');
   });
 
@@ -105,5 +106,39 @@ describe("the README's sentence on analytics (R1.1-1)", () => {
     // The address is only an input to the day's hash; no column holds it.
     expect(columns).not.toContain('ip');
     expect(readme).toContain('with a key it replaces each day, and does not store the address');
+  });
+});
+
+describe("the README on AI replies and the key (milestone 2)", () => {
+  const readme = readFileSync('README.md', 'utf8').replace(/\s+/g, ' ');
+  const replies = readFileSync('src/replies.ts', 'utf8');
+  const ai = readFileSync('src/ai.ts', 'utf8');
+
+  it('says what is sent, to whom, and what never is, as src/replies.ts does it', () => {
+    expect(readme).toContain('the last 20 that have text, each cut to 500 characters');
+    expect(replies).toContain('export const LAST_MESSAGES = 20;');
+    expect(replies).toContain('export const TEXT_MAX = 500;');
+    expect(readme).toContain('The photo, the name, the title, the times and the reactions are never sent.');
+    expect(readme).toContain('straight to Anthropic, with your key');
+  });
+
+  it('says where the key is kept and how to forget it, as src/ai.ts does it', () => {
+    expect(readme).toContain('as `hintwise.anthropicKey`) until you press "Forget my key" or clear the site\'s data');
+    expect(ai).toContain("export const KEY_STORAGE = 'hintwise.anthropicKey';");
+    expect(readme).toContain('It is sent only to Anthropic, with your requests.');
+  });
+});
+
+describe('R2.1-1: every promise that words stay on the device carries the condition of AC-25', () => {
+  it('in the search description, the link preview, the link picture\'s text and the package description', () => {
+    for (const file of ['index.html', 'scripts/og-image.mjs', 'package.json', 'README.md']) {
+      const text = readFileSync(file, 'utf8').replace(/\s+/g, ' ');
+      for (const m of text.matchAll(/stays? on your device[^.]*\.|leaves? your device[^.]*\./gi)) {
+        expect(m[0], `${file}: ${m[0]}`).toMatch(/unless you ask for AI replies/);
+      }
+      expect(text, file).not.toMatch(/nothing (you type|typed)[^.]*(leaves|sent)/i);
+    }
+    expect(meta('name', 'description')).toBe('Write both sides of a made-up chat and save it as a phone-screen picture. Free, no account; what you type stays on your device unless you ask for AI replies.');
+    expect(meta('property', 'og:description')).toBe(meta('name', 'description'));
   });
 });

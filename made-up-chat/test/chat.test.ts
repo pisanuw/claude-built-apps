@@ -1,7 +1,7 @@
 // The chat model: the sketch's examples and defaults (AC-4), the kinds per look (AC-6), new messages (AC-5) and the
 // canvas's accessible name (AC-18).
 import { describe, expect, it } from 'vitest';
-import { EXAMPLES, EXAMPLE_NAMES, LOOKS, applyExample, defaultChat, describe as describeChat, drawnIn, kindsFor, newMessageAfter } from '../src/chat';
+import { EXAMPLES, EXAMPLE_NAMES, LOOKS, MAX_MESSAGES, applyExample, defaultChat, describe as describeChat, drawnIn, kindsFor, newMessageAfter, placeReply, type Kind } from '../src/chat';
 
 describe('the chat', () => {
   it('names the three looks as the spec does', () => {
@@ -61,5 +61,44 @@ describe('the chat', () => {
     expect(describeChat(st).startsWith('Preview: Today Mum: How do I turn off the computer You: Start menu')).toBe(true);
     st.m = [];
     expect(describeChat(st)).toBe('Preview: an empty chat');
+  });
+});
+
+describe('AC-23 and S2-2: where a chosen reply goes', () => {
+  const chatOf = (...m: [Kind, string][]) => {
+    const st = defaultChat();
+    st.m = m.map(([kind, text], i) => ({ kind, text, time: `9:4${i}`, reaction: '' }));
+    return st;
+  };
+  it('in place of the blank messages after the last message that has text (You "hi", then Enter\'s blank message)', () => {
+    const st = chatOf(['me', 'hi'], ['them', '']);
+    expect(placeReply(st, 'Hello there')).toBe(1);
+    expect(st.m.map((m) => [m.kind, m.text, m.time])).toEqual([
+      ['me', 'hi', '9:40'],
+      ['them', 'Hello there', '9:40'],
+    ]);
+  });
+  it('several blank messages of any kind are all replaced by the one reply', () => {
+    const st = chatOf(['them', 'yo'], ['me', 'hi'], ['them', ' '], ['me', ''], ['step', '']);
+    expect(placeReply(st, 'R')).toBe(2);
+    expect(st.m.map((m) => m.text)).toEqual(['yo', 'hi', 'R']);
+  });
+  it('with no blank message it is added at the end; a blank message earlier in the chat stays', () => {
+    const st = chatOf(['me', ''], ['them', 'a'], ['me', 'b']);
+    expect(placeReply(st, 'R')).toBe(3);
+    expect(st.m.map((m) => [m.kind, m.text])).toEqual([
+      ['me', ''],
+      ['them', 'a'],
+      ['me', 'b'],
+      ['them', 'R'],
+    ]);
+  });
+  it('a full chat takes a reply only in place of a blank message', () => {
+    const full = chatOf(...Array.from({ length: MAX_MESSAGES }, (_, i): [Kind, string] => [i % 2 ? 'them' : 'me', `m${i}`]));
+    expect(placeReply(full, 'R')).toBe(-1);
+    expect(full.m).toHaveLength(MAX_MESSAGES);
+    full.m[MAX_MESSAGES - 1].text = '';
+    expect(placeReply(full, 'R')).toBe(MAX_MESSAGES - 1);
+    expect(full.m).toHaveLength(MAX_MESSAGES);
   });
 });

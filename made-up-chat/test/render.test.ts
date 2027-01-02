@@ -124,6 +124,52 @@ describe('the shared helpers', () => {
     expect(L.map((l) => l.runs[0][0].length)).toEqual([...Array(62).fill(32), 16]);
   });
 
+  it('R1.3-1: finds the same cut as the count-down for long words too, at every cap (the search gallops, then halves)', () => {
+    for (const len of [61, 100, 257, 1000]) {
+      const gr = [...'x'.repeat(len)];
+      for (let cap = 0; cap <= len + 1; cap += cap < 70 ? 1 : 7) expect(cutPoint(gr, (n) => n <= cap), `${len} in ${cap}`).toBe(countDown(len, (n) => n <= cap));
+    }
+  });
+
+  it('R1.3-1: a chat of long words reads each grapheme boundary a bounded number of times, not the rest of the word at every cut', () => {
+    const Real = Intl.Segmenter;
+    let segments = 0;
+    class Counting extends Real {
+      override segment(input: string): Intl.Segments {
+        const inner = super.segment(input);
+        return {
+          containing: (i?: number) => inner.containing(i),
+          [Symbol.iterator]: () => {
+            const it = inner[Symbol.iterator]();
+            return { next: () => {
+              const r = it.next();
+              if (!r.done) segments++;
+              return r;
+            }, [Symbol.iterator]() { return this; } } as IterableIterator<Intl.SegmentData>;
+          },
+        } as Intl.Segments;
+      }
+    }
+    const intl = Intl as { Segmenter: typeof Intl.Segmenter };
+    intl.Segmenter = Counting;
+    try {
+      const a = g();
+      let measured = 0;
+      const measure = a.fake.measureText.bind(a.fake);
+      a.fake.measureText = (t: string) => (measured++, measure(t));
+      const text = ['x'.repeat(2000), '😂'.repeat(500), '👨‍👩‍👧‍👦'.repeat(150), 'W'.repeat(1500)].join(' ');
+      const L = wrap(a, text, 280, [17, CS]);
+      const graphemes = [...new Real().segment(text)].length;
+      // Each cut reads at most about twice the graphemes that fit on a line, and the next two: under three times the
+      // text in all. Re-segmenting the rest of the word at every cut read about 60,000 for the first word alone.
+      expect(segments).toBeLessThan(3 * graphemes);
+      expect(measured).toBeLessThan(12_000);
+      expect(L.length).toBeGreaterThan(100);
+    } finally {
+      intl.Segmenter = Real;
+    }
+  });
+
   it('draws **bold** and *italic* as runs of their own, only where asked (AC-7)', () => {
     const a = g();
     const rich = wrap(a, 'a **b** *c* ***d***', 1000, [17, CS], true);
