@@ -1,5 +1,5 @@
 /**
- * AC-25, the files themselves: every migration (0001_init.sql, 0002_rate_fast.sql) applies a second time, in order; section 5's tables row by row (columns, bounds, policies); row
+ * AC-25, the files themselves: every migration (0001_init.sql, 0002_rate_fast.sql, 0003_imports.sql) applies a second time, in order; section 5's tables row by row (columns, bounds, policies); row
  * level security on every table; every security definer function fixes search_path; the exact set of functions each
  * role can execute, the helpers for none (S3-2); a signed-in stranger sees no row; deleting a person removes every row
  * of theirs; the caps (10,000 marks, 100 items, 50,000 titles). The functions' answers are in schema-pair.test.ts and
@@ -40,6 +40,10 @@ const CONTRACT: Record<string, string> = {
   other_rated: 'p_media text, p_from_year integer, p_to_year integer, p_language text',
   export_my_data: '',
   purge_stale_titles: '',
+  // milestone 3
+  import_marks: 'p_me uuid, p_items jsonb',
+  set_together: 'p_me uuid, p_media text, p_id integer, p_on boolean',
+  answer_together: 'p_me uuid, p_media text, p_id integer, p_seen boolean',
 };
 
 async function clean() {
@@ -55,7 +59,7 @@ beforeEach(clean);
 
 describe('AC-25: the file', () => {
   it('holds one file per milestone so far, and every file applies a second time, in order, without an error', async () => {
-    expect(MIGRATION_FILES).toEqual(['0001_init.sql', '0002_rate_fast.sql']);
+    expect(MIGRATION_FILES).toEqual(['0001_init.sql', '0002_rate_fast.sql', '0003_imports.sql']);
     for (let round = 0; round < 2; round++) for (const m of MIGRATIONS) await expect(d.db.exec(m)).resolves.toBeDefined();
   });
 
@@ -194,7 +198,7 @@ describe('AC-25 and S3-2: grants', () => {
     expect(await count(`select count(*) filter (where has_schema_privilege('anon', $1, 'usage')) as n`, [S])).toBe(1);
   });
 
-  it('lets each role execute exactly the contract rows of milestones 1 and 2: none for public, anon only purge_stale_titles, the helpers for nobody', async () => {
+  it('lets each role execute exactly the contract rows of milestones 1 to 3: none for public, anon only purge_stale_titles, the helpers for nobody', async () => {
     const fns = await d.su<{ name: string; args: string; pub: boolean; anon: boolean; authn: boolean; definer: boolean; config: string[] | null; vol: string }>(
       `select p.proname as name, pg_get_function_identity_arguments(p.oid) as args,
          coalesce(p.proacl is null or exists (select 1 from aclexplode(p.proacl) a where a.grantee = 0 and a.privilege_type = 'EXECUTE'), true) as pub,
@@ -220,7 +224,7 @@ describe('AC-25 and S3-2: grants', () => {
     expect(fns.find((f) => f.name === '_claim_marks')).toMatchObject({ pub: false, anon: false, authn: false });
     // every function that writes is volatile, so each statement after a lock sees the rows committed before it
     for (const w of ['touch_person', 'start_group', 'create_invite', 'accept_invite', 'leave_group', 'remove_partner', 'set_marks', 'tap_marks', '_claim_marks', '_save_listings', '_lock_person', '_lock_catalog',
-      'delete_my_data', 'unset_marks', 'save_titles', 'set_private', 'set_sharing', 'purge_stale_titles'])
+      'delete_my_data', 'unset_marks', 'save_titles', 'set_private', 'set_sharing', 'purge_stale_titles', 'import_marks', 'set_together', 'answer_together'])
       expect([w, fns.find((f) => f.name === w)?.vol]).toEqual([w, 'v']);
   });
 
@@ -231,6 +235,8 @@ describe('AC-25 and S3-2: grants', () => {
     expect(await failure(d.as(A, `select ${S}._save_listings('[]'::jsonb)`))).toMatch(/^42501 /);
     expect(await failure(d.as(A, `select ${S}._sharing_partner($1)`, [A]))).toMatch(/^42501 /);
     expect(await failure(d.as(A, `select ${S}._partner_key($1)`, [B]))).toMatch(/^42501 /);
+    expect(await failure(d.as(A, `select * from ${S}._open_questions($1, 'movie')`, [B]))).toMatch(/^42501 /);
+    expect(await failure(d.as(A, `select ${S}._valid_imports('[]'::jsonb)`))).toMatch(/^42501 /);
     for (const fn of Object.keys(CONTRACT).filter((f) => f !== 'purge_stale_titles')) {
       const n = CONTRACT[fn] ? CONTRACT[fn].split(',').length : 0;
       expect([fn, await failure(d.as(null, `select ${S}.${fn}(${Array.from({ length: n }, () => 'null').join(', ')})`))]).toEqual([fn, expect.stringMatching(/^42501 /)]);

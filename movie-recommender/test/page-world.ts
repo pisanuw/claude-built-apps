@@ -55,8 +55,10 @@ export interface World {
   root: HTMLElement;
   storageKey: string;
   people: PersonInfo[];
-  /** Every request to `/api/titles` and `/api/details`, with the person its token named. */
-  apiCalls: { path: string; who: string | null }[];
+  /** Every request to `/api/titles`, `/api/details` and `/api/search`, with the person its token named and its body. */
+  apiCalls: { path: string; who: string | null; method: string; body?: string }[];
+  /** Every request to the Data API, with its body (AC-45: what an import sends). */
+  dbCalls: { url: string; body?: string }[];
   /** Every file the page saved ("Download my data"). */
   downloads: { name: string; text: string }[];
   /** A second page of the same browser (a reload, or a new tab): a new App over the same client and storage. */
@@ -86,13 +88,17 @@ export async function makeWorld(opts: { titles?: number; rest?: PgRest; storage?
   const rest = opts.rest ?? (await PgRest.start());
   const tmdb = fakeTmdb(opts.titles ?? 200);
   const people: PersonInfo[] = [];
-  const apiCalls: { path: string; who: string | null }[] = [];
+  const apiCalls: World['apiCalls'] = [];
+  const dbCalls: World['dbCalls'] = [];
   const downloads: { name: string; text: string }[] = [];
   const dbFetch = rest.fetch();
   const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
     const u = new URL(url);
-    if (u.pathname.startsWith('/rest/v1/')) return dbFetch(input, init);
+    if (u.pathname.startsWith('/rest/v1/')) {
+      dbCalls.push({ url, body: typeof init?.body === 'string' ? init.body : undefined });
+      return dbFetch(input, init);
+    }
     if (u.pathname === '/auth/v1/user') {
       const auth = new Headers(init?.headers).get('authorization') ?? '';
       const sub = JSON.parse(Buffer.from(auth.split('.')[1] ?? 'e30', 'base64url').toString('utf8')).sub as string | undefined;
@@ -109,8 +115,10 @@ export async function makeWorld(opts: { titles?: number; rest?: PgRest; storage?
   const apiFetch = async (path: string, init: RequestInit) => {
     const authz = new Headers(init.headers).get('authorization') ?? undefined;
     const sub = authz ? (JSON.parse(Buffer.from(authz.split('.')[1] ?? 'e30', 'base64url').toString('utf8')).sub as string) : null;
-    apiCalls.push({ path, who: sub });
-    const r = await handle({ method: 'GET', path, headers: { authorization: authz } }, { token: () => GOOD_TOKEN, tmdbFetch: tmdb.fetch, membership: membershipVia(host, ANON, dbFetch), now: () => Date.now(), health: memo });
+    const method = init.method ?? 'GET';
+    const body = typeof init.body === 'string' ? init.body : undefined;
+    apiCalls.push({ path, who: sub, method, body });
+    const r = await handle({ method, path, headers: { authorization: authz }, body }, { token: () => GOOD_TOKEN, tmdbFetch: tmdb.fetch, membership: membershipVia(host, ANON, dbFetch), now: () => Date.now(), health: memo });
     return new Response(r.body, { status: r.status, headers: r.headers });
   };
   const backend = makeBackend(client, apiFetch);
@@ -122,7 +130,7 @@ export async function makeWorld(opts: { titles?: number; rest?: PgRest; storage?
   };
   const first = page();
   const w: World = {
-    rest, tmdb, client, app: first.app, root: first.root, storageKey, people, apiCalls, downloads,
+    rest, tmdb, client, app: first.app, root: first.root, storageKey, people, apiCalls, dbCalls, downloads,
     newPage() {
       w.app.stop();
       const next = page();

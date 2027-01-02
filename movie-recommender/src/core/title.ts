@@ -66,3 +66,6 @@ export const isGridLanguage = (v: unknown): v is string => typeof v === 'string'
 
 /** The most ids one `/api/details` call takes (AC-36). */
 export const MAX_DETAIL_IDS = 20;
+
+/** The most names one `/api/search` call takes, all of one kind (AC-51). */
+export const MAX_SEARCH_NAMES = 20;

@@ -5,9 +5,9 @@ private what you thought (Loved, Liked, It was OK, Didn't like, or Can't remembe
 liked. Your rating of a title stays hidden from the other person until both of you have rated it.
 
 It is for two invited people only. It is not listed anywhere, and search engines are asked not to index it.
-Address: `https://movie-recommender.hintwise.org` (not live yet).
+Address: `https://movie-recommender.hintwise.org`.
 
-## What it does now (milestones 1 and 2)
+## What it does now (milestones 1 to 3)
 
 - **Pair up.** A HintWise admin starts the pair and makes an invitation link (valid for 7 days, used once). The
   other person opens it, signs in (Google or an emailed code) and accepts. Either can leave; the starter can remove
@@ -22,9 +22,17 @@ Address: `https://movie-recommender.hintwise.org` (not live yet).
   takes single titles out.
 - **Download my data** (a JSON file) and **Delete my data** (your marks and ratings, and your membership).
 - **A daily purge** keeps no facts from TMDB longer than 180 days, as TMDB's terms ask.
+- **Import what you watched** from Netflix ("Download all" in Viewing activity) or Prime Video (Amazon's "Request My
+  Data"; made for a format not yet seen, so it asks which column holds the title if it cannot tell, and which
+  profiles are yours). The file is read in your browser and never sent: only title names go to the film search.
+  Episodes become one series, with how many you watched. You check the list (Which one?, An episode of ...?, Not
+  found, untick anything wrong) before "Mark as seen"; an import marks titles seen and never rates them.
+- **Series by episodes watched.** The card puts first the series you watched most of, and says "You watched N
+  episodes"; series with one or two episodes come last.
+- **We watched this together.** On a title you have seen, press it: the other person is asked "Seen it?" about that
+  title, and learns nothing else of yours. You are not told their answer.
 
-Later milestones add imports from Netflix and Prime Video, suggestions for two, and what you can stream tonight
-(see the plan in the project's records).
+Later milestones add suggestions for two, and what you can stream tonight (see the plan in the project's records).
 
 ## What is stored, and where
 
@@ -35,6 +43,10 @@ Later milestones add imports from Netflix and Prime Video, suggestions for two, 
 - **Your sign-in** (email address and name): Supabase Auth, shared by HintWise apps.
 - **Facts about films and series** (names, years, posters' paths): a shared cache with no person in it, from
   [TMDB](https://www.themoviedb.org/). Posters load from TMDB's image server.
+- **"We watched this together" presses**, and for each mark its source (a tap, Netflix or Prime Video), the episode
+  count from an import and whether you answered a "Seen it?": in the same database.
+- **An imported file**: only in your browser's memory while the page is open. The names in it go to TMDB's search
+  through the app's function, which keeps and logs none of them.
 - **In your browser**: the sign-in, a random browser id, an invitation code for at most an hour, the decades you
   picked, and your light or dark choice.
 
@@ -64,6 +76,8 @@ npm run e2e        # Playwright: two people on a stand-in back end; MR_CHROMIUM=
   real Postgres:
   `MR_PG_URL=postgres://postgres:race@127.0.0.1:55441/postgres` (CI starts one).
 - The function at `/api/*` (`src/server/`) holds `TMDB_READ_TOKEN`. Tests and builds use made-up TMDB answers only.
+  `/api/search` takes names in a POST body only and logs nothing. The import's parser is `src/core/imports.ts`;
+  every test file is invented.
 - The scheduled function `purge` (`src/server/purge*.ts`) runs daily (its schedule is in the built file) and calls
   `purge_stale_titles` as `anon`, the one database function `anon` may run. It answers `{"ok":true}` only, with no
   count.

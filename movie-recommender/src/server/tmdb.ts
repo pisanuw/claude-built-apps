@@ -9,6 +9,7 @@
  * shape, and a result with no name in either field left out. The database functions then never see a value they
  * would refuse.
  */
+import { exactMatches } from '../core/match';
 import { DECADES as PICKABLE, intIn, LANGUAGE, MAX_GENRES, MAX_INT, MAX_NAME, MAX_POSTER, MAX_YEAR, MIN_YEAR, POSTER, type Media, type TitleItem } from '../core/title';
 
 export const TMDB_API = 'https://api.themoviedb.org/3';
@@ -184,6 +185,30 @@ export async function details(media: Media, ids: readonly number[], token: strin
     }),
   );
   return got.filter((t): t is TitleItem => t !== null);
+}
+
+/** The most results `/api/search` gives for one name (AC-51). */
+export const SEARCH_RESULTS = 5;
+
+/**
+ * TMDB's title search for one name of a kind (AC-51), adult titles left out: at most 5 results with the mapped fields,
+ * those with the same name (case, accents and punctuation ignored, AC-43) first, so that a name TMDB lists below four
+ * others is still matched. The name goes to TMDB in the search's query, as TMDB's API asks; the page sends it to the
+ * function in a POST body only (AC-45).
+ */
+export async function search(media: Media, name: string, token: string | undefined, fetchImpl: typeof fetch): Promise<TitleItem[]> {
+  const body = (await get(`/search/${media}`, { query: name, include_adult: 'false', page: '1' }, token, fetchImpl)) as { results?: unknown } | null;
+  const results = Array.isArray(body?.results) ? body.results : [];
+  const ids = new Set<number>();
+  const items: TitleItem[] = [];
+  for (const r of results) {
+    const t = mapResult(media, r);
+    if (!t || ids.has(t.id)) continue;
+    ids.add(t.id);
+    items.push(t);
+  }
+  const same = new Set(exactMatches(name, items));
+  return [...items.filter((t) => same.has(t)), ...items.filter((t) => !same.has(t))].slice(0, SEARCH_RESULTS);
 }
 
 /** Whether TMDB accepts the token (AC-18), as one word. */

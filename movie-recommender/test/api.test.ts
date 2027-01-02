@@ -143,7 +143,7 @@ describe('AC-17: /api/titles', () => {
   });
 
   it('answers 404 to another path and 405 to another method', async () => {
-    expect((await handle({ method: 'GET', path: '/api/search' }, deps())).status).toBe(404);
+    expect((await handle({ method: 'GET', path: '/api/people' }, deps())).status).toBe(404);
     expect((await handle({ method: 'POST', path: '/api/titles?kind=movie&decade=1990&page=1', headers: { authorization: 'Bearer x' } }, deps())).status).toBe(405);
     expect((await handle({ method: 'POST', path: '/api/health' }, deps())).status).toBe(405);
     expect(routeOf('/.netlify/functions/api/titles/')).toBe('/titles');
@@ -154,7 +154,7 @@ describe('AC-17: /api/titles', () => {
   it('marks every answer noindex itself, whatever Netlify does with _headers', async () => {
     const answers = [
       await handle({ method: 'GET', path: '/api/health' }, deps()),
-      await handle({ method: 'GET', path: '/api/search' }, deps()),
+      await handle({ method: 'GET', path: '/api/people' }, deps()),
       await handle({ method: 'GET', path: '/api/titles?kind=movie&decade=1990&page=1' }, deps()),
       await titles('kind=movie&decade=1990&page=1'),
     ];

@@ -168,7 +168,7 @@ describe('my_marks', () => {
 });
 
 describe('next_to_rate (AC-10, AC-12)', () => {
-  it('lists own seen titles of one kind with no rating and no "Can\'t remember", by when marked, then votes; waiting counts them', async () => {
+  it('lists own seen titles of one kind with no rating and no "Can\'t remember", by votes (M3, AC-47: no longer by when marked); waiting counts them', async () => {
     await tap(A, [['movie', 1, true], ['movie', 2, false], ['movie', 3, true], ['tv', 4, true]]);
     await d.su(`update ${S}.marks set created_at = now() - interval '1 hour' where tmdb_id = 3`);
     await tap(A, [['movie', 5, true], ['movie', 6, true]]);
@@ -178,9 +178,10 @@ describe('next_to_rate (AC-10, AC-12)', () => {
     await tap(B, [['movie', 8, true]]);
     const r = await d.rpc<{ ok: boolean; me: string; items: Record<string, unknown>[]; waiting: number }>(A, 'next_to_rate', ['movie', 20]);
     expect(r.me).toBe(A);
-    expect(r.items.map((i) => i.id)).toEqual([3, 1, 7]);
-    expect(r.items[0]).toEqual({ media: 'movie', id: 3, name: 'Invented Title 3', year: 1993, poster: '/p3.jpg', language: 'en', stale: false, episodes: null });
-    expect(r.items[2]).toEqual({ media: 'movie', id: 7, name: null, year: null, poster: null, language: null, stale: true, episodes: null });
+    // title 3 was marked an hour earlier, but 1 has more votes (999 to 997); 7 has no stored title, so no votes
+    expect(r.items.map((i) => i.id)).toEqual([1, 3, 7]);
+    expect(r.items[1]).toEqual({ media: 'movie', id: 3, name: 'Invented Title 3', year: 1993, poster: '/p3.jpg', language: 'en', stale: false, episodes: null, question: null, together: false, few: false });
+    expect(r.items[2]).toEqual({ media: 'movie', id: 7, name: null, year: null, poster: null, language: null, stale: true, episodes: null, question: null, together: false, few: false });
     expect(r.waiting).toBe(3);
     // the Films card never shows a series, and the reverse
     const tv = await d.rpc<{ items: Record<string, unknown>[]; waiting: number }>(A, 'next_to_rate', ['tv', 20]);
@@ -190,7 +191,7 @@ describe('next_to_rate (AC-10, AC-12)', () => {
     const one = await d.rpc<{ items: unknown[]; waiting: number }>(A, 'next_to_rate', ['movie', 1]);
     expect([one.items.length, one.waiting]).toEqual([1, 3]);
     // stale after 150 days
-    await d.su(`update ${S}.titles set fetched_at = now() - interval '151 days' where tmdb_id = 3`);
+    await d.su(`update ${S}.titles set fetched_at = now() - interval '151 days' where tmdb_id = 1`);
     expect((await d.rpc<{ items: { stale: boolean }[] }>(A, 'next_to_rate', ['movie', 1])).items[0].stale).toBe(true);
   });
 

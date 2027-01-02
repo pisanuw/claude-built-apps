@@ -52,7 +52,8 @@ async function build(v: Variant): Promise<Db> {
     await d.su(`insert into ${S}.marks (user_id, media, tmdb_id, seen, rating, skipped, intent, private, source, episodes, together_answered, created_at)
                 values ($1, $2, $3::integer, $4, $5, $6, $7, $8, $9, $10, $11, now() - $3::integer * interval '1 day')`,
       [B, m, id, r.seen, r.rating, r.skipped, r.intent ?? null, r.private ?? false, r.source ?? 'tap', r.episodes ?? null, r.answered ?? false]);
-    if (r.answered && r.seen) await d.su(`insert into ${S}.together (user_id, with_user, media, tmdb_id) values ($1, $2, $3, $4) on conflict do nothing`, [B, A, m, id]);
+    // no together row of B's here: from M3 a press of B's is what section 5 lets A learn (a "Seen it?" question in A's
+    // queue), so it has twin tests of its own (test/twin-m3.test.ts, AC-49 and AC-50)
   }
   await d.rpc(A, 'touch_person');
   await d.rpc(B, 'touch_person');
@@ -114,7 +115,20 @@ async function script(d: Db): Promise<[string, unknown][]> {
   await call('purge_stale_titles', 'purge_stale_titles');
   await call('unset_marks', 'unset_marks', [A, [{ media: 'movie', id: 7 }, { media: 'movie', id: 6 }]]);
   await call('my_ratings after', 'my_ratings', [null, null, null, 0, 60]);
+  // milestone 3, sharing off: an import of titles only B's rows differ on, a press on one of them and its take-back, an
+  // answer with no question open, and the reads after them
+  await call('import_marks', 'import_marks', [A, [{ media: 'movie', id: 9, source: 'netflix', episodes: null, title: titleItem(9) }, { media: 'tv', id: 10, source: 'prime', episodes: 4, title: null }]]);
+  await call('import_marks again', 'import_marks', [A, [{ media: 'tv', id: 10, source: 'prime', episodes: 2, title: null }]]);
+  await call('set_together on', 'set_together', [A, 'movie', 9, true]);
+  for (const m of ['movie', 'tv']) await call(`next_to_rate ${m} after the import`, 'next_to_rate', [m, 20]);
+  await call('my_ratings after the import', 'my_ratings', [null, null, null, 0, 60]);
+  await call('export after the press', 'export_my_data');
+  await call('set_together off', 'set_together', [A, 'movie', 9, false]);
+  await call('set_together on a title not seen', 'set_together', [A, 'movie', 6, true]);
+  await call('answer_together with no question', 'answer_together', [A, 'tv', 10, true]);
+  await call('import_marks of 101 items (bad_input)', 'import_marks', [A, Array.from({ length: 101 }, (_, i) => ({ media: 'movie', id: 100 + i, source: 'netflix', episodes: null, title: null }))]);
   await call('remove_partner', 'remove_partner', [A]);
+  await call('set_together alone', 'set_together', [A, 'movie', 9, true]);
   await call('both_liked alone', 'both_liked', [null, 0, 60, null]);
   await call('my_status alone', 'my_status');
   await call('leave_group', 'leave_group', [A]);
@@ -138,7 +152,7 @@ describe('AC-14: twin databases that differ only in B\'s rows on titles A has no
     }
   }, 120_000);
 
-  it('give A identical answers from every function of 0001 a member can call, codes and times aside', () => {
+  it('give A identical answers from every function of 0001 to 0003 a member can call, codes and times aside', () => {
     for (let i = 1; i < answers.length; i++) expect([`twin ${i}`, answers[i]]).toEqual([`twin ${i}`, answers[0]]);
   });
 
@@ -225,8 +239,9 @@ describe('AC-34: with sharing on, B\'s rating values and B\'s unrated marks chan
 
   it('are real twins with sharing on: B\'s rated titles move up A\'s queue and fill other_rated, the private one never', () => {
     const calls = new Map(answers[0]);
-    expect((calls.get('next_to_rate movie 20') as { items: { id: number }[] }).items.map((i) => i.id)).toEqual([1, 4, 3, 5, 14]);
-    expect((calls.get('next_to_rate tv 20') as { items: { id: number }[] }).items.map((i) => i.id)).toEqual([2, 6, 14]);
+    // B's rated titles first, then by votes (100 a title number, M3's AC-47)
+    expect((calls.get('next_to_rate movie 20') as { items: { id: number }[] }).items.map((i) => i.id)).toEqual([4, 1, 14, 5, 3]);
+    expect((calls.get('next_to_rate tv 20') as { items: { id: number }[] }).items.map((i) => i.id)).toEqual([2, 14, 6]);
     const other = (calls.get('other_rated movie 1870-2100 null') as { items: { id: number }[] }).items.map((i) => i.id);
     expect(other).toHaveLength(6);
     for (const id of other) expect([7, 9, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]).toContain(id);

@@ -23,8 +23,16 @@ export interface FakeTmdb {
   total: number;
   /** Replaces the results of a page when set. */
   override?: (media: 'movie' | 'tv', page: number) => unknown[] | undefined;
+  /** The results of `/3/search/{movie,tv}` for a query (TMDB's list shape); none when unset. */
+  search?: (media: 'movie' | 'tv', query: string) => unknown[];
   /** When set, a request waits for the promise it returns (a held answer: a slow TMDB, without a clock). */
   hold?: (url: URL) => Promise<void> | undefined;
+}
+
+/** An invented search result of a kind with a given id, name and year (TMDB's list shape). */
+export function namedResult(media: 'movie' | 'tv', id: number, name: string, year = 1999, over: Record<string, unknown> = {}): Record<string, unknown> {
+  const common = { id, poster_path: `/s${id}.jpg`, original_language: 'en', genre_ids: [18], vote_count: 500, adult: false, ...over };
+  return media === 'movie' ? { title: name, original_title: name, release_date: `${year}-05-01`, ...common } : { name, original_name: name, first_air_date: `${year}-05-01`, ...common };
 }
 
 /** A gate for `hold`: `wait` is pending until `open()` is called. */
@@ -53,6 +61,12 @@ export function fakeTmdb(total = 200): FakeTmdb {
       const u = new URL(url);
       await f.hold?.(u);
       if (u.pathname === '/3/authentication') return Response.json({ success: true, status_code: 1, status_message: 'Success.' });
+      const found = /^\/3\/search\/(movie|tv)$/.exec(u.pathname);
+      if (found) {
+        const media = found[1] as 'movie' | 'tv';
+        const results = f.search?.(media, u.searchParams.get('query') ?? '') ?? [];
+        return Response.json({ page: 1, results, total_pages: 1, total_results: results.length });
+      }
       const one = /^\/3\/(movie|tv)\/(\d+)$/.exec(u.pathname);
       if (one) {
         // a title's details: genres as objects, as TMDB gives them; an id beyond the made-up list is unknown (404)

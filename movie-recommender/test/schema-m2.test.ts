@@ -90,7 +90,7 @@ describe('unset_marks, my_ratings and set_private (AC-30, AC-37)', () => {
     const all = await d.rpc<{ ok: boolean; me: string; items: Record<string, unknown>[]; more: boolean }>(A, 'my_ratings', [null, null, null, 0, 60]);
     expect(all).toMatchObject({ ok: true, me: A, more: false });
     expect(all.items.map((i) => [i.media, i.id, i.rating, i.skipped, i.private])).toEqual([['movie', 1, 4, false, false], ['movie', 2, 2, false, false], ['tv', 3, null, false, false], ['movie', 4, null, true, false]]);
-    expect(all.items[0]).toEqual({ media: 'movie', id: 1, name: 'Invented Title 1', year: 1991, poster: '/p1.jpg', language: 'fr', stale: false, rating: 4, skipped: false, private: false });
+    expect(all.items[0]).toEqual({ media: 'movie', id: 1, name: 'Invented Title 1', year: 1991, poster: '/p1.jpg', language: 'fr', stale: false, rating: 4, skipped: false, private: false, together: false });
     expect(ids(await d.rpc(A, 'my_ratings', ['tv', null, null, 0, 60]))).toEqual([3]);
     expect(ids(await d.rpc(A, 'my_ratings', [null, 0, null, 0, 60]))).toEqual([3, 4]);
     expect(ids(await d.rpc(A, 'my_ratings', [null, 2, null, 0, 60]))).toEqual([2]);
@@ -211,15 +211,16 @@ describe('set_sharing, other_rated and next_to_rate (AC-32, AC-33, AC-37)', () =
   it('next_to_rate: with sharing on for both, own waiting titles the other rated (not private) come first', async () => {
     await bRated();
     for (const id of [10, 11, 20, 3, 21]) await tap(A, 'movie', id, true);
-    await d.su(`update ${S}.marks set created_at = now() - ((100 - tmdb_id) || ' minutes')::interval where user_id = $1`, [A]);
+    // from M3 the queue goes by votes (AC-47): title 3 gets the fewest, so only sharing can move it up
+    await d.su(`update ${S}.titles set vote_count = case when tmdb_id = 3 then 0 else 1000 - tmdb_id end where media = 'movie'`);
     const order = async () => (await d.rpc<{ items: { id: number }[]; waiting: number }>(A, 'next_to_rate', ['movie', 20]));
-    expect(ids(await order())).toEqual([3, 10, 11, 20, 21]);
+    expect(ids(await order())).toEqual([10, 11, 20, 21, 3]);
     await share(A, true);
     await share(B, true);
     const on = await order();
     // 3 is rated by B; 10 is only seen by B; 11 is B's but private: only 3 moves up
     expect(ids(on)).toEqual([3, 10, 11, 20, 21]);
-    await d.su(`update ${S}.marks set created_at = now() - (tmdb_id || ' minutes')::interval where user_id = $1`, [A]);
+    await d.su(`update ${S}.titles set vote_count = case when tmdb_id = 3 then 0 else tmdb_id end where media = 'movie'`);
     expect(ids(await order())).toEqual([3, 21, 20, 11, 10]);
     await share(A, false);
     expect(ids(await order())).toEqual([21, 20, 11, 10, 3]);
@@ -355,15 +356,18 @@ describe('R2.2-3: listings no one refers to cannot fill the catalog', () => {
     expect(await d.rpc(null, 'purge_stale_titles')).toEqual({ ok: true });
     expect(await count(`select count(*) as n from ${S}.titles where tmdb_id > 900000`)).toBe(100);
     expect(await tap(B, 'movie', 900001, false, null)).toEqual({ ok: true, saved: 1 });
+    // R2.3-3 (a): below a full catalog, a batch with a new listing clears nothing: the 100 unreferenced listings stay
+    expect(await tap(A, 'movie', 3, true)).toEqual({ ok: true, saved: 1 });
+    expect(await count(`select count(*) as n from ${S}.titles where tmdb_id > 900000`)).toBe(100);
     // the rest of the catalog, each title marked by B: 50,000 in all
-    await d.su(`insert into ${S}.titles (media, tmdb_id, fetched_at) select 'tv', g, now() from generate_series(1, 49899) g`);
-    await d.su(`insert into ${S}.marks (user_id, media, tmdb_id, seen) select $1, 'tv', g, false from generate_series(1, 49899) g`, [B]);
+    await d.su(`insert into ${S}.titles (media, tmdb_id, fetched_at) select 'tv', g, now() from generate_series(1, 49898) g`);
+    await d.su(`insert into ${S}.marks (user_id, media, tmdb_id, seen) select $1, 'tv', g, false from generate_series(1, 49898) g`, [B]);
     expect(await count(`select count(*) as n from ${S}.titles`)).toBe(50000);
     // a new title: the 99 listings no one refers to go first, then it fits (900002 with it, now marked again)
     expect(await d.rpc(A, 'tap_marks', [A, [{ media: 'movie', id: 5, seen: true, title: titleItem(5) }, { media: 'movie', id: 900002, seen: true, title: titleItem(2) }]])).toEqual({ ok: true, saved: 2 });
     expect(await count(`select count(*) as n from ${S}.titles`)).toBe(49903);
     expect(await count(`select count(*) as n from ${S}.marks where user_id = $1 and tmdb_id = 900001`, [B])).toBe(1);
-    expect((await d.su<{ id: number }>(`select tmdb_id as id from ${S}.titles where media = 'movie' order by tmdb_id`)).map((r) => r.id)).toEqual([1, 5, 900001, 900002]);
+    expect((await d.su<{ id: number }>(`select tmdb_id as id from ${S}.titles where media = 'movie' order by tmdb_id`)).map((r) => r.id)).toEqual([1, 3, 5, 900001, 900002]);
     expect(await count(`select count(*) as n from ${S}.titles t where not exists (select 1 from ${S}.marks m where m.media = t.media and m.tmdb_id = t.tmdb_id)`)).toBe(0);
     // full of titles someone refers to: catalog_full, and nothing is deleted or written
     await d.su(`insert into ${S}.titles (media, tmdb_id, fetched_at) select 'tv', g, now() from generate_series(49900, 49996) g`);

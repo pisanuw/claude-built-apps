@@ -35,7 +35,7 @@ describe('AC-22: the About page', () => {
     expect(text).toContain(ABOVE_TABLE);
     const rows = [...page.querySelectorAll('tbody tr')].map((tr) => tr.querySelector('th')!.textContent);
     expect(rows).toEqual(DATA_ROWS.map((r) => r[0]));
-    expect(rows).toHaveLength(9);
+    expect(rows).toHaveLength(12);
     // CR-9: neither is shown when the other joined
     const pairRow = [...page.querySelectorAll('tbody tr')].find((tr) => tr.querySelector('th')!.textContent === 'Your pair, and when you joined it')!;
     expect(pairRow.querySelectorAll('td')[2].textContent).toBe('The two of you see that you are paired; neither is shown when the other joined; the database\'s administrator');
@@ -45,7 +45,13 @@ describe('AC-22: the About page', () => {
     for (const must of ['email address', 'first and last used', 'pair', 'sharing choice', 'invitation', 'ratings', 'Keep to myself', 'Poster', 'decades you picked', 'Visits']) expect(rows.join(' ')).toContain(must);
     // milestone 2: the download column, and both controls with what they do
     expect([...page.querySelectorAll('thead th')].map((t) => t.textContent)).toEqual(['What', 'Where', 'Kept until', 'Who sees it', 'In your download', 'Who processes it']);
-    expect(DATA_ROWS.map((r) => r[4])).toEqual(['No (it is your account\'s, not this app\'s)', 'Yes', 'Yes (when you joined)', 'Yes', 'No', 'Yes', 'No', 'No', 'No']);
+    expect(DATA_ROWS.map((r) => r[4])).toEqual(['No (it is your account\'s, not this app\'s)', 'Yes', 'Yes (when you joined)', 'Yes', 'No', 'Yes (your own presses; never the other person\'s answer)', 'Yes', 'No', 'No', 'No', 'No', 'No']);
+    // milestone 3: the presses, the imported file and the names searched, and what a press tells the other
+    for (const must of ['"We watched this together" presses', 'episode count from an import', 'Title names searched', 'A file you import']) expect(rows.join(' ')).toContain(must);
+    const fileRow = [...page.querySelectorAll('tbody tr')].find((tr) => tr.querySelector('th')!.textContent!.startsWith('A file you import'))!;
+    expect([...fileRow.querySelectorAll('td')].map((td) => td.textContent)).toEqual(['Your browser\'s memory only; it is never sent', 'Until you close or leave the page', 'You', 'No', 'None']);
+    expect(text).toContain('You are not told their answer.');
+    expect(text).toContain('the titles you pressed "We watched this together" on');
     expect(text).toContain('press "Download my data"');
     expect(text).toContain('press "Delete my data"');
     expect(text).toContain('the decades you picked for the grid;');
@@ -57,8 +63,8 @@ describe('AC-22: the About page', () => {
     expect(text).toContain(CODE_LOG);
     expect(text).toContain('30 days');
     expect(text).toContain('Delete my account');
-    // only what milestone 2 has
-    for (const later of ['watched together', 'Import', 'Tonight', 'JustWatch', 'Show me', 'New for both', 'Want to see']) expect([later, text.includes(later)]).toEqual([later, false]);
+    // only what milestone 3 has
+    for (const later of ['Tonight', 'JustWatch', 'Show me', 'New for both', 'Want to see']) expect([later, text.includes(later)]).toEqual([later, false]);
   });
 
   it('is reachable signed out and signed in, and its logo is smaller than the app\'s name in the stylesheet', async () => {

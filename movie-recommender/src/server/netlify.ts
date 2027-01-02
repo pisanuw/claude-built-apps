@@ -16,6 +16,8 @@ interface NetlifyEvent {
   rawQuery?: string;
   httpMethod?: string;
   headers?: Record<string, string | undefined>;
+  body?: string | null;
+  isBase64Encoded?: boolean;
 }
 
 const memo: HealthMemo = {};
@@ -36,10 +38,12 @@ export const handler = async (event: NetlifyEvent) => {
       // keep event.path
     }
   }
+  // the body of a POST (/api/search), as text; Netlify may hand it over in base64
+  const body = typeof event.body === 'string' ? (event.isBase64Encoded ? Buffer.from(event.body, 'base64').toString('utf8') : event.body) : undefined;
   const baked = { url: typeof __SUPABASE_URL__ === 'string' ? __SUPABASE_URL__ : '', key: typeof __SUPABASE_ANON_KEY__ === 'string' ? __SUPABASE_ANON_KEY__ : '' };
   const { url, key } = envValues(process.env, baked);
   const res = await handle(
-    { method: event.httpMethod ?? 'GET', path, query, headers: event.headers },
+    { method: event.httpMethod ?? 'GET', path, query, headers: event.headers, body },
     { token: () => process.env.TMDB_READ_TOKEN, tmdbFetch: fetch, membership: membershipVia(url, key, fetch), now: () => Date.now(), health: memo },
   );
   return { statusCode: res.status, headers: res.headers, body: res.body };
