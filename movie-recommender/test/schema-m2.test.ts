@@ -90,7 +90,7 @@ describe('unset_marks, my_ratings and set_private (AC-30, AC-37)', () => {
     const all = await d.rpc<{ ok: boolean; me: string; items: Record<string, unknown>[]; more: boolean }>(A, 'my_ratings', [null, null, null, 0, 60]);
     expect(all).toMatchObject({ ok: true, me: A, more: false });
     expect(all.items.map((i) => [i.media, i.id, i.rating, i.skipped, i.private])).toEqual([['movie', 1, 4, false, false], ['movie', 2, 2, false, false], ['tv', 3, null, false, false], ['movie', 4, null, true, false]]);
-    expect(all.items[0]).toEqual({ media: 'movie', id: 1, name: 'Invented Title 1', year: 1991, poster: '/p1.jpg', language: 'fr', stale: false, rating: 4, skipped: false, private: false });
+    expect(all.items[0]).toEqual({ media: 'movie', id: 1, name: 'Invented Title 1', year: 1991, poster: '/p1.jpg', language: 'fr', stale: false, rating: 4, skipped: false, private: false, together: false });
     expect(ids(await d.rpc(A, 'my_ratings', ['tv', null, null, 0, 60]))).toEqual([3]);
     expect(ids(await d.rpc(A, 'my_ratings', [null, 0, null, 0, 60]))).toEqual([3, 4]);
     expect(ids(await d.rpc(A, 'my_ratings', [null, 2, null, 0, 60]))).toEqual([2]);
@@ -211,15 +211,16 @@ describe('set_sharing, other_rated and next_to_rate (AC-32, AC-33, AC-37)', () =
   it('next_to_rate: with sharing on for both, own waiting titles the other rated (not private) come first', async () => {
     await bRated();
     for (const id of [10, 11, 20, 3, 21]) await tap(A, 'movie', id, true);
-    await d.su(`update ${S}.marks set created_at = now() - ((100 - tmdb_id) || ' minutes')::interval where user_id = $1`, [A]);
+    // from M3 the queue goes by votes (AC-47): title 3 gets the fewest, so only sharing can move it up
+    await d.su(`update ${S}.titles set vote_count = case when tmdb_id = 3 then 0 else 1000 - tmdb_id end where media = 'movie'`);
     const order = async () => (await d.rpc<{ items: { id: number }[]; waiting: number }>(A, 'next_to_rate', ['movie', 20]));
-    expect(ids(await order())).toEqual([3, 10, 11, 20, 21]);
+    expect(ids(await order())).toEqual([10, 11, 20, 21, 3]);
     await share(A, true);
     await share(B, true);
     const on = await order();
     // 3 is rated by B; 10 is only seen by B; 11 is B's but private: only 3 moves up
     expect(ids(on)).toEqual([3, 10, 11, 20, 21]);
-    await d.su(`update ${S}.marks set created_at = now() - (tmdb_id || ' minutes')::interval where user_id = $1`, [A]);
+    await d.su(`update ${S}.titles set vote_count = case when tmdb_id = 3 then 0 else tmdb_id end where media = 'movie'`);
     expect(ids(await order())).toEqual([3, 21, 20, 11, 10]);
     await share(A, false);
     expect(ids(await order())).toEqual([21, 20, 11, 10, 3]);

@@ -1,7 +1,8 @@
 /**
  * The cases that need separate connections, on a real Postgres (PGlite has one): AC-7 (two people accepting one code
  * at the same moment: exactly one joins), AC-25 (the 10,000-mark cap when two set_marks calls, or a set_marks and a
- * tap_marks, run at once) and R2.1-9 (the purge takes the catalog lock only when something is old). It needs a
+ * tap_marks, run at once), R2.1-9 (the purge takes the catalog lock only when something is old), AC-44 (the cap with an
+ * import beside a set_marks call) and R1.1-6 (set_together and answer_together beside remove_partner and leave_group). It needs a
  * throwaway server, for example:
  *   docker run -d --rm -e POSTGRES_PASSWORD=race -p 127.0.0.1:55441:5432 postgres:17
  *   MR_PG_URL=postgres://postgres:race@127.0.0.1:55441/postgres npx vitest run test/schema-race.test.ts
@@ -178,6 +179,95 @@ describe.skipIf(!URL_)('concurrent calls on a real Postgres', () => {
     expect(await p3).toEqual({ ok: true, saved: 5 });
     await t2.query('commit');
     expect(await marksOf(b)).toBe(10000);
+  });
+
+  it('AC-44: an import beside a set_marks call at once cannot take a person past 10,000 marks, in either order', async () => {
+    const { a } = await pair();
+    await setup.query(`insert into ${S}.marks (user_id, media, tmdb_id, seen) select $1, 'tv', g, true from generate_series(1, 9950) g`, [a]);
+    const imports = (n: number, from: number) => Array.from({ length: n }, (_, i) => ({ media: 'movie', id: from + i, source: 'netflix', episodes: null, title: null }));
+    const [t1, t2] = [await connect(), await connect()];
+    const pid2 = await pidOf(t2);
+    await begin(t1, a);
+    await begin(t2, a);
+    expect(await call(t1, 'set_marks', [a, items(40, 1)])).toEqual({ ok: true, saved: 40 });
+    const p2 = call(t2, 'import_marks', [a, imports(40, 1001)]);
+    expect(await waitsOnLock(pid2)).toBe('advisory');
+    await t1.query('commit');
+    expect(await p2).toEqual({ ok: false, error: 'too_many' });
+    await t2.query('commit');
+    expect(await marksOf(a)).toBe(9990);
+    // the other order: the import holds the lock, the rating card's call waits and is refused
+    await begin(t1, a);
+    await begin(t2, a);
+    expect(await call(t1, 'import_marks', [a, imports(10, 2001)])).toEqual({ ok: true, saved: 10 });
+    const p3 = call(t2, 'set_marks', [a, items(1, 3001)]);
+    expect(await waitsOnLock(pid2)).toBe('advisory');
+    await t1.query('commit');
+    expect(await p3).toEqual({ ok: false, error: 'too_many' });
+    await t2.query('commit');
+    expect(await marksOf(a)).toBe(10000);
+  });
+
+  it('R1.1-6: a press beside remove_partner waits on the group row, then finds no partner; no together row is left', async () => {
+    const { a, b } = await pair();
+    await rpc(b, 'set_marks', [b, items(1, 1)]);
+    const [t1, t2] = [await connect(), await connect()];
+    const pid2 = await pidOf(t2);
+    await begin(t1, a);
+    await begin(t2, b);
+    expect(await call(t1, 'remove_partner', [a])).toEqual({ ok: true });
+    const p2 = call(t2, 'set_together', [b, 'movie', 1, true]);
+    // B waits on the group row that remove_partner holds for update (a row lock shows as the holder's transaction)
+    expect(await waitsOnLock(pid2)).toMatch(/^(transactionid|tuple)$/);
+    await t1.query('commit');
+    expect(await p2).toEqual({ ok: false, error: 'not_member' });
+    await t2.query('commit');
+    expect(Number((await setup.query(`select count(*)::int n from ${S}.together`)).rows[0].n)).toBe(0);
+  });
+
+  it('R1.1-6: an answer beside remove_partner waits on the group row, then writes nothing; a press beside the starter leaving does the same', async () => {
+    const { a, b } = await pair();
+    await rpc(a, 'set_marks', [a, items(2, 1)]);
+    expect(await rpc(a, 'set_together', [a, 'movie', 1, true])).toEqual({ ok: true });
+    const [t1, t2] = [await connect(), await connect()];
+    const pid2 = await pidOf(t2);
+    await begin(t1, a);
+    await begin(t2, b);
+    expect(await call(t1, 'remove_partner', [a])).toEqual({ ok: true });
+    const p2 = call(t2, 'answer_together', [b, 'movie', 1, true]);
+    expect(await waitsOnLock(pid2)).toMatch(/^(transactionid|tuple)$/);
+    await t1.query('commit');
+    expect(await p2).toEqual({ ok: false, error: 'not_member' });
+    await t2.query('commit');
+    expect(await marksOf(b)).toBe(0);
+    // the starter leaving deletes the group: B's press waits, then finds no group
+    const inv = await rpc(a, 'create_invite', [a]);
+    expect(await rpc(b, 'accept_invite', [b, inv.code])).toEqual({ ok: true });
+    await rpc(b, 'set_marks', [b, items(1, 5)]);
+    await begin(t1, a);
+    await begin(t2, b);
+    expect(await call(t1, 'leave_group', [a])).toEqual({ ok: true });
+    const p3 = call(t2, 'set_together', [b, 'movie', 5, true]);
+    expect(await waitsOnLock(pid2)).toMatch(/^(transactionid|tuple)$/);
+    await t1.query('commit');
+    expect(await p3).toEqual({ ok: false, error: 'not_member' });
+    await t2.query('commit');
+    expect(Number((await setup.query(`select count(*)::int n from ${S}.together`)).rows[0].n)).toBe(0);
+  });
+
+  it('R1.1-6, the nearest right case: a press with the pair unchanged takes the group row for share and does not wait for another press', async () => {
+    const { a, b } = await pair();
+    await rpc(a, 'set_marks', [a, items(1, 1)]);
+    await rpc(b, 'set_marks', [b, items(1, 1)]);
+    const [t1, t2] = [await connect(), await connect()];
+    await begin(t1, a);
+    await begin(t2, b);
+    expect(await call(t1, 'set_together', [a, 'movie', 1, true])).toEqual({ ok: true });
+    // for share does not block another for share: B's press answers while A's transaction is still open
+    expect(await call(t2, 'set_together', [b, 'movie', 1, true])).toEqual({ ok: true });
+    await t1.query('commit');
+    await t2.query('commit');
+    expect(Number((await setup.query(`select count(*)::int n from ${S}.together`)).rows[0].n)).toBe(2);
   });
 
   it('R2.1-9: with nothing older than 180 days, anon\'s purge takes no catalog lock; with something old, it waits for it', async () => {
