@@ -21,12 +21,15 @@ export default defineConfig({
   expect: { timeout: 10_000 },
   use: { baseURL: `http://localhost:${PORT}`, launchOptions },
   projects: [
-    { name: 'desktop', testIgnore: /(phone|free)\.spec\.ts$/, use: { ...devices['Desktop Chrome'], viewport: { width: 1280, height: 900 }, launchOptions } },
+    { name: 'desktop', testIgnore: /(phone|free|lighthouse)\.spec\.ts$/, use: { ...devices['Desktop Chrome'], viewport: { width: 1280, height: 900 }, launchOptions } },
     {
       name: 'free',
       testMatch: /free\.spec\.ts$/,
       use: { ...devices['Desktop Chrome'], baseURL: `http://localhost:${FREE_PORT}`, viewport: { width: 1280, height: 900 }, launchOptions },
     },
+    // AC-31 measures the page's speed, so it runs alone, after every other project has finished: under load its median
+    // fell below 90 in Manager's and Reviewer's runs (acceptance/m4.md, observation 3; D-60).
+    { name: 'lighthouse', testMatch: /lighthouse\.spec\.ts$/, dependencies: ['desktop', 'free', 'phone'], use: { ...devices['Desktop Chrome'], launchOptions } },
     {
       name: 'phone',
       testMatch: /phone\.spec\.ts$/,

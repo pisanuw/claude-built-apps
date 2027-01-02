@@ -83,6 +83,7 @@ npm install
 npm run dev          # http://localhost:5173
 npm run lint && npm run typecheck && npm run coverage && npm run build
 npm run e2e          # Playwright, on its own ports 4263 and 4264 (the free build), serving each build with its _headers;
-                     # also Lighthouse on a copy with the footer (AC-31, port 4265) and axe in light and dark (AC-32)
+                     # also axe in light and dark (AC-32), then Lighthouse alone, last, on a copy with the footer
+                     # (AC-31, port 4265)
 node scripts/og-image.mjs   # redraws public/og.png, the 1200 by 630 link picture
 ```
