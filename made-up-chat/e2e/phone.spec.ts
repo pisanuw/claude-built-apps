@@ -193,3 +193,37 @@ for (const [w, h] of [
     }
   });
 }
+
+// R4.1-1: the height cap is for the screen-size picture only; the whole chat keeps the column's width and the page
+// scrolls, as in milestone 3 (D-59). Reviewer's test, at both small sizes.
+for (const [w, h] of [
+  [375, 667],
+  [360, 640],
+] as const) {
+  test(`R4.1-1: at ${w} by ${h}, with "Show the whole chat" on, a long chat is shown at the column width`, async ({ page }) => {
+    await page.setViewportSize({ width: w, height: h });
+    await open(page);
+    const width = () => page.locator('.pv canvas').evaluate((c) => c.getBoundingClientRect().width);
+    const column = await page.locator('.pv').evaluate((p) => p.getBoundingClientRect().width);
+    // The nearest case the old code got right: the screen-size picture stays short, so the main button shows with it.
+    expect(await width()).toBeLessThan(column - 40);
+    await page.getByLabel('Show the whole chat').check();
+    await page.evaluate(() => {
+      const add = [...document.querySelectorAll('button')].find((b) => b.textContent == 'Add a message')!;
+      for (let i = 0; i < 20; i++) add.click();
+      for (const t of document.querySelectorAll<HTMLTextAreaElement>('.msgs textarea'))
+        if (!t.value) {
+          t.value = 'Another line of the joke, a little longer than one line on the phone.';
+          t.dispatchEvent(new Event('input'));
+        }
+    });
+    await expect(page.locator('.frame')).toHaveClass(/\bwhole\b/);
+    expect(await width()).toBeGreaterThanOrEqual(300); // 62 at 7bdb2dd
+    expect(Math.abs((await width()) - column)).toBeLessThanOrEqual(1);
+    const wide = await page.evaluate(() => document.documentElement.scrollWidth);
+    expect(wide).toBeLessThanOrEqual(w);
+    // Off again: the screen-size picture is short again.
+    await page.getByLabel('Show the whole chat').uncheck();
+    expect(await width()).toBeLessThan(column - 40);
+  });
+}

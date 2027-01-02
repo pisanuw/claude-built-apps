@@ -134,9 +134,10 @@ label.c { display: flex; gap: 8px; align-items: center; min-height: 44px; }
   .layout { grid-template-columns: minmax(0, 1fr); gap: 20px; }
   .pv, .ed { grid-column: 1; grid-row: auto; }
   .pv { max-width: 393px; margin: 0 auto; width: 100%; }
-  /* On a phone the picture is kept short enough that the main button is in the first screen with it (design guide,
-     section 2); the picture itself is the same, only shown smaller on a short screen. */
-  .frame canvas { width: auto; max-width: 100%; max-height: max(320px, calc(100vh - 224px)); max-height: max(320px, calc(100svh - 224px)); margin: 0 auto; }
+  /* On a phone the screen-size picture is kept short enough that the main button is in the first screen with it
+     (design guide, section 2); the picture itself is the same, only shown smaller on a short screen. The whole chat
+     (.whole) keeps the column's width and the page scrolls, as before: capped, it became a strip (R4.1-1, D-59). */
+  .frame:not(.whole) canvas { width: auto; max-width: 100%; max-height: max(320px, calc(100vh - 224px)); max-height: max(320px, calc(100svh - 224px)); margin: 0 auto; }
   .m { grid-template-columns: 104px minmax(0, 1fr); }
   .m .t { grid-column: 2; }
   .replies-list li { grid-template-columns: minmax(0, 1fr); }
@@ -158,5 +159,5 @@ label.c { display: flex; gap: 8px; align-items: center; min-height: 44px; }
   #app { min-height: 0; }
   .layout { display: block; }
   .pv { max-width: 393px; }
-  .frame canvas { width: 100%; max-height: none; border: 0; }
+  .frame canvas, .frame:not(.whole) canvas { width: 100%; max-height: none; border: 0; }
 }

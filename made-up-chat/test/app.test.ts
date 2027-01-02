@@ -2,7 +2,7 @@
 // The page around the picture, under jsdom with a recording canvas: AC-3 to AC-19 as far as the DOM shows them.
 // Pixels, real fonts, real files and the real share and download are checked in Playwright (e2e/).
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { browserStorage, type Outcome } from '../src/ai';
+import { KEY_MAX, browserStorage, type Outcome } from '../src/ai';
 import type { Photo } from '../src/chat';
 import { pngChunks } from '../src/export';
 import { replyInput, type ReplyInput } from '../src/replies';
@@ -451,6 +451,24 @@ describe('AC-11 and AC-12: the picture\'s size and the limits', () => {
     expect(h.main().disabled).toBe(false);
     expect(h.status()).not.toContain(TEXT.tooLong);
   });
+
+  it('R4.1-1: the frame is marked as the whole chat only while the whole chat is drawn, so a phone does not shrink it', () => {
+    const frame = h.app.canvas.parentElement!;
+    // The nearest case the old code got right: the screen-size picture is not marked, so it keeps the phone's cap.
+    expect(frame.classList.contains('whole')).toBe(false);
+    const full = h.field('Show the whole chat') as HTMLInputElement;
+    full.checked = true;
+    full.dispatchEvent(new Event('change'));
+    expect(frame.classList.contains('whole')).toBe(true);
+    // Too long for one picture: the screen-size picture is drawn again, and is capped like it.
+    for (let i = 0; i < 200; i++) h.button('Add a message').click();
+    h.boxes().forEach((b) => type(b, 'word '.repeat(60)));
+    expect(h.app.plan?.tooLong).toBe(true);
+    expect(frame.classList.contains('whole')).toBe(false);
+    full.checked = false;
+    full.dispatchEvent(new Event('change'));
+    expect(frame.classList.contains('whole')).toBe(false);
+  });
 });
 
 describe('AC-13 and AC-14: saving and sharing', () => {
@@ -806,6 +824,14 @@ describe('AI replies (milestone 2)', () => {
     expect([...note.value]).toHaveLength(200);
     type(note, 'short');
     expect(note.value).toBe('short');
+  });
+
+  it('R4.1-2: the key field is a password field that takes at most KEY_MAX characters; a message box keeps its own cap', () => {
+    withAsk();
+    expect(keyField().type).toBe('password');
+    expect(keyField().maxLength).toBe(KEY_MAX);
+    // The nearest fields the old code already capped are unchanged by it.
+    expect(h.boxes()[0].maxLength).toBe(2000);
   });
 
   it('AC-21: a press without a key asks for one and sends nothing; a typed key is kept by "Keep my key" until "Forget my key"', async () => {

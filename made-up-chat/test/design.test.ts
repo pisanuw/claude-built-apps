@@ -96,6 +96,6 @@ describe('the design guide (D-53)', () => {
     expect(forced).toMatch(/button\[aria-pressed="true"\]\s*\{\s*border-color:\s*Highlight/);
     const print = [...css.matchAll(/@media\s+print\s*\{((?:[^{}]*\{[^{}]*\})*[^{}]*)\}/g)].map((m) => m[1]).join('\n');
     expect(print).toMatch(/\.ed, \.pv > \.row, \.status, \.hold, \.pv > \.note \{ display: none !important; \}/);
-    expect(print).toMatch(/\.frame canvas \{[^}]*max-height: none/);
+    expect(print).toMatch(/\.frame canvas, \.frame:not\(\.whole\) canvas \{[^}]*max-height: none/);
   });
 });

@@ -167,10 +167,13 @@ export function mount(root: HTMLElement, given: Partial<AppDeps> = {}): App {
   const holdImg = el('img', { alt: 'The chat picture. Press and hold it to save it.' });
   const holdLink = el('a', { class: 'btn', download: FILE_NAME, href: '#' }, 'Download the picture');
   const hold = el('div', { class: 'hold', hidden: true }, el('p', {}, TEXT.hold), holdImg, holdLink);
+  // The frame says whether the picture is the whole chat: on a phone only the screen-size picture is kept short enough
+  // for the main button to show with it; the whole chat keeps the column's width and the page scrolls (R4.1-1, D-59).
+  const frame = el('div', { class: 'frame' }, canvas);
   const preview = el(
     'section',
     { class: 'pv', 'aria-label': 'Picture' },
-    el('div', { class: 'frame' }, canvas),
+    frame,
     status,
     el('div', { class: 'row' }, main),
     hold,
@@ -234,6 +237,7 @@ export function mount(root: HTMLElement, given: Partial<AppDeps> = {}): App {
   // ---- Drawing ----
   function redraw(): void {
     plan = drawPicture(canvas, st, deps.apple);
+    frame.classList.toggle('whole', st.full && !plan.tooLong);
     drawSeq++;
     canvas.setAttribute('aria-label', describe(st));
     hold.hidden = true;

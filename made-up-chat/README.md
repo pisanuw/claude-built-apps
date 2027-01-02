@@ -58,8 +58,9 @@ real.
 ## Limitations
 
 - The dark looks were matched to real screens; the light looks, a few icons and some spacing are guesses.
-- On a small phone the picture is shown smaller, so that the button to save it fits on the first screen; the saved
-  picture is full size.
+- On a small phone the picture of one screen is shown smaller, so that the button to save it fits on the first screen;
+  with "Show the whole chat" on, the picture is shown at the page's width and you scroll to see it all. The saved
+  picture is full size either way.
 - The messenger look uses your device's own font, so letters and emoji look a little different on each device.
 - A very long chat shown whole is saved at a lower resolution (786 pixels wide above about 4,700 points), and above
   about 10,700 points it is too long for one picture.
