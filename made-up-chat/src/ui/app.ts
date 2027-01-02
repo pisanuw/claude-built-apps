@@ -28,7 +28,7 @@ import { BotCheck, FREE_REPLIES_ON, askFree, turnstileLoader } from '../free';
 import { FILE_NAME, bufferOf, makePng, saveWay, type Device, type SaveWay } from '../export';
 import { browserPhotoDeps, decodePhoto } from '../photo';
 import { isApple } from '../render/common';
-import { drawPicture, type Plan } from '../render/picture';
+import { SCREEN_H, drawPicture, type Plan } from '../render/picture';
 import { el } from './dom';
 import { repliesPanel } from './replies';
 import type { ReplyInput } from '../replies';
@@ -167,8 +167,9 @@ export function mount(root: HTMLElement, given: Partial<AppDeps> = {}): App {
   const holdImg = el('img', { alt: 'The chat picture. Press and hold it to save it.' });
   const holdLink = el('a', { class: 'btn', download: FILE_NAME, href: '#' }, 'Download the picture');
   const hold = el('div', { class: 'hold', hidden: true }, el('p', {}, TEXT.hold), holdImg, holdLink);
-  // The frame says whether the picture is the whole chat: on a phone only the screen-size picture is kept short enough
-  // for the main button to show with it; the whole chat keeps the column's width and the page scrolls (R4.1-1, D-59).
+  // The frame says whether the picture is a whole chat taller than one screen: on a phone only a picture of one screen
+  // is kept short enough for the main button to show with it; a taller whole chat keeps the column's width and the page
+  // scrolls (R4.1-1, R4.2-1, D-59).
   const frame = el('div', { class: 'frame' }, canvas);
   const preview = el(
     'section',
@@ -237,7 +238,9 @@ export function mount(root: HTMLElement, given: Partial<AppDeps> = {}): App {
   // ---- Drawing ----
   function redraw(): void {
     plan = drawPicture(canvas, st, deps.apple);
-    frame.classList.toggle('whole', st.full && !plan.tooLong);
+    // Only a picture taller than one screen is the whole chat here: a chat that fits one screen is drawn at SCREEN_H,
+    // the same picture as the screen-size view, and keeps its cap (R4.2-1); a chat too long is drawn at SCREEN_H too.
+    frame.classList.toggle('whole', st.full && plan.H > SCREEN_H);
     drawSeq++;
     canvas.setAttribute('aria-label', describe(st));
     hold.hidden = true;

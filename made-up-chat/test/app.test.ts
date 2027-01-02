@@ -452,6 +452,24 @@ describe('AC-11 and AC-12: the picture\'s size and the limits', () => {
     expect(h.status()).not.toContain(TEXT.tooLong);
   });
 
+  it('R4.2-1: with "Show the whole chat" on, a chat that fits one screen is drawn at one screen and is not marked', () => {
+    const frame = h.app.canvas.parentElement!;
+    h.button('New chat').click();
+    h.button('Add a message').click();
+    type(h.boxes()[0], 'Hi');
+    const full = h.field('Show the whole chat') as HTMLInputElement;
+    full.checked = true;
+    full.dispatchEvent(new Event('change'));
+    expect(h.app.plan?.H).toBe(852);
+    expect(frame.classList.contains('whole')).toBe(false);
+    // The nearest case the old code got right: once the chat grows past one screen, the frame is marked.
+    for (let i = 0; i < 30; i++) h.button('Add a message').click();
+    h.boxes().forEach((b) => type(b, 'One more line of the joke.'));
+    expect(h.app.plan?.H).toBeGreaterThan(852);
+    expect(h.app.plan?.tooLong).toBe(false);
+    expect(frame.classList.contains('whole')).toBe(true);
+  });
+
   it('R4.1-1: the frame is marked as the whole chat only while the whole chat is drawn, so a phone does not shrink it', () => {
     const frame = h.app.canvas.parentElement!;
     // The nearest case the old code got right: the screen-size picture is not marked, so it keeps the phone's cap.
@@ -459,6 +477,8 @@ describe('AC-11 and AC-12: the picture\'s size and the limits', () => {
     const full = h.field('Show the whole chat') as HTMLInputElement;
     full.checked = true;
     full.dispatchEvent(new Event('change'));
+    // Laptop's whole chat is taller than one screen.
+    expect(h.app.plan?.H).toBeGreaterThan(852);
     expect(frame.classList.contains('whole')).toBe(true);
     // Too long for one picture: the screen-size picture is drawn again, and is capped like it.
     for (let i = 0; i < 200; i++) h.button('Add a message').click();

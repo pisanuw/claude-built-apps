@@ -227,3 +227,26 @@ for (const [w, h] of [
     expect(await width()).toBeLessThan(column - 40);
   });
 }
+
+// R4.2-1: a whole chat that fits one screen is the same picture as the screen-size view, so it keeps the cap and the
+// main button stays in the first screen.
+for (const [w, h] of [
+  [375, 667],
+  [360, 640],
+] as const) {
+  test(`R4.2-1: at ${w} by ${h}, "Show the whole chat" on a chat of one short message keeps the main button in the first screen`, async ({ page }) => {
+    await page.setViewportSize({ width: w, height: h });
+    await open(page);
+    page.on('dialog', (d) => void d.accept());
+    await page.getByRole('button', { name: 'New chat' }).tap();
+    await page.getByRole('button', { name: 'Add a message' }).tap();
+    await page.getByLabel('Message 1', { exact: true }).fill('Hi');
+    await page.getByLabel('Show the whole chat').check();
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await expect(page.locator('.frame')).not.toHaveClass(/\bwhole\b/);
+    expect(await page.locator('.pv canvas').evaluate((c: HTMLCanvasElement) => [c.width, c.height])).toEqual([1179, 2634]);
+    const bottom = await page.locator('button.pri').evaluate((b) => b.getBoundingClientRect().bottom);
+    expect(bottom).toBeLessThanOrEqual(h);
+  });
+}
+
