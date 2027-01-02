@@ -9,11 +9,11 @@
  * shape, and a result with no name in either field left out. The database functions then never see a value they
  * would refuse.
  */
-import { intIn, LANGUAGE, MAX_GENRES, MAX_INT, MAX_NAME, MAX_POSTER, MAX_YEAR, MIN_YEAR, POSTER, type Media, type TitleItem } from '../core/title';
+import { DECADES as PICKABLE, intIn, LANGUAGE, MAX_GENRES, MAX_INT, MAX_NAME, MAX_POSTER, MAX_YEAR, MIN_YEAR, POSTER, type Media, type TitleItem } from '../core/title';
 
 export const TMDB_API = 'https://api.themoviedb.org/3';
-/** The decades the grid may ask for in milestone 1 (M2 adds the others). */
-export const DECADES = [1990] as const;
+/** The decades the grid may ask for (AC-27): the 1950s to the 2020s. */
+export const DECADES = PICKABLE;
 /** TMDB serves at most 500 pages of a list. */
 export const MAX_PAGE = 500;
 
@@ -22,6 +22,13 @@ export type TmdbState = 'ok' | 'missing' | 'refused' | 'unreachable';
 export class TmdbError extends Error {
   constructor(readonly state: Exclude<TmdbState, 'ok'>) {
     super(`tmdb ${state}`);
+  }
+}
+
+/** TMDB no longer knows the title asked for (404): a details call leaves it out. */
+class GoneError extends TmdbError {
+  constructor() {
+    super('unreachable');
   }
 }
 
@@ -118,6 +125,10 @@ async function get(path: string, params: Record<string, string>, token: string |
     await res.body?.cancel().catch(() => undefined);
     throw new TmdbError('refused');
   }
+  if (res.status === 404) {
+    await res.body?.cancel().catch(() => undefined);
+    throw new GoneError();
+  }
   if (!res.ok) {
     await res.body?.cancel().catch(() => undefined);
     throw new TmdbError('unreachable');
@@ -125,14 +136,15 @@ async function get(path: string, params: Record<string, string>, token: string |
   return readJson(res);
 }
 
-/** One page of the most-voted titles of a kind and decade, with adult titles left out. */
-export async function discover(media: Media, decade: number, page: number, token: string | undefined, fetchImpl: typeof fetch): Promise<TitlePage> {
+/** One page of the most-voted titles of a kind and decade (and original language, AC-28), adult titles left out. */
+export async function discover(media: Media, decade: number, page: number, token: string | undefined, fetchImpl: typeof fetch, language: string | null = null): Promise<TitlePage> {
   const from = `${decade}-01-01`;
   const to = `${decade + 9}-12-31`;
   const params: Record<string, string> =
     media === 'movie'
       ? { include_adult: 'false', 'primary_release_date.gte': from, 'primary_release_date.lte': to, sort_by: 'vote_count.desc', page: String(page) }
       : { include_adult: 'false', 'first_air_date.gte': from, 'first_air_date.lte': to, sort_by: 'vote_count.desc', page: String(page) };
+  if (language) params.with_original_language = language;
   const body = (await get(`/discover/${media}`, params, token, fetchImpl)) as { results?: unknown; total_pages?: unknown } | null;
   const results = Array.isArray(body?.results) ? body.results : [];
   const total = typeof body?.total_pages === 'number' ? body.total_pages : 0;
@@ -146,6 +158,32 @@ export async function discover(media: Media, decade: number, page: number, token
     items.push(t);
   }
   return { page, more: page < Math.min(total, MAX_PAGE), items };
+}
+
+/**
+ * The listing fields of up to 20 titles of one kind, by id, from TMDB's details (AC-36: a blanked title fetched
+ * again). TMDB's details give `genres` as objects where a list gives `genre_ids`; the mapping is otherwise the list's.
+ * An id TMDB no longer knows (404) is left out; a refused or failed request fails the whole call, as one word.
+ */
+export async function details(media: Media, ids: readonly number[], token: string | undefined, fetchImpl: typeof fetch): Promise<TitleItem[]> {
+  const got = await Promise.all(
+    ids.map(async (id) => {
+      let body: unknown;
+      try {
+        body = await get(`/${media}/${id}`, {}, token, fetchImpl);
+      } catch (e) {
+        if (e instanceof GoneError) return null;
+        throw e;
+      }
+      if (!body || typeof body !== 'object') return null;
+      const r = body as Record<string, unknown>;
+      const genreIds = Array.isArray(r.genres) ? r.genres.map((g) => (g && typeof g === 'object' ? (g as { id?: unknown }).id : undefined)) : [];
+      const t = mapResult(media, { ...r, genre_ids: genreIds });
+      // the answer must be the title asked for
+      return t && t.id === id ? t : null;
+    }),
+  );
+  return got.filter((t): t is TitleItem => t !== null);
 }
 
 /** Whether TMDB accepts the token (AC-18), as one word. */

@@ -6,7 +6,7 @@
  * shared client), AC-21 (two tabs), and a stored name that is markup shows as text.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { button, click, makeWorld, until, type PersonInfo, type World } from './page-world';
+import { button, click, closeWorlds, makeWorld, until, type PersonInfo, type World } from './page-world';
 import { fakeResult } from './fake-tmdb';
 import { T } from '../src/core/words';
 import { S, uid } from './db';
@@ -24,7 +24,7 @@ beforeEach(async () => {
   await w.rest.pair(A.id, B.id);
   w.people.push(A, B);
 });
-afterEach(() => w.app.stop());
+afterEach(closeWorlds);
 
 const main = () => w.root.querySelector('main')!;
 const posters = () => [...w.root.querySelectorAll<HTMLButtonElement>('ul.grid button.poster')];
@@ -46,7 +46,7 @@ describe('AC-9: the grid', () => {
   it('shows Films and Series tabs with up to 20 posters each, most votes first; a tap toggles seen', async () => {
     await open(A);
     await gridReady();
-    expect([...w.root.querySelectorAll('.tabs .tab')].map((t) => t.textContent)).toEqual(['Films', 'Series']);
+    expect([...w.root.querySelectorAll('.tabs[aria-label="Films or series"] .tab')].map((t) => t.textContent)).toEqual(['Films', 'Series']);
     expect(posters()).toHaveLength(20);
     expect(names()[0]).toBe('Invented Film 0001');
     for (const b of posters()) expect(b.querySelector('img')?.getAttribute('width')).toBe('342');
@@ -131,11 +131,12 @@ describe('R1.1-2, R1.1-4: the grid past marked pages, and a load that fails', ()
     await until(() => !!button(main(), T.lookFurther), 'Look further');
     expect(w.text()).toContain(T.allMarkedSoFar);
     expect(w.text()).not.toContain(T.noMoreTitles);
-    expect(w.apiCalls).toHaveLength(30);
+    const lists = () => w.apiCalls.filter((c) => c.path.startsWith('/api/titles'));
+    expect(lists()).toHaveLength(30);
     click(button(main(), T.lookFurther));
     await gridReady();
     expect(names()[0]).toBe('Invented Film 0701');
-    expect(w.apiCalls[30].path).toBe('/api/titles?kind=movie&decade=1990&page=31');
+    expect(lists()[30].path).toBe('/api/titles?kind=movie&decade=1990&page=31');
   });
 
   it('a failed page skips nothing: "Try again" shows the titles the failed load had found', async () => {
@@ -199,7 +200,7 @@ describe('AC-10, AC-11: the rating card and Undo', () => {
     expect(card().querySelector('h2')?.textContent).toBe('Stored 1');
     expect(card().textContent).toContain('1991');
     expect(card().querySelector('img')?.getAttribute('src')).toBe('https://image.tmdb.org/t/p/w342/one.jpg');
-    expect([...card().querySelectorAll('.rate-buttons button')].map((b) => b.textContent)).toEqual(['Loved', 'Liked', 'It was OK', "Didn't like", "Can't remember"]);
+    expect([...card().querySelectorAll('.rate-buttons button .label')].map((b) => b.textContent)).toEqual(['Loved', 'Liked', 'It was OK', "Didn't like", "Can't remember"]);
     click(button(card(), 'Loved'));
     await until(() => card().querySelector('h2')?.textContent === 'Stored 2');
     expect(w.text()).toContain('2 of your titles waiting');

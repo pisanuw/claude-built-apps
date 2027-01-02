@@ -39,7 +39,7 @@ async function build(v: Variant): Promise<Db> {
   await d.addUser(A, { name: 'Person A' });
   await d.addUser(B, { name: 'Person B' });
   await d.su(`insert into ${S}.titles (media, tmdb_id, name, original_name, year, language, vote_count, fetched_at)
-              select m, g, 'Invented ' || m || ' ' || g, 'Invented', 1990 + g, case when g % 2 = 0 then 'en' else 'fr' end, 100 * g, '2027-01-01T00:00:00Z'
+              select m, g, 'Invented ' || m || ' ' || g, 'Invented', 1990 + g, case when g % 2 = 0 then 'en' else 'fr' end, 100 * g, now() - interval '1 day'
               from generate_series(1, 10) g, (values ('movie'), ('tv')) k(m)`);
   for (const [m, id, seen, rating, skipped] of A_MARKS)
     await d.su(`insert into ${S}.marks (user_id, media, tmdb_id, seen, rating, skipped, created_at) values ($1, $2, $3::integer, $4, $5, $6, '2027-01-01T00:00:00Z'::timestamptz + $3::integer * interval '1 minute')`, [A, m, id, seen, rating, skipped]);
@@ -67,7 +67,7 @@ function aside(v: unknown): unknown {
   if (Array.isArray(v)) return v.map(aside);
   if (v && typeof v === 'object') {
     const out: Record<string, unknown> = {};
-    for (const [k, x] of Object.entries(v)) out[k] = ['code', 'expires_at', 'first_seen', 'last_seen', 'key'].includes(k) ? '(aside)' : aside(x);
+    for (const [k, x] of Object.entries(v)) out[k] = ['code', 'expires_at', 'first_seen', 'last_seen', 'key', 'created_at', 'updated_at', 'joined_at'].includes(k) ? '(aside)' : aside(x);
     return out;
   }
   return v;
@@ -98,12 +98,31 @@ async function script(d: Db): Promise<[string, unknown][]> {
   await call('my_marks again', 'my_marks', [KEYS]);
   for (const m of ['movie', 'tv']) await call(`next_to_rate ${m} again`, 'next_to_rate', [m, 20]);
   for (const m of [null, 'movie', 'tv']) await call(`both_liked ${m} again`, 'both_liked', [m, 0, 60, null]);
+  // milestone 2, sharing off for B (A's own switch alone turns nothing on)
+  for (const m of [null, 'movie', 'tv']) for (const r of [null, 0, 1, 3, 4]) for (const lang of [null, 'fr'])
+    await call(`my_ratings ${m} ${r} ${lang}`, 'my_ratings', [m, r, lang, 0, 60]);
+  await call('my_ratings page', 'my_ratings', [null, null, null, 1, 1]);
+  await call('set_sharing on', 'set_sharing', [A, true, true]);
+  for (const m of ['movie', 'tv']) for (const [from, to] of [[1990, 1999], [2000, 2009], [1870, 2100]]) for (const lang of [null, 'en', 'fr'])
+    await call(`other_rated ${m} ${from} ${lang}`, 'other_rated', [m, from, to, lang]);
+  for (const m of ['movie', 'tv']) await call(`next_to_rate ${m} sharing mine`, 'next_to_rate', [m, 20]);
+  await call('set_sharing off', 'set_sharing', [A, false, false]);
+  await call('set_private', 'set_private', [A, 'movie', 1, true]);
+  await call('set_private not mine', 'set_private', [A, 'movie', 6, true]);
+  await call('save_titles', 'save_titles', [A, [{ media: 'movie', id: 2, title: titleItem(2) }]]);
+  await call('export_my_data', 'export_my_data');
+  await call('purge_stale_titles', 'purge_stale_titles');
+  await call('unset_marks', 'unset_marks', [A, [{ media: 'movie', id: 7 }, { media: 'movie', id: 6 }]]);
+  await call('my_ratings after', 'my_ratings', [null, null, null, 0, 60]);
   await call('remove_partner', 'remove_partner', [A]);
   await call('both_liked alone', 'both_liked', [null, 0, 60, null]);
   await call('my_status alone', 'my_status');
   await call('leave_group', 'leave_group', [A]);
   await call('both_liked gone', 'both_liked', [null, 0, 60, null]);
   await call('my_status gone', 'my_status');
+  await call('export_my_data gone', 'export_my_data');
+  await call('delete_my_data', 'delete_my_data', [A, 'DELETE']);
+  await call('export_my_data deleted', 'export_my_data');
   return out;
 }
 
@@ -112,7 +131,11 @@ describe('AC-14: twin databases that differ only in B\'s rows on titles A has no
 
   beforeAll(async () => {
     answers = [];
-    for (const v of VARIANTS) answers.push(await script(await build(v)));
+    for (const v of VARIANTS) {
+      const d = await build(v);
+      answers.push(await script(d));
+      await d.db.close();
+    }
   }, 120_000);
 
   it('give A identical answers from every function of 0001 a member can call, codes and times aside', () => {
@@ -128,5 +151,85 @@ describe('AC-14: twin databases that differ only in B\'s rows on titles A has no
     const [d0, d4] = [await build(VARIANTS[0]), await build(VARIANTS[4])];
     const bRows = async (d: Db) => d.su(`select media, tmdb_id, seen, rating from ${S}.marks where user_id = $1 order by 1, 2`, [B]);
     expect(await bRows(d0)).not.toEqual(await bRows(d4));
+    await d0.db.close();
+    await d4.db.close();
   }, 60_000);
+});
+
+/**
+ * AC-34: with title sharing on for both, twin databases that differ only in the values of B's ratings (1 to 4) and in
+ * which titles B has marked but not rated (seen, not seen, "Can't remember", absent) give A identical other_rated and
+ * next_to_rate answers. B's rated set, and what B keeps to themselves, are the same in every twin.
+ */
+describe('AC-34: with sharing on, B\'s rating values and B\'s unrated marks change nothing A gets', () => {
+  /** Titles movie and tv 1 to 24, years 1990 to 2013, French when even. B rates more than 6 titles A has no mark on,
+   * so which 6 other_rated picks could depend on the values, and must not. */
+  const RATED: [string, number][] = [['movie', 1], ['movie', 4], ['movie', 7], ['movie', 9], ['tv', 2], ['tv', 8], ['movie', 12],
+    ['movie', 15], ['movie', 16], ['movie', 17], ['movie', 18], ['movie', 19], ['movie', 20], ['movie', 21], ['movie', 22], ['movie', 23], ['movie', 24]];
+  const spread = (f: (j: number) => number) => RATED.map((_, j) => f(j));
+  const UNRATED_B: [string, number][] = [['movie', 3], ['movie', 5], ['tv', 6], ['movie', 10], ['tv', 11], ['movie', 13]];
+  type Unrated = 'seen' | 'not_seen' | 'skipped' | undefined;
+  const TWINS: { values: number[]; unrated: Unrated[] }[] = [
+    { values: spread(() => 1), unrated: [undefined, undefined, undefined, undefined, undefined, undefined] },
+    { values: spread(() => 4), unrated: ['seen', 'seen', 'seen', 'seen', 'seen', 'seen'] },
+    { values: spread((j) => (j % 4) + 1), unrated: ['not_seen', 'skipped', undefined, 'seen', 'not_seen', 'skipped'] },
+    { values: spread((j) => 4 - (j % 4)), unrated: ['skipped', 'not_seen', 'seen', undefined, 'skipped', 'seen'] },
+    { values: spread((j) => ((j * 3) % 4) + 1), unrated: ['seen', undefined, 'not_seen', 'skipped', 'seen', undefined] },
+  ];
+
+  async function build2(t: (typeof TWINS)[number]): Promise<Db> {
+    const d = await startDb();
+    await pairUp(d, A, B);
+    await d.addUser(A, { name: 'Person A' });
+    await d.addUser(B, { name: 'Person B' });
+    await d.su(`insert into ${S}.titles (media, tmdb_id, name, original_name, year, language, vote_count, fetched_at)
+                select m, g, 'Invented ' || m || ' ' || g, 'Invented', 1989 + g, case when g % 2 = 0 then 'fr' else 'en' end, 100 * g, now() - interval '1 day'
+                from generate_series(1, 24) g, (values ('movie'), ('tv')) k(m)`);
+    // A: waiting titles, some B rated (1, 4, tv 2), some B marked only (3, 5, tv 6), some B never touched (14, tv 14)
+    for (const [m, id] of [['movie', 1], ['movie', 4], ['tv', 2], ['movie', 3], ['movie', 5], ['tv', 6], ['movie', 14], ['tv', 14]] as const)
+      await d.su(`insert into ${S}.marks (user_id, media, tmdb_id, seen, created_at) values ($1, $2, $3, true, '2027-01-01T00:00:00Z'::timestamptz + $3::integer * interval '1 minute')`, [A, m, id]);
+    for (let i = 0; i < RATED.length; i++)
+      await d.su(`insert into ${S}.marks (user_id, media, tmdb_id, seen, rating, private) values ($1, $2, $3, true, $4, $5)`, [B, RATED[i][0], RATED[i][1], t.values[i], RATED[i][1] === 12]);
+    for (let i = 0; i < UNRATED_B.length; i++) {
+      const u = t.unrated[i];
+      if (!u) continue;
+      await d.su(`insert into ${S}.marks (user_id, media, tmdb_id, seen, skipped) values ($1, $2, $3, $4, $5)`, [B, UNRATED_B[i][0], UNRATED_B[i][1], u !== 'not_seen', u === 'skipped']);
+    }
+    await d.rpc(A, 'set_sharing', [A, true, null]);
+    await d.rpc(B, 'set_sharing', [B, true, null]);
+    return d;
+  }
+
+  async function script2(d: Db): Promise<[string, unknown][]> {
+    const out: [string, unknown][] = [];
+    const call = async (label: string, fn: string, args: unknown[] = []) => out.push([label, aside(await d.rpc(A, fn, args))]);
+    for (const m of ['movie', 'tv']) for (const n of [1, 3, 20]) await call(`next_to_rate ${m} ${n}`, 'next_to_rate', [m, n]);
+    for (const m of ['movie', 'tv']) for (const [from, to] of [[1990, 1999], [1990, 2009], [2000, 2009], [2010, 2019], [1870, 2100]]) for (const lang of [null, 'en', 'fr'])
+      await call(`other_rated ${m} ${from}-${to} ${lang}`, 'other_rated', [m, from, to, lang]);
+    return out;
+  }
+
+  let answers: [string, unknown][][];
+  beforeAll(async () => {
+    answers = [];
+    for (const t of TWINS) {
+      const d = await build2(t);
+      answers.push(await script2(d));
+      await d.db.close();
+    }
+  }, 120_000);
+
+  it('gives A identical next_to_rate and other_rated answers', () => {
+    for (let i = 1; i < answers.length; i++) expect([`twin ${i}`, answers[i]]).toEqual([`twin ${i}`, answers[0]]);
+  });
+
+  it('are real twins with sharing on: B\'s rated titles move up A\'s queue and fill other_rated, the private one never', () => {
+    const calls = new Map(answers[0]);
+    expect((calls.get('next_to_rate movie 20') as { items: { id: number }[] }).items.map((i) => i.id)).toEqual([1, 4, 3, 5, 14]);
+    expect((calls.get('next_to_rate tv 20') as { items: { id: number }[] }).items.map((i) => i.id)).toEqual([2, 6, 14]);
+    const other = (calls.get('other_rated movie 1870-2100 null') as { items: { id: number }[] }).items.map((i) => i.id);
+    expect(other).toHaveLength(6);
+    for (const id of other) expect([7, 9, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]).toContain(id);
+    expect((calls.get('other_rated tv 1870-2100 null') as { items: { id: number }[] }).items.map((i) => i.id)).toEqual([8]);
+  });
 });

@@ -1,7 +1,8 @@
 /**
  * The cases that need separate connections, on a real Postgres (PGlite has one): AC-7 (two people accepting one code
- * at the same moment: exactly one joins) and AC-25 (the 10,000-mark cap when two set_marks calls, or a set_marks and
- * a tap_marks, run at once). It needs a throwaway server, for example:
+ * at the same moment: exactly one joins), AC-25 (the 10,000-mark cap when two set_marks calls, or a set_marks and a
+ * tap_marks, run at once) and R2.1-9 (the purge takes the catalog lock only when something is old). It needs a
+ * throwaway server, for example:
  *   docker run -d --rm -e POSTGRES_PASSWORD=race -p 127.0.0.1:55441:5432 postgres:17
  *   MR_PG_URL=postgres://postgres:race@127.0.0.1:55441/postgres npx vitest run test/schema-race.test.ts
  * The app's CI job starts one (.github/actions/postgres) and passes MR_PG_URL; there a missing address fails the run
@@ -177,5 +178,26 @@ describe.skipIf(!URL_)('concurrent calls on a real Postgres', () => {
     expect(await p3).toEqual({ ok: true, saved: 5 });
     await t2.query('commit');
     expect(await marksOf(b)).toBe(10000);
+  });
+
+  it('R2.1-9: with nothing older than 180 days, anon\'s purge takes no catalog lock; with something old, it waits for it', async () => {
+    const [t1, t2] = [await connect(), await connect()];
+    const pid2 = await pidOf(t2);
+    // t1 holds the catalog lock, as a tap or a rating with a title does
+    await t1.query('begin');
+    await t1.query(`select pg_advisory_xact_lock(hashtextextended('app_movie_recommender:catalog', 0))`);
+    await t2.query('begin');
+    await t2.query('set local role anon');
+    expect(await call(t2, 'purge_stale_titles', [])).toEqual({ ok: true });
+    await t2.query('commit');
+    await setup.query(`insert into ${S}.titles (media, tmdb_id, name, original_name, fetched_at) values ('movie', 990001, 'Old Invented', 'Old Invented', now() - interval '200 days')`);
+    await t2.query('begin');
+    await t2.query('set local role anon');
+    const p2 = call(t2, 'purge_stale_titles', []);
+    expect(await waitsOnLock(pid2)).toBe('advisory');
+    await t1.query('commit');
+    expect(await p2).toEqual({ ok: true });
+    await t2.query('commit');
+    expect((await setup.query(`select count(*)::int n from ${S}.titles where tmdb_id = 990001`)).rows[0].n).toBe(0);
   });
 });

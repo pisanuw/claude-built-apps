@@ -6,7 +6,7 @@
  * asked of migration 0001 itself, through a small Data API stand-in (test/pglite-rest.ts).
  */
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { bearerOf, handle, HEALTH_MEMO_MS, membershipVia, routeOf, titleParams, type ApiDeps, type HealthMemo, type Membership } from '../src/server/api';
+import { bearerOf, detailParams, handle, HEALTH_MEMO_MS, membershipVia, routeOf, titleParams, type ApiDeps, type HealthMemo, type Membership } from '../src/server/api';
 import { cleanText, cut, discover, mapResult } from '../src/server/tmdb';
 import { envValues, handler } from '../src/server/netlify';
 import { TITLE_FIELDS, validTitle, type TitleItem } from '../src/core/title';
@@ -65,14 +65,15 @@ describe('AC-17: /api/titles', () => {
 
   it('answers 400 to any other parameter or value, and to a parameter given twice', async () => {
     const bad = [
-      '', 'kind=movie', 'kind=movie&decade=1990', 'kind=film&decade=1990&page=1', 'kind=movie&decade=1980&page=1', 'kind=movie&decade=2020&page=1',
+      '', 'kind=movie', 'kind=movie&decade=1990', 'kind=film&decade=1990&page=1', 'kind=movie&decade=1940&page=1', 'kind=movie&decade=2030&page=1', 'kind=movie&decade=1995&page=1',
       'kind=movie&decade=1990&page=0', 'kind=movie&decade=1990&page=501', 'kind=movie&decade=1990&page=01', 'kind=movie&decade=1990&page=1.5',
-      'kind=movie&decade=1990&page=-1', 'kind=movie&decade=1990&page=1&language=fr', 'kind=movie&decade=1990&page=1&kind=tv', 'kind=movie&kind=tv&page=1',
+      'kind=movie&decade=1990&page=-1', 'kind=movie&decade=1990&page=1&language=xx', 'kind=movie&decade=1990&page=1&language=FR',
+      'kind=movie&decade=1990&page=1&language=fr&language=en', 'kind=movie&decade=1990&page=1&language=', 'kind=movie&decade=1990&page=1&kind=tv', 'kind=movie&kind=tv&page=1',
       'kind=MOVIE&decade=1990&page=1', `kind=movie&decade=1990&page=1&x=${'y'.repeat(300)}`, 'kind=movie&decade=1990&page=',
     ];
     for (const q of bad) expect([q, (await titles(q)).status]).toEqual([q, 400]);
     expect(tmdb.calls).toEqual([]);
-    expect(titleParams('page=500&kind=tv&decade=1990')).toEqual({ kind: 'tv', decade: 1990, page: 500 });
+    expect(titleParams('page=500&kind=tv&decade=1990')).toEqual({ kind: 'tv', decade: 1990, page: 500, language: null });
   });
 
   it('answers a member the mapped fields only, asking TMDB for the decade, most votes first, without adult titles', async () => {
@@ -159,6 +160,49 @@ describe('AC-17: /api/titles', () => {
     ];
     expect(answers.map((r) => r.status)).toEqual([200, 404, 401, 200]);
     for (const r of answers) expect(r.headers['x-robots-tag']).toBe('noindex, nofollow');
+  });
+});
+
+describe('AC-27, AC-28, AC-36: decades, the language filter and /api/details', () => {
+  it('asks TMDB for any decade from the 1950s to the 2020s, and for one original language from the fixed list', async () => {
+    for (const decade of [1950, 1960, 1970, 1980, 1990, 2000, 2010, 2020]) expect([decade, (await titles(`kind=tv&decade=${decade}&page=1`)).status]).toEqual([decade, 200]);
+    const u = new URL(tmdb.calls[0].url);
+    expect([u.searchParams.get('first_air_date.gte'), u.searchParams.get('first_air_date.lte')]).toEqual(['1950-01-01', '1959-12-31']);
+    expect(u.searchParams.has('with_original_language')).toBe(false);
+    expect((await titles('kind=movie&decade=2020&page=3&language=ko')).status).toBe(200);
+    const k = new URL(tmdb.calls.at(-1)!.url);
+    expect(Object.fromEntries(k.searchParams)).toEqual({ include_adult: 'false', 'primary_release_date.gte': '2020-01-01', 'primary_release_date.lte': '2029-12-31', sort_by: 'vote_count.desc', page: '3', with_original_language: 'ko' });
+    expect(titleParams('kind=movie&decade=1950&page=1&language=ja')).toEqual({ kind: 'movie', decade: 1950, page: 1, language: 'ja' });
+  });
+
+  it('/api/details: 401, 400 and 403 as /api/titles; then the mapped listing fields of at most 20 ids', async () => {
+    const det = (query: string, auth: string | null = 'Bearer signed.in.token', d = deps()) =>
+      handle({ method: 'GET', path: `/api/details?${query}`, headers: auth ? { Authorization: auth } : {} }, d);
+    expect((await det('kind=movie&ids=1', null)).status).toBe(401);
+    const bad = ['', 'kind=movie', 'ids=1', 'kind=film&ids=1', 'kind=movie&ids=', 'kind=movie&ids=0', 'kind=movie&ids=1,1', 'kind=movie&ids=1,,2', 'kind=movie&ids=01',
+      'kind=movie&ids=a', 'kind=movie&ids=1&x=1', 'kind=movie&kind=tv&ids=1', `kind=movie&ids=${Array.from({ length: 21 }, (_, i) => i + 1).join(',')}`, 'kind=movie&ids=2147483648'];
+    for (const q of bad) expect([q, (await det(q)).status]).toEqual([q, 400]);
+    expect(detailParams(`kind=tv&ids=${Array.from({ length: 20 }, (_, i) => i + 1).join(',')}`)?.ids).toHaveLength(20);
+    who = 'not_member';
+    expect((await det('kind=movie&ids=1')).status).toBe(403);
+    expect(tmdb.calls).toEqual([]);
+    who = 'member';
+    const r = await det('kind=movie&ids=100003,100001,999999');
+    expect(r.status).toBe(200);
+    expect(r.headers['cache-control']).toBe('private, max-age=86400');
+    const items = (body(r) as { items: TitleItem[] }).items;
+    // an id TMDB does not know (999999) is left out; genres come from the details' objects
+    expect(items.map((i) => i.id)).toEqual([100003, 100001]);
+    expect(items[1]).toEqual({ media: 'movie', id: 100001, name: 'Invented Film 0001', originalName: 'Invented Film 0001', year: 1991, poster: '/invmovie1.jpg', language: 'en', genreIds: [18, 35], voteCount: 99999 });
+    for (const it of items) expect(Object.keys(it).sort()).toEqual([...TITLE_FIELDS].sort());
+    expect(tmdb.calls.map((c) => new URL(c.url).pathname).sort()).toEqual(['/3/movie/100001', '/3/movie/100003', '/3/movie/999999']);
+    const tv = body(await det('kind=tv&ids=200002')) as { items: TitleItem[] };
+    expect(tv.items[0]).toMatchObject({ media: 'tv', id: 200002, name: 'Invented Series 0002' });
+    tmdb.mode = 'refused';
+    expect(body(await det('kind=movie&ids=100001'))).toEqual({ error: 'tmdb', tmdb: 'refused' });
+    tmdb.mode = 'ok';
+    token = undefined;
+    expect(await det('kind=movie&ids=100001')).toMatchObject({ status: 503, body: '{"error":"tmdb","tmdb":"missing"}' });
   });
 });
 

@@ -17,6 +17,18 @@ import { PgRest, tokenFor } from './pglite-rest';
 import { S } from './db';
 
 let worlds = 0;
+/** Every world made since the last closeWorlds(), so each test's databases are closed after it (a PGlite holds memory). */
+const open: World[] = [];
+
+/** Stops every page and closes every database made since the last call (afterEach in the page tests). */
+export async function closeWorlds(): Promise<void> {
+  for (const w of open.splice(0)) {
+    w.app.stop();
+    // let answers in flight settle before their database goes
+    for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
+    await w.rest.db.close().catch(() => undefined);
+  }
+}
 export const ANON = 'anon-key-for-tests';
 
 export interface PersonInfo {
@@ -43,8 +55,10 @@ export interface World {
   root: HTMLElement;
   storageKey: string;
   people: PersonInfo[];
-  /** Every request to `/api/titles`, with the person its token named. */
+  /** Every request to `/api/titles` and `/api/details`, with the person its token named. */
   apiCalls: { path: string; who: string | null }[];
+  /** Every file the page saved ("Download my data"). */
+  downloads: { name: string; text: string }[];
   /** A second page of the same browser (a reload, or a new tab): a new App over the same client and storage. */
   newPage(): App;
   /** Signs `p` in through the shared client (the library's SIGNED_IN event). */
@@ -73,6 +87,7 @@ export async function makeWorld(opts: { titles?: number; rest?: PgRest; storage?
   const tmdb = fakeTmdb(opts.titles ?? 200);
   const people: PersonInfo[] = [];
   const apiCalls: { path: string; who: string | null }[] = [];
+  const downloads: { name: string; text: string }[] = [];
   const dbFetch = rest.fetch();
   const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
@@ -102,12 +117,12 @@ export async function makeWorld(opts: { titles?: number; rest?: PgRest; storage?
   const page = () => {
     const root = document.createElement('div');
     document.body.replaceChildren(root);
-    const app = new App({ root, backend, auth: authSource(client), storage: opts.storage === undefined ? window.localStorage : opts.storage, win: window, now: opts.now ?? (() => Date.now()), copy: async () => undefined, mountSignIn: (slot) => void mountSignIn(slot, { client, profileClient: false, completeFromUrl: false }) });
+    const app = new App({ root, backend, auth: authSource(client), storage: opts.storage === undefined ? window.localStorage : opts.storage, win: window, now: opts.now ?? (() => Date.now()), copy: async () => undefined, download: (name, text) => void downloads.push({ name, text }), mountSignIn: (slot) => void mountSignIn(slot, { client, profileClient: false, completeFromUrl: false }) });
     return { root, app };
   };
   const first = page();
   const w: World = {
-    rest, tmdb, client, app: first.app, root: first.root, storageKey, people, apiCalls,
+    rest, tmdb, client, app: first.app, root: first.root, storageKey, people, apiCalls, downloads,
     newPage() {
       w.app.stop();
       const next = page();
@@ -134,6 +149,7 @@ export async function makeWorld(opts: { titles?: number; rest?: PgRest; storage?
     marksOf: (id) => rest.su(`select media, tmdb_id, seen, rating, skipped from ${S}.marks where user_id = $1 order by media, tmdb_id`, [id]),
     text: () => w.root.textContent ?? '',
   };
+  if (!opts.rest) open.push(w);
   return w;
 }
 
@@ -142,7 +158,7 @@ export const click = (el: Element | null | undefined) => {
   (el as HTMLElement).click();
 };
 
-/** The button whose accessible text is exactly `name` (within `root`). */
+/** The button whose text is exactly `name` (within `root`); a button showing its key (AC-31) is named by its label. */
 export function button(root: ParentNode, name: string): HTMLButtonElement | null {
-  return [...root.querySelectorAll('button')].find((b) => (b.textContent ?? '').trim() === name) ?? null;
+  return [...root.querySelectorAll('button')].find((b) => (b.querySelector('.label')?.textContent ?? b.textContent ?? '').trim() === name) ?? null;
 }

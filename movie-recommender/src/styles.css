@@ -274,3 +274,42 @@ li.poster.placeholder { aspect-ratio: 2 / 3; background: var(--pressed); border-
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
 }
+
+/* Milestone 2: the grid's decades and language, keys on the rating buttons, switches, Your ratings, my data. */
+.pickers { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; margin: 0.5rem 0 0.75rem; }
+.decades .tab { padding: 0.4rem 0.75rem; }
+.field { display: inline-flex; align-items: center; gap: 0.4rem; }
+.field label { font-weight: 600; }
+select {
+  min-height: 44px;
+  padding: 0.4rem 0.6rem;
+  border: 1px solid var(--field-border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  max-width: 100%;
+}
+kbd {
+  display: inline-block;
+  min-width: 1.4em;
+  margin-left: 0.15rem;
+  padding: 0 0.3em;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font: 600 0.8em ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--muted);
+  text-align: center;
+}
+.switch { display: inline-flex; align-items: center; gap: 0.4rem; min-height: 44px; font-weight: 600; cursor: pointer; }
+.panel .switch { display: inline-flex; width: auto; }
+.switch input { width: 1.25rem; height: 1.25rem; accent-color: var(--accent); }
+.keep { margin-top: 0.5rem; }
+.keep p { margin: 0; }
+.ratings { list-style: none; margin: 0.75rem 0; padding: 0; display: grid; gap: 0.75rem; max-width: 44rem; }
+.rating-row { border: 1px solid var(--border); border-radius: 8px; padding: 0.6rem 0.75rem; }
+.rating-row .now { margin: 0.25rem 0; }
+.rate-buttons.small { margin: 0.4rem 0; }
+.rate-buttons.small .button { flex: 0 1 auto; min-height: 44px; padding: 0.3rem 0.7rem; }
+.rate-buttons.small .button[aria-pressed="true"] { background: var(--pressed); border-color: var(--field-border); font-weight: 700; }
+.danger-zone { border: 1px solid var(--error); border-radius: 8px; padding: 0.75rem; margin: 0.75rem 0; }

@@ -40,7 +40,28 @@ export const T = {
   sessionChanged: 'The sign-in in this browser changed. Nothing was saved.',
   listError: 'Could not load this list. Try again.',
   pairError: 'That did not work. Try again.',
+  // milestone 2
+  noRatings: 'You have not marked anything yet.',
+  notInPair: 'You are no longer in a pair. Your marks are kept.',
+  deleteData: 'Delete my data',
+  downloadData: 'Download my data',
+  deleteExplain: 'This removes every title you marked and your ratings, and ends your membership of the pair (if you started it, the pair ends for both of you). Your sign-in stays. It cannot be undone.',
+  typeDelete: 'Type DELETE to confirm.',
+  dataDeleted: 'Your marks and ratings are deleted.',
+  downloadError: 'Could not prepare the download. Try again.',
+  shareTitles: 'Put each other\'s titles first',
+  keepToMyself: 'Keep to myself',
+  anyLanguage: 'Any language',
 };
+
+/** AC-32's sentence, with the other's name. */
+export const shareText = (name: string): string => `${name} can learn which titles you have rated, never what you thought, and you can learn theirs.`;
+
+/** AC-37's two lines, with the other's name. */
+export const keepText = (name: string): string[] => [`${name} can still see your rating if they rate it too.`, 'Suggestions for two still leave it out.'];
+
+/** AC-31: the key of each rating button, and of Can't remember and Undo. */
+export const KEYS: Record<string, string> = { 4: '4', 3: '3', 2: '2', 1: '1', skip: '0', undo: 'U' };
 
 /** Screen 5's text (AC-6), with S3-3's admin sentence. */
 export function acceptText(inviter: string): string[] {

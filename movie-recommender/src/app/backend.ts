@@ -46,6 +46,8 @@ export interface Mark {
   seen: boolean;
   rating: number | null;
   skipped: boolean;
+  intent?: string | null;
+  private?: boolean;
 }
 
 export interface TitlePage {
@@ -67,10 +69,35 @@ export type AppClient = Pick<SupabaseClient, 'auth' | 'rpc'>;
 
 export interface Backend {
   rpc<T>(fn: string, args?: Record<string, unknown>): Promise<Answer<T>>;
-  titles(kind: Media, page: number): Promise<TitlePage>;
+  /** One page of the most-voted titles of a kind and decade, in one original language or any (AC-27, AC-28). */
+  titles(kind: Media, page: number, decade?: number, language?: string | null): Promise<TitlePage>;
+  /** The listing fields of up to 20 titles of a kind, fetched again (AC-36). */
+  details(kind: Media, ids: number[]): Promise<TitleItem[]>;
 }
 
 export function makeBackend(client: AppClient, apiFetch: ApiFetch): Backend {
+  /** A GET to the function with the person's token: 'auth' for 401 and 403, 'tmdb' for anything else that fails. */
+  async function api<T>(path: string): Promise<T> {
+    const { data } = await client.auth.getSession();
+    const token = data.session?.access_token;
+    if (!token) throw new BackendError('auth');
+    let res: Response;
+    try {
+      res = await apiFetch(path, { headers: { authorization: `Bearer ${token}`, accept: 'application/json' } });
+    } catch {
+      throw new BackendError('network');
+    }
+    if (res.status === 401 || res.status === 403) throw new BackendError('auth');
+    if (!res.ok) throw new BackendError('tmdb');
+    try {
+      const body = (await res.json()) as T | null;
+      if (!body || typeof body !== 'object') throw new Error('odd');
+      return body;
+    } catch {
+      throw new BackendError('tmdb');
+    }
+  }
+
   return {
     async rpc<T>(fn: string, args: Record<string, unknown> = {}): Promise<Answer<T>> {
       let result: { data: unknown; error: { code?: string; message?: string } | null };
@@ -88,25 +115,16 @@ export function makeBackend(client: AppClient, apiFetch: ApiFetch): Backend {
       return data;
     },
 
-    async titles(kind: Media, page: number): Promise<TitlePage> {
-      const { data } = await client.auth.getSession();
-      const token = data.session?.access_token;
-      if (!token) throw new BackendError('auth');
-      let res: Response;
-      try {
-        res = await apiFetch(`/api/titles?kind=${kind}&decade=1990&page=${page}`, { headers: { authorization: `Bearer ${token}`, accept: 'application/json' } });
-      } catch {
-        throw new BackendError('network');
-      }
-      if (res.status === 401 || res.status === 403) throw new BackendError('auth');
-      if (!res.ok) throw new BackendError('tmdb');
-      try {
-        const body = (await res.json()) as TitlePage;
-        if (!Array.isArray(body.items)) throw new Error('odd');
-        return body;
-      } catch {
-        throw new BackendError('tmdb');
-      }
+    async titles(kind: Media, page: number, decade = 1990, language: string | null = null): Promise<TitlePage> {
+      const body = await api<TitlePage>(`/api/titles?kind=${kind}&decade=${decade}&page=${page}${language ? `&language=${language}` : ''}`);
+      if (!Array.isArray(body.items)) throw new BackendError('tmdb');
+      return body;
+    },
+
+    async details(kind: Media, ids: number[]): Promise<TitleItem[]> {
+      const body = await api<{ items: TitleItem[] }>(`/api/details?kind=${kind}&ids=${ids.join(',')}`);
+      if (!Array.isArray(body.items)) throw new BackendError('tmdb');
+      return body.items;
     },
   };
 }

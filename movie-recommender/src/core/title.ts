@@ -49,3 +49,20 @@ export function validTitle(t: TitleItem): boolean {
     intIn(t.voteCount, 0, MAX_INT)
   );
 }
+
+/** The decades a person may pick (AC-27): the 1950s to the 2020s; the 1990s by default. */
+export const DECADES = [1950, 1960, 1970, 1980, 1990, 2000, 2010, 2020] as const;
+export type Decade = (typeof DECADES)[number];
+export const DEFAULT_DECADE: Decade = 1990;
+
+/** The grid's fixed list of original languages (AC-28), by ISO 639-1 code, with the name shown. */
+export const GRID_LANGUAGES: readonly (readonly [code: string, name: string])[] = [
+  ['en', 'English'], ['fr', 'French'], ['es', 'Spanish'], ['de', 'German'], ['it', 'Italian'], ['pt', 'Portuguese'],
+  ['ja', 'Japanese'], ['ko', 'Korean'], ['zh', 'Chinese (Mandarin)'], ['cn', 'Cantonese'], ['hi', 'Hindi'], ['sv', 'Swedish'],
+  ['da', 'Danish'], ['no', 'Norwegian'], ['nl', 'Dutch'], ['ru', 'Russian'], ['tr', 'Turkish'], ['pl', 'Polish'],
+  ['fa', 'Persian'], ['ar', 'Arabic'], ['th', 'Thai'],
+];
+export const isGridLanguage = (v: unknown): v is string => typeof v === 'string' && GRID_LANGUAGES.some(([c]) => c === v);
+
+/** The most ids one `/api/details` call takes (AC-36). */
+export const MAX_DETAIL_IDS = 20;

@@ -31,10 +31,12 @@ envPassthrough:
   - TMDB_READ_TOKEN
 
 netlify:
-  # One function, api (built by scripts/build-function.mjs into netlify/functions/api.mjs): the runner rewrites
-  # /api/* to it, then checks /api/health.
+  # Two functions, built by scripts/build-function.mjs: api (netlify/functions/api.mjs), to which the runner rewrites
+  # /api/* and then checks /api/health; and purge (purge.mjs), which declares its own daily schedule.
   functionsDir: netlify/functions
-  siteName: movie-recommender
+  # The name Netlify gave the site at the first deploy (the plain name was taken). Never link to its .netlify.app
+  # address: the runner redirects it to movie-recommender.hintwise.org.
+  siteName: movie-recommender-934
   # Primary domain; the runner swaps in APP_DOMAIN (hintwise.org) and creates the Cloudflare CNAME (DNS only).
   customDomain: movie-recommender.pisan.me
   accountSlug: yusuf-pisan

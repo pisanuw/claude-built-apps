@@ -1,12 +1,12 @@
 /**
- * AC-25, the file itself: 0001_init.sql applies twice; section 5's tables row by row (columns, bounds, policies); row
+ * AC-25, the files themselves: every migration (0001_init.sql, 0002_rate_fast.sql) applies a second time, in order; section 5's tables row by row (columns, bounds, policies); row
  * level security on every table; every security definer function fixes search_path; the exact set of functions each
  * role can execute, the helpers for none (S3-2); a signed-in stranger sees no row; deleting a person removes every row
  * of theirs; the caps (10,000 marks, 100 items, 50,000 titles). The functions' answers are in schema-pair.test.ts and
  * schema-marks.test.ts, the races on a real Postgres in schema-race.test.ts.
  */
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { failure, MIGRATION_0001, MIGRATION_FILES, pairUp, S, startDb, titleItem, uid, type Db } from './db';
+import { failure, MIGRATION_FILES, MIGRATIONS, pairUp, S, startDb, titleItem, uid, type Db } from './db';
 
 const A = uid(1);
 const B = uid(2);
@@ -30,6 +30,16 @@ const CONTRACT: Record<string, string> = {
   next_to_rate: 'p_media text, p_limit integer',
   both_liked: 'p_media text, p_offset integer, p_limit integer, p_language text',
   admin_users: '',
+  // milestone 2
+  delete_my_data: 'p_me uuid, p_confirm text',
+  unset_marks: 'p_me uuid, p_keys jsonb',
+  save_titles: 'p_me uuid, p_items jsonb',
+  set_private: 'p_me uuid, p_media text, p_id integer, p_private boolean',
+  my_ratings: 'p_media text, p_rating integer, p_language text, p_offset integer, p_limit integer',
+  set_sharing: 'p_me uuid, p_titles boolean, p_loved boolean',
+  other_rated: 'p_media text, p_from_year integer, p_to_year integer, p_language text',
+  export_my_data: '',
+  purge_stale_titles: '',
 };
 
 async function clean() {
@@ -44,14 +54,14 @@ beforeAll(async () => {
 beforeEach(clean);
 
 describe('AC-25: the file', () => {
-  it('is the only migration in milestone 1, and applies a second time without an error', async () => {
-    expect(MIGRATION_FILES).toEqual(['0001_init.sql']);
-    await expect(d.db.exec(MIGRATION_0001)).resolves.toBeDefined();
-    await expect(d.db.exec(MIGRATION_0001)).resolves.toBeDefined();
+  it('holds one file per milestone so far, and every file applies a second time, in order, without an error', async () => {
+    expect(MIGRATION_FILES).toEqual(['0001_init.sql', '0002_rate_fast.sql']);
+    for (let round = 0; round < 2; round++) for (const m of MIGRATIONS) await expect(d.db.exec(m)).resolves.toBeDefined();
   });
 
   it('creates, alters, grants and writes only in app_movie_recommender, with no extension and no isolation setting', () => {
-    const code = MIGRATION_0001.replace(/--[^\n]*/g, '').replace(/'(?:[^']|'')*'/g, "''");
+    for (const file of MIGRATIONS) {
+    const code = file.replace(/--[^\n]*/g, '').replace(/'(?:[^']|'')*'/g, "''");
     expect(code).not.toMatch(/create\s+extension/i);
     expect(code).not.toMatch(/isolation|default_transaction/i);
     for (const st of code.split(';').map((s) => s.trim()).filter(Boolean)) {
@@ -64,6 +74,7 @@ describe('AC-25: the file', () => {
     expect(code).not.toMatch(/\bpublic\./i);
     // realtime is not enabled
     expect(code).not.toMatch(/supabase_realtime|publication/i);
+    }
   });
 
   it('has every table of section 5, each with row level security on', async () => {
@@ -80,7 +91,7 @@ describe('AC-25: the file', () => {
     const of = (t: string) => cols.filter((c) => c.t === t).map((c) => `${c.c} ${c.type}${c.nn === 'NO' ? ' not null' : ''}`);
     expect(of('people')).toEqual(['user_id uuid not null', 'first_seen timestamp with time zone not null', 'last_seen timestamp with time zone not null']);
     expect(of('groups')).toEqual(['id uuid not null', 'started_by uuid not null', 'max_members integer not null', 'created_at timestamp with time zone not null']);
-    expect(of('members')).toEqual(['user_id uuid not null', 'group_id uuid not null', 'joined_at timestamp with time zone not null', 'share_titles boolean not null', 'share_loved boolean not null']);
+    expect(of('members')).toEqual(['user_id uuid not null', 'group_id uuid not null', 'joined_at timestamp with time zone not null', 'share_titles boolean not null', 'share_loved boolean not null', 'partner_key uuid not null']);
     expect(of('invitations')).toEqual(['group_id uuid not null', 'user_id uuid not null', 'code_hash text not null', 'created_at timestamp with time zone not null', 'expires_at timestamp with time zone not null']);
     expect(of('marks')).toEqual([
       'user_id uuid not null', 'media text not null', 'tmdb_id integer not null', 'seen boolean not null', 'rating smallint', 'skipped boolean not null',
@@ -179,10 +190,11 @@ describe('AC-25 and S3-2: grants', () => {
         expect([t, p, await count(`select count(*) filter (where has_table_privilege('authenticated', $1, $2)) as n`, [`${S}.${t}`, p])]).toEqual([t, p, want]);
       }
     expect(await count(`select count(*) as n from information_schema.column_privileges where grantee in ('anon', 'PUBLIC') and table_schema = $1`, [S])).toBe(0);
-    expect(await count(`select count(*) filter (where has_schema_privilege('anon', $1, 'usage')) as n`, [S])).toBe(0);
+    // anon may use the schema only to run purge_stale_titles (0002; its grants are checked below)
+    expect(await count(`select count(*) filter (where has_schema_privilege('anon', $1, 'usage')) as n`, [S])).toBe(1);
   });
 
-  it('lets each role execute exactly the contract rows of milestone 1: none for public and anon, the helpers for nobody', async () => {
+  it('lets each role execute exactly the contract rows of milestones 1 and 2: none for public, anon only purge_stale_titles, the helpers for nobody', async () => {
     const fns = await d.su<{ name: string; args: string; pub: boolean; anon: boolean; authn: boolean; definer: boolean; config: string[] | null; vol: string }>(
       `select p.proname as name, pg_get_function_identity_arguments(p.oid) as args,
          coalesce(p.proacl is null or exists (select 1 from aclexplode(p.proacl) a where a.grantee = 0 and a.privilege_type = 'EXECUTE'), true) as pub,
@@ -193,7 +205,7 @@ describe('AC-25 and S3-2: grants', () => {
     expect(exec).toEqual(Object.keys(CONTRACT).sort());
     for (const f of fns) {
       expect([f.name, 'public', f.pub]).toEqual([f.name, 'public', false]);
-      expect([f.name, 'anon', f.anon]).toEqual([f.name, 'anon', false]);
+      expect([f.name, 'anon', f.anon]).toEqual([f.name, 'anon', f.name === 'purge_stale_titles']);
       if (CONTRACT[f.name] !== undefined) {
         expect([f.name, f.args]).toEqual([f.name, CONTRACT[f.name]]);
         expect([f.name, f.definer]).toEqual([f.name, true]);
@@ -207,30 +219,36 @@ describe('AC-25 and S3-2: grants', () => {
     // the mark helper in particular (S3-2)
     expect(fns.find((f) => f.name === '_claim_marks')).toMatchObject({ pub: false, anon: false, authn: false });
     // every function that writes is volatile, so each statement after a lock sees the rows committed before it
-    for (const w of ['touch_person', 'start_group', 'create_invite', 'accept_invite', 'leave_group', 'remove_partner', 'set_marks', 'tap_marks', '_claim_marks', '_save_listings', '_lock_person', '_lock_catalog'])
+    for (const w of ['touch_person', 'start_group', 'create_invite', 'accept_invite', 'leave_group', 'remove_partner', 'set_marks', 'tap_marks', '_claim_marks', '_save_listings', '_lock_person', '_lock_catalog',
+      'delete_my_data', 'unset_marks', 'save_titles', 'set_private', 'set_sharing', 'purge_stale_titles'])
       expect([w, fns.find((f) => f.name === w)?.vol]).toEqual([w, 'v']);
   });
 
-  it('refuses a helper called directly by a signed-in person, and every function to anon', async () => {
+  it('refuses a helper called directly by a signed-in person, and every function but purge_stale_titles to anon', async () => {
     await pairUp(d, A, B);
     expect(await failure(d.as(A, `select ${S}._claim_marks($1, '[]'::jsonb)`, [B]))).toMatch(/^42501 permission denied/);
     expect(await failure(d.as(A, `select ${S}._partner_of($1)`, [A]))).toMatch(/^42501 /);
     expect(await failure(d.as(A, `select ${S}._save_listings('[]'::jsonb)`))).toMatch(/^42501 /);
-    for (const fn of Object.keys(CONTRACT)) {
+    expect(await failure(d.as(A, `select ${S}._sharing_partner($1)`, [A]))).toMatch(/^42501 /);
+    expect(await failure(d.as(A, `select ${S}._partner_key($1)`, [B]))).toMatch(/^42501 /);
+    for (const fn of Object.keys(CONTRACT).filter((f) => f !== 'purge_stale_titles')) {
       const n = CONTRACT[fn] ? CONTRACT[fn].split(',').length : 0;
       expect([fn, await failure(d.as(null, `select ${S}.${fn}(${Array.from({ length: n }, () => 'null').join(', ')})`))]).toEqual([fn, expect.stringMatching(/^42501 /)]);
     }
+    // the scheduled purge runs as anon, and gets {ok: true} only (CR-14)
+    expect(await d.rpc(null, 'purge_stale_titles')).toEqual({ ok: true });
   });
 
   it('raises 42501 in every function for a caller with no person, even with the grant', async () => {
     await d.db.exec(`grant usage on schema ${S} to anon; grant execute on all functions in schema ${S} to anon`);
     try {
-      for (const fn of Object.keys(CONTRACT)) {
+      for (const fn of Object.keys(CONTRACT).filter((f) => f !== 'purge_stale_titles')) {
         const n = CONTRACT[fn] ? CONTRACT[fn].split(',').length : 0;
         expect([fn, await failure(d.as(null, `select ${S}.${fn}(${Array.from({ length: n }, () => 'null').join(', ')})`))]).toEqual([fn, '42501 not signed in']);
       }
     } finally {
-      await d.db.exec(`revoke all on all functions in schema ${S} from anon; revoke usage on schema ${S} from anon`);
+      // back to the grants of the migrations: anon runs purge_stale_titles only
+      await d.db.exec(`revoke all on all functions in schema ${S} from anon; grant execute on function ${S}.purge_stale_titles() to anon`);
     }
   });
 });
@@ -318,6 +336,8 @@ describe('AC-25: the caps', () => {
   it('holds the shared cache at 50,000 titles: catalog_full writes nothing', async () => {
     await pairUp(d, A, B);
     await d.su(`insert into ${S}.titles (media, tmdb_id, name, original_name, fetched_at) select 'tv', g, 'T', 'T', now() from generate_series(1, 49999) g`);
+    // each of them marked by someone (listings no one refers to are cleared at a full catalog: R2.2-3)
+    await d.su(`insert into ${S}.marks (user_id, media, tmdb_id, seen) select $1, 'tv', g, false from generate_series(1, 49999) g`, [B]);
     const two = [{ media: 'movie', id: 1, seen: true, title: titleItem(1) }, { media: 'movie', id: 2, seen: false, title: titleItem(2) }];
     expect(await d.rpc(A, 'tap_marks', [A, two])).toEqual({ ok: false, error: 'catalog_full' });
     expect(await d.rpc(A, 'set_marks', [A, two.map((x) => ({ ...x, rating: null, skipped: false }))])).toEqual({ ok: false, error: 'catalog_full' });
