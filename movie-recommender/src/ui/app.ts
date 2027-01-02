@@ -86,7 +86,11 @@ interface GridSource {
 interface GridState {
   items: GridItem[];
   taps: Set<string>;
-  /** Every key read in this page load, of every list: a title is asked about and shown once. */
+  /**
+   * Every key put on a screen in this page load, of every list: a title is shown once. A screen put back by a change
+   * of decades or language leaves it, so the new list can show those titles (R2.2-4); titles read but only buffered
+   * are not in it, and are skipped when taken from the buffer if another list has shown them meanwhile.
+   */
   shown: Set<string>;
   sources: Record<string, GridSource>;
   /** Which of the decades picked the next screen comes from (AC-27: each screen from one of them, in turn). */
@@ -115,6 +119,11 @@ interface CardState {
   version: number;
   /** The queue's titles the person keeps to themselves (AC-37), from my_marks. */
   kept: Set<string>;
+  /**
+   * Bumped by each read of `kept` and each save of the card's own "Keep to myself": an answer is kept only while its
+   * number is the latest, so neither an older read nor one read before a press overwrites what is newer (R2.2-2).
+   */
+  keptGen: number;
 }
 
 interface LikedItem extends Card {
@@ -185,7 +194,7 @@ function freshLiked(filter: Media | null = null, language: string | null = null)
   return { filter, items: [], more: false, state: 'idle', busy: false, partner: null, language, rereads: 0 };
 }
 function freshCard(): CardState {
-  return { queue: [], waiting: 0, state: 'idle', busy: false, message: '', undo: [], version: 0, kept: new Set() };
+  return { queue: [], waiting: 0, state: 'idle', busy: false, message: '', undo: [], version: 0, kept: new Set(), keptGen: 0 };
 }
 
 export class App {
@@ -655,7 +664,13 @@ export class App {
           }
         }
         const want = GRID_SIZE - mixed.length;
-        got = src.buffer.splice(0, want);
+        got = [];
+        while (got.length < want && src.buffer.length) {
+          const x = src.buffer.shift()!;
+          if (shown.has(keyOf(x))) continue;
+          shown.add(keyOf(x));
+          got.push(x);
+        }
         let tries = 0;
         while (got.length < want && !src.exhausted && tries < (got.length ? GRID_PAGE_TRIES : GRID_RUN_PAGES)) {
           tries += 1;
@@ -664,11 +679,11 @@ export class App {
           if (!live()) return;
           src.nextPage += 1;
           if (!page.more) src.exhausted = true;
-          // a title listed twice (on one page, or on two as the list moves) is asked about and shown once
+          // a title on two pages as the list moves is shown once: a page is read only when the buffer is empty, so
+          // every title taken this load is in `shown` (the function already drops a title listed twice on one page)
           const fresh: TitleItem[] = [];
           for (const x of page.items) {
             if (x.media !== kind || shown.has(keyOf(x))) continue;
-            shown.add(keyOf(x));
             fresh.push(x);
           }
           step = 'marks';
@@ -676,8 +691,10 @@ export class App {
           if (!live()) return;
           for (const x of fresh) {
             if (marked.has(keyOf(x))) continue;
-            if (got.length < want) got.push(gridItem(x));
-            else src.buffer.push(gridItem(x));
+            if (got.length < want) {
+              shown.add(keyOf(x));
+              got.push(gridItem(x));
+            } else src.buffer.push(gridItem(x));
           }
         }
         // this decade's list ended with nothing new: the next decade takes the turn, in the same load
@@ -786,7 +803,8 @@ export class App {
     const t = this.ticket();
     const c = this.card[kind];
     const current = c.queue[0];
-    if (!t || !this.d.backend || c.busy || !current) return;
+    // only the card drawn on screen is rated: not a queue hidden under "Loading" (R2.2-1)
+    if (!t || !this.d.backend || c.busy || c.state !== 'ok' || !current) return;
     c.busy = true;
     c.message = '';
     c.version += 1;
@@ -818,7 +836,7 @@ export class App {
     const t = this.ticket();
     const c = this.card[kind];
     const last = c.undo[c.undo.length - 1];
-    if (!t || !this.d.backend || c.busy || !last) return;
+    if (!t || !this.d.backend || c.busy || c.state !== 'ok' || !last) return;
     c.busy = true;
     c.message = '';
     c.version += 1;
@@ -948,11 +966,10 @@ export class App {
     const c = this.card[kind];
     const keys = c.queue.map((x) => ({ media: x.media, id: x.id }));
     if (!keys.length || !this.d.backend) return;
-    // a press of the card's own control meanwhile replaces the set: this answer is then older, and is dropped
-    const before = c.kept;
+    const n = (c.keptGen += 1);
     try {
       const r = await this.d.backend.rpc<{ me: string; marks: Mark[] }>('my_marks', { p_keys: keys });
-      if (!this.still(t) || !r.ok || r.me !== t.me || c.kept !== before) return;
+      if (!this.still(t) || !r.ok || r.me !== t.me || c.keptGen !== n) return;
       // rebuilt from each answer, so a title turned back on elsewhere shows as not kept (R2.1-5)
       c.kept = new Set(r.marks.filter((m) => m.private).map(keyOf));
       this.render();
@@ -981,10 +998,10 @@ export class App {
     c.message = '';
     void this.setKept(item, on, (ok) => {
       if (ok) {
-        const kept = new Set(c.kept);
-        if (on) kept.add(keyOf(item));
-        else kept.delete(keyOf(item));
-        c.kept = kept;
+        // a read of kept still in flight may have been read before this save: it is dropped
+        c.keptGen += 1;
+        if (on) c.kept.add(keyOf(item));
+        else c.kept.delete(keyOf(item));
       } else c.message = T.notSaved;
     });
   }
@@ -1066,14 +1083,19 @@ export class App {
 
   /**
    * A mark changed in Your ratings: the card of that kind is read again when it is next shown, so it does not keep
-   * offering a title rated or removed there, or show "Keep to myself" as it was (R2.1-5). A read running is dropped,
-   * and Undo no longer reaches back to that title (it would clear what was just set there).
+   * offering a title rated or removed there, or show "Keep to myself" as it was (R2.1-5). Its queue and kept set are
+   * emptied, a read running is dropped, and Undo no longer reaches back to that title (it would clear what was just
+   * set there). If that card is on screen, it is read again now (R2.2-1).
    */
   private cardChanged(item: { media: Media; id: number }): void {
     const c = this.card[item.media];
     c.version += 1;
-    c.state = 'idle';
+    c.keptGen += 1;
+    // nothing of the old queue stays for a key or a button to act on (R2.2-1)
+    Object.assign(c, { state: 'idle', queue: [], kept: new Set(), message: '' });
     c.undo = c.undo.filter((x) => keyOf(x) !== keyOf(item));
+    // the card on screen (the answer landed after the person went back to it) is read again at once
+    if ((this.route === 'card' || this.route === 'rate') && this.kind === item.media) void this.loadCard(item.media);
   }
 
   /** AC-32: the person's own "Put each other's titles first" switch. */
@@ -1200,7 +1222,8 @@ export class App {
       }
       const src = g.sources[g.source];
       if (src) src.buffer.unshift(...g.items.filter((x) => x.title));
-      for (const x of g.items) if (!x.title) g.shown.delete(keyOf(x));
+      // none of the screen's titles counts as shown any more: whichever list is picked may show them (R2.2-4)
+      for (const x of g.items) g.shown.delete(keyOf(x));
       Object.assign(g, { items: [], taps: new Set(), state: 'idle', message: '', turn: 0, exhausted: false });
     }
     this.render();

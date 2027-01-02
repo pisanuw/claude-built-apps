@@ -1,10 +1,11 @@
 -- Movie Recommender: migration 0002, milestone 2 "Rate fast" (SPEC.md section 5, the rows marked 2). Schema
 -- app_movie_recommender only; written so that it can run twice, after 0001.
 --
--- It adds one column (members.partner_key, F1-1) and two indexes, replaces three functions of 0001 (_partner_key,
--- next_to_rate, accept_invite) and adds the nine functions of milestone 2. Every new function is revoked from public, anon and authenticated before it
--- is granted (S3-2, CR-3): authenticated may run the eight member functions; anon and authenticated may run
--- purge_stale_titles, the one function anon may run. create or replace keeps a replaced function's grants.
+-- It adds one column (members.partner_key, F1-1) and two indexes, replaces four functions of 0001 (_partner_key,
+-- next_to_rate, accept_invite, _save_listings) and adds the nine functions of milestone 2. Every new function is
+-- revoked from public, anon and authenticated before it is granted (S3-2, CR-3): authenticated may run the eight
+-- member functions; anon and authenticated may run purge_stale_titles, the one function anon may run. create or
+-- replace keeps a replaced function's grants.
 --
 -- Hiding (section 5, "What each list gives away"): other_rated and next_to_rate read the other person's rows only
 -- when both have title sharing on, and then only whether a title is rated (never the value) and not kept to
@@ -68,6 +69,52 @@ begin
 end $$;
 
 -- ---- Helpers (executable by nobody) ----------------------------------------------------------------------------
+
+-- 0001's _save_listings, with one step more (R2.2-3). unset_marks (M2) lets a person remove marks, so the 10,000-mark
+-- caps no longer bound the catalog: tap_marks with listings, then unset_marks, leaves listings no one refers to. When
+-- a batch would take the catalog past 50,000, the listings that no mark refers to (a press needs a mark) go first,
+-- under the catalog lock, and the batch is counted again. They are nobody's: no reader shows a title without a mark.
+-- Whether a row goes then depends on every pair's marks at once, and only at a full catalog: no one can make that
+-- happen for one title without filling the whole catalog. Not in unset_marks: a row deleted with its last mark would
+-- show the caller, by its name coming back or not, whether someone else has a mark on it (round 2's note).
+create or replace function app_movie_recommender._save_listings(p_items jsonb) returns boolean
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  adding integer;
+  total integer;
+  tries integer := 0;
+begin
+  if not exists (select 1 from pg_catalog.jsonb_array_elements(p_items) e where coalesce(pg_catalog.jsonb_typeof(e -> 'title'), 'null') = 'object') then
+    return true;
+  end if;
+  perform app_movie_recommender._lock_catalog();
+  loop
+    select count(*) into adding
+    from pg_catalog.jsonb_array_elements(p_items) e
+    where pg_catalog.jsonb_typeof(e -> 'title') = 'object'
+      and not exists (select 1 from app_movie_recommender.titles t where t.media = e ->> 'media' and t.tmdb_id = (e ->> 'id')::numeric::integer);
+    exit when adding = 0;
+    select count(*) into total from app_movie_recommender.titles;
+    exit when total + adding <= 50000;
+    if tries > 0 then return false; end if;
+    tries := 1;
+    delete from app_movie_recommender.titles t
+    where not exists (select 1 from app_movie_recommender.marks m where m.media = t.media and m.tmdb_id = t.tmdb_id);
+  end loop;
+  insert into app_movie_recommender.titles as t (media, tmdb_id, name, original_name, year, poster_path, language, genre_ids, vote_count, fetched_at)
+  select e ->> 'media', (e ->> 'id')::numeric::integer,
+         e #>> '{title,name}', e #>> '{title,originalName}', (e #>> '{title,year}')::numeric::integer,
+         e #>> '{title,poster}', e #>> '{title,language}',
+         array(select g::text::numeric::integer from pg_catalog.jsonb_array_elements(e #> '{title,genreIds}') g),
+         (e #>> '{title,voteCount}')::numeric::integer, pg_catalog.now()
+  from pg_catalog.jsonb_array_elements(p_items) e
+  where pg_catalog.jsonb_typeof(e -> 'title') = 'object'
+  order by e ->> 'media', (e ->> 'id')::numeric::integer
+  on conflict (media, tmdb_id) do update set
+    name = excluded.name, original_name = excluded.original_name, year = excluded.year, poster_path = excluded.poster_path,
+    language = excluded.language, genre_ids = excluded.genre_ids, vote_count = excluded.vote_count, fetched_at = excluded.fetched_at;
+  return true;
+end $$;
 
 -- The other member of the caller's pair when both have title sharing on (AC-32), else null.
 create or replace function app_movie_recommender._sharing_partner(p_user uuid) returns uuid
@@ -140,8 +187,9 @@ begin
 end $$;
 
 -- AC-36: writes the listing fields of at most 40 titles {media, id, title} (a blanked title fetched again through
--- /api/details); no mark is made. Only titles the caller has a mark on are written; the others are skipped, so one
--- person cannot fill the catalog for both (R2.1-8). M4 adds details and the well-known mark, M6 availability.
+-- /api/details); no mark is made. Only titles the caller has a mark on are written; the others are skipped (R2.1-8).
+-- Listings that lose their last mark (unset_marks) are cleared when the catalog is full (_save_listings, R2.2-3).
+-- M4 adds details and the well-known mark, M6 availability.
 create or replace function app_movie_recommender.save_titles(p_me uuid, p_items jsonb) returns jsonb
 language plpgsql volatile security definer set search_path = '' as $$
 declare
@@ -355,8 +403,8 @@ end $$;
 -- - It first asks, without a lock and by index, whether any stored fact is over 180 days old, and returns at once if
 --   none is (R2.1-9): a stranger's loop of calls takes no lock and scans nothing. That question reads titles' times
 --   only, never marks. Only then does it take the catalog lock, as every write of titles does. A title left with no
---   facts and no mark (blanked, then unmarked) holds nothing of TMDB's; it is deleted at the next run that has
---   something old to do.
+--   facts and no mark (blanked, then unmarked) holds nothing of TMDB's; it is deleted at a later daily run, the
+--   first that has something old to do (or when the catalog is full, R2.2-3).
 create or replace function app_movie_recommender.purge_stale_titles() returns jsonb
 language plpgsql volatile security definer set search_path = '' as $$
 declare

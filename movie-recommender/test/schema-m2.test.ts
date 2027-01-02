@@ -281,6 +281,7 @@ describe('save_titles and purge_stale_titles (AC-36)', () => {
     expect(await d.rpc(A, 'save_titles', [A, [{ media: 'movie', id: 2, title: titleItem(2, { name: 'x'.repeat(301) }) }]])).toEqual({ ok: false, error: 'bad_input' });
     expect(await d.rpc(A, 'save_titles', [A, [{ media: 'movie', id: 2, title: titleItem(2) }, { media: 'movie', id: 2, title: titleItem(2) }]])).toEqual({ ok: false, error: 'bad_input' });
     await d.su(`insert into ${S}.titles (media, tmdb_id, fetched_at) select 'tv', g, now() from generate_series(100, 50097) g`);
+    await d.su(`insert into ${S}.marks (user_id, media, tmdb_id, seen) select $1, 'tv', g, false from generate_series(100, 50097) g`, [B]);
     expect(await d.rpc(A, 'save_titles', [A, [{ media: 'movie', id: 3, title: titleItem(3) }]])).toEqual({ ok: false, error: 'catalog_full' });
   });
 
@@ -341,6 +342,36 @@ describe('save_titles and purge_stale_titles (AC-36)', () => {
     expect(await count(`select count(*) as n from ${S}.titles`)).toBe(0);
     const idx = await d.su<{ i: string }>(`select indexname as i from pg_indexes where schemaname = $1 and indexname in ('titles_oldest_idx', 'marks_title_idx') order by i`, [S]);
     expect(idx.map((r) => r.i)).toEqual(['marks_title_idx', 'titles_oldest_idx']);
+  });
+});
+
+describe('R2.2-3: listings no one refers to cannot fill the catalog', () => {
+  it('tap_marks then unset_marks leaves listings that are cleared when the catalog is full; marked ones stay', async () => {
+    const hundred = Array.from({ length: 100 }, (_, i) => ({ media: 'movie', id: 900001 + i, seen: false, title: titleItem(i + 1) }));
+    expect(await tap(A, 'movie', 1, true)).toEqual({ ok: true, saved: 1 });
+    expect(await d.rpc(A, 'tap_marks', [A, hundred])).toEqual({ ok: true, saved: 100 });
+    expect(await d.rpc(A, 'unset_marks', [A, hundred.map(({ media, id }) => ({ media, id }))])).toEqual({ ok: true, removed: 100 });
+    // the purge keeps fresh listings; B marks one of them
+    expect(await d.rpc(null, 'purge_stale_titles')).toEqual({ ok: true });
+    expect(await count(`select count(*) as n from ${S}.titles where tmdb_id > 900000`)).toBe(100);
+    expect(await tap(B, 'movie', 900001, false, null)).toEqual({ ok: true, saved: 1 });
+    // the rest of the catalog, each title marked by B: 50,000 in all
+    await d.su(`insert into ${S}.titles (media, tmdb_id, fetched_at) select 'tv', g, now() from generate_series(1, 49899) g`);
+    await d.su(`insert into ${S}.marks (user_id, media, tmdb_id, seen) select $1, 'tv', g, false from generate_series(1, 49899) g`, [B]);
+    expect(await count(`select count(*) as n from ${S}.titles`)).toBe(50000);
+    // a new title: the 99 listings no one refers to go first, then it fits (900002 with it, now marked again)
+    expect(await d.rpc(A, 'tap_marks', [A, [{ media: 'movie', id: 5, seen: true, title: titleItem(5) }, { media: 'movie', id: 900002, seen: true, title: titleItem(2) }]])).toEqual({ ok: true, saved: 2 });
+    expect(await count(`select count(*) as n from ${S}.titles`)).toBe(49903);
+    expect(await count(`select count(*) as n from ${S}.marks where user_id = $1 and tmdb_id = 900001`, [B])).toBe(1);
+    expect((await d.su<{ id: number }>(`select tmdb_id as id from ${S}.titles where media = 'movie' order by tmdb_id`)).map((r) => r.id)).toEqual([1, 5, 900001, 900002]);
+    expect(await count(`select count(*) as n from ${S}.titles t where not exists (select 1 from ${S}.marks m where m.media = t.media and m.tmdb_id = t.tmdb_id)`)).toBe(0);
+    // full of titles someone refers to: catalog_full, and nothing is deleted or written
+    await d.su(`insert into ${S}.titles (media, tmdb_id, fetched_at) select 'tv', g, now() from generate_series(49900, 49996) g`);
+    await d.su(`insert into ${S}.marks (user_id, media, tmdb_id, seen) select $1, 'tv', g, false from generate_series(49900, 49996) g`, [B]);
+    expect(await count(`select count(*) as n from ${S}.titles`)).toBe(50000);
+    expect(await d.rpc(A, 'tap_marks', [A, [{ media: 'movie', id: 6, seen: true, title: titleItem(6) }]])).toEqual({ ok: false, error: 'catalog_full' });
+    expect(await count(`select count(*) as n from ${S}.titles`)).toBe(50000);
+    expect(await count(`select count(*) as n from ${S}.marks where user_id = $1 and tmdb_id = 6`, [A])).toBe(0);
   });
 });
 

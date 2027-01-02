@@ -336,6 +336,8 @@ describe('AC-25: the caps', () => {
   it('holds the shared cache at 50,000 titles: catalog_full writes nothing', async () => {
     await pairUp(d, A, B);
     await d.su(`insert into ${S}.titles (media, tmdb_id, name, original_name, fetched_at) select 'tv', g, 'T', 'T', now() from generate_series(1, 49999) g`);
+    // each of them marked by someone (listings no one refers to are cleared at a full catalog: R2.2-3)
+    await d.su(`insert into ${S}.marks (user_id, media, tmdb_id, seen) select $1, 'tv', g, false from generate_series(1, 49999) g`, [B]);
     const two = [{ media: 'movie', id: 1, seen: true, title: titleItem(1) }, { media: 'movie', id: 2, seen: false, title: titleItem(2) }];
     expect(await d.rpc(A, 'tap_marks', [A, two])).toEqual({ ok: false, error: 'catalog_full' });
     expect(await d.rpc(A, 'set_marks', [A, two.map((x) => ({ ...x, rating: null, skipped: false }))])).toEqual({ ok: false, error: 'catalog_full' });
