@@ -176,6 +176,9 @@ describe('show_lists (AC-62 to AC-64, AC-66, AC-67)', () => {
     await intent(A, 'movie', 24, null);
     await intent(A, 'movie', 25, 'not_for_me');
     expect((await show(A)).for_me.map((x) => [x.id, x.want])).toEqual([[24, false], [26, false], [27, false], [28, false], [29, false], [33, false]]);
+    // B's own "Want to see" on a title B Loved is never A's badge (AC-66: to that person only)
+    await d.su(`update ${S}.marks set intent = 'want' where user_id = $1 and tmdb_id in (26, 27)`, [B]);
+    expect((await show(A)).for_me.filter((x) => x.want)).toEqual([]);
     // B keeps one to themselves: it leaves A's Show me (AC-37)
     await d.rpc(B, 'set_private', [B, 'movie', 26, true]);
     expect(ids((await show(A)).for_me)).toEqual([24, 27, 28, 29, 33]);

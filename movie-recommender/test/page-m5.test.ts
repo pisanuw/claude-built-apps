@@ -334,6 +334,33 @@ describe('R1.2-1 for the new lists: drawn only under the partner they were compu
   });
 });
 
+describe('R1.2-1, R1.3-1 for the new lists: while the list and the status name different partners', () => {
+  it('nothing is drawn, the status is read again, and the lists are drawn once both name the new partner', async () => {
+    await films(4, [1]);
+    await lovedOn(A, B);
+    await open(A, '#/pair');
+    await until(() => w.text().includes('You and Person B.'));
+    await w.add(C);
+    await w.rest.rpc(B.id, 'leave_group', { p_me: B.id });
+    const inv = await w.rest.rpc<{ code: string }>(A.id, 'create_invite', { p_me: A.id });
+    await w.rest.rpc(C.id, 'accept_invite', { p_me: C.id, p_code: inv.code });
+    await w.rest.su(`update ${S}.members set share_loved = true`);
+    // the status answers wait, so the page still names B when C's lists arrive
+    const held = gate();
+    w.rest.holdAnswer = (fn) => (fn === 'my_status' ? held.wait : undefined);
+    const before = rpcCalls('my_status').length;
+    location.hash = '#/show';
+    await until(() => rpcCalls('show_lists').length >= 1, 'the lists asked');
+    await until(() => rpcCalls('my_status').length - before >= 2, 'the status read again for the list');
+    await turns(40);
+    expect(w.root.querySelector('h2#show-them-h')).toBeNull();
+    expect(w.root.querySelector('.stubs .stub.placeholder')).not.toBeNull();
+    held.open();
+    w.rest.holdAnswer = undefined;
+    await until(() => w.root.querySelector('h2#show-them-h')?.textContent === 'Show Person C', 'C\'s lists');
+  });
+});
+
 describe('R4.3-1: the run of the person\'s own details tells TMDB down from titles failing one by one', () => {
   /** Both rated 20 films with details (so New for both is ready), and A has `bare` more rated films without details. */
   async function ready() {
@@ -383,6 +410,20 @@ describe('R4.3-1: the run of the person\'s own details tells TMDB down from titl
     expect(new Set(failing).size).toBe(100);
   });
 
+  it('a round whose calls TMDB answered is not idle: with every save refused, no health read, and each title asked once', async () => {
+    await ready();
+    await w.rest.su(`insert into ${S}.marks (user_id, media, tmdb_id, seen, rating) select $1, 'movie', 100000 + g, true, 4 from generate_series(1, 45) g`, [A.id]);
+    w.rest.hold = (fn) => (fn === 'save_titles' ? Promise.reject(new Error('refused')) : undefined);
+    await open(A, '#/new');
+    await done();
+    w.rest.hold = undefined;
+    expect(healthCalls()).toHaveLength(0);
+    const asked = ownDetailCalls().flatMap((c) => new URL(c.path, 'https://x.example').searchParams.get('ids')!.split(',').map(Number));
+    expect(asked).toHaveLength(45);
+    expect(new Set(asked).size).toBe(45);
+    expect(w.text()).toContain(T.someUnchecked);
+  });
+
   it('the nearest right case: titles that answer need no health check', async () => {
     await ready();
     await w.rest.su(`insert into ${S}.marks (user_id, media, tmdb_id, seen, rating) select $1, 'movie', 100000 + g, true, 4 from generate_series(1, 90) g`, [A.id]);
@@ -422,5 +463,75 @@ describe('AC-66 on "New for both"', () => {
     const bList = await w.rest.rpc<{ items: { id: number; want: boolean }[] }>(B.id, 'new_for_both', { p_media: 'movie' });
     expect(bList.items.map((x) => `movie:${x.id}`)).not.toContain(first);
     expect(bList.items.find((x) => `movie:${x.id}` === second)!.want).toBe(false);
+  });
+});
+
+describe('screen 13\'s error and "not paired" states for the new lists (AC-77\'s kind, tested now)', () => {
+  it('the partner left behind the page: Show each other says so after no_partner, and reads the status once', async () => {
+    await films(2, [1]);
+    await lovedOn(A, B);
+    await open(A, '#/pair');
+    await until(() => w.text().includes('You and Person B.'));
+    await w.rest.rpc(B.id, 'leave_group', { p_me: B.id });
+    const before = rpcCalls('my_status').length;
+    // straight to the route, with no hash event that reads the status first
+    history.replaceState(null, '', '/#/show');
+    window.dispatchEvent(new HashChangeEvent('hashchange'));
+    await until(() => w.text().includes(T.inviteFirst), 'alone');
+    await turns(40);
+    expect(rpcCalls('show_lists')).toHaveLength(1);
+    expect(rpcCalls('my_status').length - before).toBeLessThanOrEqual(2);
+  });
+
+  it('a read that fails says so with "Try again", which reads the status and then the list', async () => {
+    await films(2, [1]);
+    await lovedOn(A, B);
+    w.rest.hold = (fn) => (fn === 'show_lists' ? Promise.reject(new Error('lost')) : undefined);
+    await open(A);
+    await until(() => !!byKey('retry-show'), 'the error');
+    expect(w.text()).toContain(T.listError);
+    w.rest.hold = undefined;
+    click(byKey('retry-show'));
+    await until(() => rowsOf('show-me').join() === 'movie:1', 'read again');
+  });
+
+  it('We disagree: a failed read, then "Try again"; "Show more" computed with another partner starts the list again', async () => {
+    await films(70, []);
+    for (let i = 1; i <= 61; i++) {
+      await w.rest.su(`insert into ${S}.marks (user_id, media, tmdb_id, seen, rating) values ($1, 'movie', $2, true, 4)`, [A.id, i]);
+      await w.rest.su(`insert into ${S}.marks (user_id, media, tmdb_id, seen, rating) values ($1, 'movie', $2, true, 1)`, [B.id, i]);
+    }
+    w.rest.hold = (fn) => (fn === 'disagreements' ? Promise.reject(new Error('lost')) : undefined);
+    await open(A, '#/disagree');
+    await until(() => !!byKey('retry-disagree'), 'the error');
+    w.rest.hold = undefined;
+    click(byKey('retry-disagree'));
+    await until(() => (byKey('disagree-list')?.children.length ?? 0) === 60, 'read again');
+    // behind the page, B leaves and C joins and rates: the second page is C's, so the list starts again under C's name
+    await w.add(C);
+    await w.rest.rpc(B.id, 'leave_group', { p_me: B.id });
+    const inv = await w.rest.rpc<{ code: string }>(A.id, 'create_invite', { p_me: A.id });
+    await w.rest.rpc(C.id, 'accept_invite', { p_me: C.id, p_code: inv.code });
+    await w.rest.su(`insert into ${S}.marks (user_id, media, tmdb_id, seen, rating) values ($1, 'movie', 5, true, 1)`, [C.id]);
+    click(byKey('disagree-more'));
+    await until(() => (byKey('disagree-list')?.children.length ?? 0) === 1, 'C\'s list');
+    expect(byKey('disagree-list')!.querySelector('.theirs .who')!.textContent).toBe('Person C');
+  });
+
+  it('a press refused with too_many says so; a press after another person signed in elsewhere says the sign-in changed', async () => {
+    await films(2, [1]);
+    await lovedOn(A, B);
+    await w.rest.su(`insert into ${S}.marks (user_id, media, tmdb_id, seen) select $1, 'tv', g, true from generate_series(1, 10000) g`, [A.id]);
+    await open(A);
+    await showReady();
+    click(byKey('want-movie:1'));
+    await until(() => w.text().includes(T.tooMany), 'too_many said');
+    expect(byKey('want-movie:1')!.getAttribute('aria-pressed')).toBe('false');
+    await w.add(C);
+    w.storeSession(C);
+    click(byKey('want-movie:1'));
+    await until(() => w.text().includes(T.sessionChanged) || w.app.person?.id === C.id, 'refused');
+    expect(await intentOf(A.id, 1)).toBeUndefined();
+    expect(await intentOf(C.id, 1)).toBeUndefined();
   });
 });
