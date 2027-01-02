@@ -190,18 +190,41 @@ describe('AC-41, AC-43: the search rounds and the matching rule', () => {
       'tv|Dunmore', 'tv|Harbour Lights', 'tv|Paper Kite', 'tv|Quill Street', 'tv|Star Orchard: Norway', 'tv|Velvet Road',
     ].sort());
     const s = summary(run.analysis, run.items);
-    expect(s).toEqual({ films: 4, series: 4, check: 2, notFound: 2, skipped: 0, total: 12, matched: 6, ticked: 6 });
+    expect(s).toEqual({ films: 4, series: 4, check: 2, notFound: 2, skipped: 0, total: 12, ticked: 6 });
     expect(s.films + s.series + s.check + s.notFound + s.skipped).toBe(s.total);
   });
 
-  it('R3.1-6: two rows with the same words before a colon are two rows (AC-41), so one title watched twice is searched as a series', async () => {
+  it('R3.1-6: one title on two rows that no film has the name of becomes the series of its first part (AC-41), with 1 episode', async () => {
     const calls: [Media, string[]][] = [];
     const run = new ImportRun(analyze(netflixEntries(parseCsv(netflix(['Copper Bay: Pilot', 'Copper Bay: Pilot', 'Lone Kite: Dawn'])))));
     await run.run(fakeSearch({ 'tv|Copper Bay': [item('tv', 31, 'Copper Bay')] }, calls));
     expect(run.items.find((i) => i.name === 'Copper Bay')).toMatchObject({ kind: 'tv', state: 'matched', rows: 2, episodes: 1, match: { id: 31 } });
-    // the nearest right case: a single row is still searched as a film first
-    expect(calls[0]).toEqual(['movie', ['Lone Kite: Dawn']]);
     expect(calls.flatMap(([k, n]) => n.map((x) => `${k}|${x}`))).toContain('tv|Copper Bay');
+    // two such series: "Which one?" between them
+    const two = new ImportRun(analyze(netflixEntries(parseCsv(netflix(['Copper Bay: Pilot', 'Copper Bay: Pilot'])))));
+    await two.run(fakeSearch({ 'tv|Copper Bay': [item('tv', 31, 'Copper Bay', 1990), item('tv', 32, 'Copper Bay', 2020)] }));
+    expect(two.items).toEqual([expect.objectContaining({ kind: 'tv', state: 'choose', rows: 2, episodes: 1 })]);
+  });
+
+  it('R3.1-6, round 2: a colon film watched over two evenings stays the film, searched as a film first (D-84)', async () => {
+    const table = { 'movie|Brightwater: The Long Night': [item('movie', 41, 'Brightwater: The Long Night')], 'tv|Brightwater': [item('tv', 42, 'Brightwater')] };
+    for (const rows of [1, 2]) {
+      const calls: [Media, string[]][] = [];
+      const run = new ImportRun(analyze(netflixEntries(parseCsv(netflix(Array(rows).fill('Brightwater: The Long Night'))))));
+      await run.run(fakeSearch(table, calls));
+      expect([rows, run.items]).toEqual([rows, [expect.objectContaining({ kind: 'movie', state: 'matched', rows, match: expect.objectContaining({ id: 41 }) })]]);
+      expect(calls).toEqual([['movie', ['Brightwater: The Long Night']]]);
+    }
+    // with two series of that name the film still wins
+    const two = new ImportRun(analyze(netflixEntries(parseCsv(netflix(['Brightwater: The Long Night', 'Brightwater: The Long Night'])))));
+    await two.run(fakeSearch({ ...table, 'tv|Brightwater': [item('tv', 42, 'Brightwater'), item('tv', 43, 'Brightwater')] }));
+    expect(two.items).toEqual([expect.objectContaining({ kind: 'movie', state: 'matched', match: expect.objectContaining({ id: 41 }) })]);
+    // the nearest case of a real series: two different titles are still searched as the series first
+    const calls: [Media, string[]][] = [];
+    const series = new ImportRun(analyze(netflixEntries(parseCsv(netflix(['Brightwater: The Long Night', 'Brightwater: Dawn'])))));
+    await series.run(fakeSearch(table, calls));
+    expect(calls[0]).toEqual(['tv', ['Brightwater']]);
+    expect(series.items).toEqual([expect.objectContaining({ kind: 'tv', state: 'matched', episodes: 2, rows: 2 })]);
   });
 
   it('goes on where a failed search stopped, and stops without another call when the page no longer wants it', async () => {

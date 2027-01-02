@@ -377,7 +377,9 @@ export class ImportRun {
    */
   async run(search: SearchFn, progress: () => void = () => undefined, live: () => boolean = () => true): Promise<boolean> {
     const a = this.analysis;
-    // rows with no marker that share the words before a colon (two distinct titles or more) may be one series (AC-41)
+    // AC-41, rows with no marker that share the words before a colon (D-84): two different titles or more are searched
+    // as one series first; one title on two rows or more (watched over two evenings, or again) is searched as a film
+    // first, as a single row is, and becomes the series only when no film has its name
     const byPrefix = new Map<string, { prefix: string; titles: Analysis['plain'] }>();
     for (const p of a.plain) {
       const pre = ImportRun.prefix(p.title);
@@ -387,8 +389,7 @@ export class ImportRun {
       byPrefix.set(k, g);
       g.titles.push(p);
     }
-    // AC-41: two rows or more, counted as rows (a title watched twice is two rows)
-    const groups = [...byPrefix.values()].filter((g) => g.titles.reduce((n, t) => n + t.rows, 0) >= 2);
+    const groups = [...byPrefix.values()].filter((g) => g.titles.length >= 2);
     const inGroup = new Set(groups.flatMap((g) => g.titles));
     const singles = a.plain.filter((p) => !inGroup.has(p));
     // round 1
@@ -430,9 +431,12 @@ export class ImportRun {
     for (const p of singles) {
       const found = this.exact('movie', p.title);
       const pre = ImportRun.prefix(p.title);
-      // a single row that is no film, whose first part is a series, is asked: "An episode of <series>, or not?"
       const asSeries = !found.length && pre ? this.exact('tv', pre) : [];
-      add({ name: p.title, kind: 'movie', rows: p.rows, episodes: null }, found, asSeries.length === 1 ? asSeries[0] : null);
+      // one title on two rows or more that no film has the name of, whose first part is a series: that series (AC-41's
+      // "two rows or more ... become a series"), with one episode
+      if (p.rows >= 2 && asSeries.length) add({ name: pre!, kind: 'tv', rows: p.rows, episodes: 1 }, asSeries);
+      // a single row that is no film, whose first part is a series, is asked: "An episode of <series>, or not?"
+      else add({ name: p.title, kind: 'movie', rows: p.rows, episodes: null }, found, asSeries.length === 1 ? asSeries[0] : null);
     }
     this.items = items;
     return true;
@@ -440,21 +444,18 @@ export class ImportRun {
 }
 
 /** The summary's numbers (AC-42): they add up to the file's rows. */
-export function summary(a: Analysis, items: readonly ImportItem[]): { films: number; series: number; check: number; notFound: number; skipped: number; total: number; matched: number; ticked: number } {
-  const s = { films: 0, series: 0, check: 0, notFound: 0, skipped: a.broken, total: a.rows, matched: 0, ticked: 0 };
-  const keys = new Set<string>();
+export function summary(a: Analysis, items: readonly ImportItem[]): { films: number; series: number; check: number; notFound: number; skipped: number; total: number; ticked: number } {
+  const s = { films: 0, series: 0, check: 0, notFound: 0, skipped: a.broken, total: a.rows, ticked: 0 };
   const ticked = new Set<string>();
   for (const it of items) {
     if (it.state === 'matched' && it.match) {
       if (it.match.media === 'tv') s.series += it.rows;
       else s.films += it.rows;
-      keys.add(`${it.match.media}:${it.match.id}`);
       if (it.tick) ticked.add(`${it.match.media}:${it.match.id}`);
     } else if (it.state === 'choose' || it.state === 'episode') s.check += it.rows;
     else if (it.state === 'not_found') s.notFound += it.rows;
     else s.skipped += it.rows;
   }
-  s.matched = keys.size;
   // the titles "Mark as seen" would mark: what AC-48's "fewer than 50" counts on the review (Manager's note, m3)
   s.ticked = ticked.size;
   return s;

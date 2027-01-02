@@ -1102,6 +1102,13 @@ export class App {
 
   /** A change saved on the card shows in a Your ratings already loaded in this page (R3.1-4). */
   private ratingsFollow(item: { media: Media; id: number }, over: Partial<Pick<RatingItem, 'private' | 'together'>>): void {
+    // a read of Your ratings in flight was read before this save: the list starts again, so that answer is dropped
+    // (loadRatings keeps an answer only for the list it began) and the next visit reads it anew (R3.1-4, round 2)
+    if (this.ratings.busy) {
+      const l = this.ratings;
+      this.ratings = freshRatings({ media: l.media, rating: l.rating, language: l.language });
+      return;
+    }
     for (const x of this.ratings.items) if (keyOf(x) === keyOf(item)) Object.assign(x, over);
   }
 

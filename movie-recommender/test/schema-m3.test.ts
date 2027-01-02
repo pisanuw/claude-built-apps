@@ -311,6 +311,11 @@ describe('next_to_rate\'s order (AC-47)', () => {
     expect(ids(await queue(A, 'tv'))).toEqual([21, 24, 20, 10, 30, 22, 23]);
     await d.rpc(B, 'set_sharing', [B, true, null]);
     expect(ids(await queue(A, 'tv'))).toEqual([30, 21, 24, 20, 10, 23, 22]);
+    // R3.2-2: a page of 5 holds the first five of that order (the order inside the limited subquery)
+    const five = await d.rpc<{ items: { id: number }[] }>(A, 'next_to_rate', ['tv', 5]);
+    expect(ids(five)).toEqual([30, 21, 24, 20, 10]);
+    const two = await d.rpc<{ items: { id: number }[] }>(A, 'next_to_rate', ['tv', 2]);
+    expect(ids(two)).toEqual([30, 21]);
   });
 
   it('series: the last group goes by episodes, then votes (D-67)', async () => {

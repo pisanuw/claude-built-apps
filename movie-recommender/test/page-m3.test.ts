@@ -498,6 +498,31 @@ describe('code review round 1 (review-m3-r1.md)', () => {
     expect([(byKey('keep-r-movie:1') as HTMLInputElement).checked, (byKey('together-r-movie:1') as HTMLInputElement).checked]).toEqual([true, false]);
   });
 
+  it('R3.1-4, round 2: a Your ratings read in flight during the card\'s save does not overwrite it', async () => {
+    await w.rest.rpc(A.id, 'tap_marks', { p_me: A.id, p_items: [{ media: 'movie', id: 1, seen: true, title: title(1) }] });
+    await w.rest.rpc(A.id, 'set_private', { p_me: A.id, p_media: 'movie', p_id: 1, p_private: true });
+    const held = gate();
+    let holding = false;
+    w.rest.holdAnswer = (fn) => {
+      if (fn !== 'my_ratings' || holding) return;
+      holding = true;
+      return held.wait;
+    };
+    await open(A, '#/ratings');
+    await until(() => holding, 'the list\'s read held');
+    location.hash = '#/card';
+    await until(() => !!byKey('together-card-movie:1'));
+    check('together-card-movie:1', true);
+    await until(() => byKey('together-card-movie:1')!.getAttribute('aria-disabled') !== 'true' && !(byKey('keep-card-movie:1') as HTMLInputElement).checked, 'pressed');
+    held.open();
+    w.rest.holdAnswer = undefined;
+    await turns(30);
+    location.hash = '#/ratings';
+    await until(() => !!byKey('keep-r-movie:1'));
+    expect(await w.rest.su(`select private from ${S}.marks where user_id = $1`, [A.id])).toEqual([{ private: false }]);
+    expect([(byKey('keep-r-movie:1') as HTMLInputElement).checked, (byKey('together-r-movie:1') as HTMLInputElement).checked]).toEqual([false, true]);
+  });
+
   for (const [fn, prefix] of [['set_private', 'keep'], ['set_together', 'together']] as const) {
     it(`R3.1-5 (P4c): a late answer of A's does not end B's save on the same title (${fn})`, async () => {
       for (const p of [A, B]) await w.rest.rpc(p.id, 'tap_marks', { p_me: p.id, p_items: [{ media: 'movie', id: 1, seen: true, title: title(1) }] });
