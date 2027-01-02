@@ -24,6 +24,8 @@ export interface QueueCard extends Card {
   question: 'seen_it' | 'note' | null;
   /** The person pressed "We watched this together" on it (their own press only). */
   together: boolean;
+  /** A series in the queue's last group: 1 or 2 imported episodes, not put first by the other's rating (AC-47, D-87). */
+  few: boolean;
 }
 
 export interface Partner {

@@ -1676,8 +1676,9 @@ export class App {
     if (!current) return [h('p', {}, T.nothingWaiting), h('div', { class: 'row' }, h('a', { href: '#/rate', class: 'button' }, 'Tap titles'), undoButton)];
     const partner = this.status?.partner?.name ?? 'The other person';
     const asking = current.question === 'seen_it';
-    // AC-47: a series with 1 or 2 imported episodes comes last, under its own heading
-    const few = current.media === 'tv' && !current.question && current.episodes !== null && current.episodes >= 1 && current.episodes <= 2;
+    // AC-47: the heading only over the queue's last group, as the database marks it (D-87): a 1-or-2-episode series
+    // that the other's rating put first keeps "You watched N episodes" and gets no heading
+    const few = current.few === true && !current.question;
     const answers = h('div', { class: 'rate-buttons' },
       h('button', { type: 'button', class: 'button rate', 'data-key': 'seen-yes', 'aria-disabled': c.busy ? 'true' : null, onclick: () => void this.answer(kind, true) }, T.seenYes),
       h('button', { type: 'button', class: 'button rate quiet', 'data-key': 'seen-no', 'aria-disabled': c.busy ? 'true' : null, onclick: () => void this.answer(kind, false) }, T.seenNo));

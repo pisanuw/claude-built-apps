@@ -280,6 +280,31 @@ describe('AC-47, AC-49, AC-50 on the card and in Your ratings', () => {
     expect(w.text()).toContain(episodesLine(2));
   });
 
+  it('AC-47 (Manager\'s ruling, D-87): no heading over a 2-episode series the other\'s rating put first; the heading over the last group', async () => {
+    await w.rest.rpc(A.id, 'import_marks', { p_me: A.id, p_items: [
+      { media: 'tv', id: 7, source: 'netflix', episodes: 2, title: title(7, { voteCount: 1 }) },
+      { media: 'tv', id: 8, source: 'netflix', episodes: 2, title: title(8, { voteCount: 500 }) },
+      { media: 'tv', id: 9, source: 'netflix', episodes: 6, title: title(9) },
+    ] });
+    await w.rest.rpc(B.id, 'set_marks', { p_me: B.id, p_items: [{ media: 'tv', id: 7, seen: true, rating: 3, skipped: false, title: null }] });
+    for (const p of [A, B]) await w.rest.rpc(p.id, 'set_sharing', { p_me: p.id, p_titles: true, p_loved: null });
+    await open(A, '#/card');
+    await until(() => !!byKey('kind-tv'));
+    click(byKey('kind-tv'));
+    // B rated 7: first, with its episodes and no heading
+    await until(() => h2() === 'Stored 7');
+    expect(w.text()).toContain(episodesLine(2));
+    expect(w.text()).not.toContain(T.fewEpisodes);
+    key('3');
+    await until(() => h2() === 'Stored 9');
+    expect(w.text()).not.toContain(T.fewEpisodes);
+    key('3');
+    // 8: the last group, under the heading
+    await until(() => h2() === 'Stored 8');
+    expect(w.text()).toContain(T.fewEpisodes);
+    expect(w.text()).toContain(episodesLine(2));
+  });
+
   it('AC-50: "Seen it?" from the other\'s press: no rating key acts; Yes shows the rating buttons; No moves on', async () => {
     for (const id of [1, 2]) {
       await w.rest.rpc(B.id, 'set_marks', { p_me: B.id, p_items: [{ media: 'movie', id, seen: true, rating: 4, skipped: false, title: title(id) }] });

@@ -180,8 +180,8 @@ describe('next_to_rate (AC-10, AC-12)', () => {
     expect(r.me).toBe(A);
     // title 3 was marked an hour earlier, but 1 has more votes (999 to 997); 7 has no stored title, so no votes
     expect(r.items.map((i) => i.id)).toEqual([1, 3, 7]);
-    expect(r.items[1]).toEqual({ media: 'movie', id: 3, name: 'Invented Title 3', year: 1993, poster: '/p3.jpg', language: 'en', stale: false, episodes: null, question: null, together: false });
-    expect(r.items[2]).toEqual({ media: 'movie', id: 7, name: null, year: null, poster: null, language: null, stale: true, episodes: null, question: null, together: false });
+    expect(r.items[1]).toEqual({ media: 'movie', id: 3, name: 'Invented Title 3', year: 1993, poster: '/p3.jpg', language: 'en', stale: false, episodes: null, question: null, together: false, few: false });
+    expect(r.items[2]).toEqual({ media: 'movie', id: 7, name: null, year: null, poster: null, language: null, stale: true, episodes: null, question: null, together: false, few: false });
     expect(r.waiting).toBe(3);
     // the Films card never shows a series, and the reverse
     const tv = await d.rpc<{ items: Record<string, unknown>[]; waiting: number }>(A, 'next_to_rate', ['tv', 20]);

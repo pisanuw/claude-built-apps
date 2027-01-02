@@ -198,7 +198,7 @@ describe('answer_together and the questions in next_to_rate (AC-50)', () => {
     const q = await queue(A);
     expect(ids(q)).toEqual([9, 1, 2]);
     // the question carries only the card, the person's own episodes and press, and the kind of question
-    expect(q.items[0]).toEqual({ media: 'movie', id: 9, name: 'Invented Title 9', year: 1999, poster: '/p9.jpg', language: 'en', stale: false, episodes: null, question: 'seen_it', together: false });
+    expect(q.items[0]).toEqual({ media: 'movie', id: 9, name: 'Invented Title 9', year: 1999, poster: '/p9.jpg', language: 'en', stale: false, episodes: null, question: 'seen_it', together: false, few: false });
     expect(q.items[1]).toMatchObject({ question: null });
     // waiting stays the person's own count
     expect(q.waiting).toBe(2);
@@ -297,25 +297,31 @@ describe('answer_together and the questions in next_to_rate (AC-50)', () => {
 });
 
 describe('next_to_rate\'s order (AC-47)', () => {
-  it('series: the other\'s rated (sharing on), then 3 or more episodes, most first, then tapped by votes, then 1 or 2 episodes last of all', async () => {
+  it('series: the other\'s rated (sharing on), then 3 or more episodes, most first, then tapped by votes, then 1 or 2 episodes last', async () => {
     // votes 1000 - id: a lower id has more votes
     await imp(A, [{ media: 'tv', id: 20, episodes: 3 }, { media: 'tv', id: 21, episodes: 40 }, { media: 'tv', id: 22, episodes: 2 }, { media: 'tv', id: 23, episodes: 1 }, { media: 'tv', id: 24, episodes: 5 }]);
     await d.rpc(A, 'tap_marks', [A, [{ media: 'tv', id: 30, seen: true, title: titleItem(30) }, { media: 'tv', id: 10, seen: true, title: titleItem(10) }]]);
     expect(ids(await queue(A, 'tv'))).toEqual([21, 24, 20, 10, 30, 22, 23]);
     expect((await queue(A, 'tv')).items.map((i) => i.episodes)).toEqual([40, 5, 3, null, null, 2, 1]);
-    // with sharing on for both, a series B rated comes first within its part: a series with a single episode stays in
-    // the last part, first there, so the heading "only a few episodes" over it stays true (Manager's note, m3)
+    const few = async () => (await queue(A, 'tv')).items.map((i) => [i.id, i.few]);
+    expect(await few()).toEqual([[21, false], [24, false], [20, false], [10, false], [30, false], [22, true], [23, true]]);
+    // with sharing on for both, every title B rated comes first, a series with a single episode included (D-67;
+    // Manager's ruling, D-87); it is then not in the last group, so no "only a few episodes" heading over it
     await rate(B, 'tv', 23, 4);
-    await rate(B, 'tv', 30, 2);
     await d.rpc(A, 'set_sharing', [A, true, null]);
     expect(ids(await queue(A, 'tv'))).toEqual([21, 24, 20, 10, 30, 22, 23]);
     await d.rpc(B, 'set_sharing', [B, true, null]);
-    expect(ids(await queue(A, 'tv'))).toEqual([30, 21, 24, 20, 10, 23, 22]);
-    // R3.2-2: a page of 5 holds the first five of that order (the order inside the limited subquery)
+    expect(ids(await queue(A, 'tv'))).toEqual([23, 21, 24, 20, 10, 30, 22]);
+    expect(await few()).toEqual([[23, false], [21, false], [24, false], [20, false], [10, false], [30, false], [22, true]]);
+    // R3.2-2: a page of 5 or 2 holds the first five or two of that order (the order inside the limited subquery)
     const five = await d.rpc<{ items: { id: number }[] }>(A, 'next_to_rate', ['tv', 5]);
-    expect(ids(five)).toEqual([30, 21, 24, 20, 10]);
+    expect(ids(five)).toEqual([23, 21, 24, 20, 10]);
     const two = await d.rpc<{ items: { id: number }[] }>(A, 'next_to_rate', ['tv', 2]);
-    expect(ids(two)).toEqual([30, 21]);
+    expect(ids(two)).toEqual([23, 21]);
+    // a question is never in the last group: 22 (2 episodes, not rated by B) becomes a note and leads
+    await rate(B, 'tv', 22, null);
+    await d.rpc(B, 'set_together', [B, 'tv', 22, true]);
+    expect((await queue(A, 'tv')).items[0]).toMatchObject({ id: 22, question: 'note', few: false });
   });
 
   it('series: the last group goes by episodes, then votes (D-67)', async () => {
@@ -323,6 +329,8 @@ describe('next_to_rate\'s order (AC-47)', () => {
     // 41 has the most votes, 42 the fewest: 2 episodes still come before 1
     await d.su(`update ${S}.titles set vote_count = case tmdb_id when 41 then 900 when 42 then 5 else 100 end where media = 'tv'`);
     expect(ids(await queue(A, 'tv'))).toEqual([42, 41, 43]);
+    // and a page of 2 holds the first two (the order inside the limited subquery)
+    expect(ids(await d.rpc(A, 'next_to_rate', ['tv', 2]))).toEqual([42, 41]);
   });
 
   it('films: the other\'s rated, then votes; an imported film\'s episode count does not move it', async () => {
