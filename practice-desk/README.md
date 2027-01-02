@@ -17,4 +17,10 @@ sha256), never edit an applied file, and put later changes in a new
   `whole-week`, pull request 5), sha256
   aeb22726ce2c42d216797933d381065a655bd5410b06d91f9eec8d3d1bb93b05; the owner's request of 1 Jan 2027
   ("Certificates are stored in users account and are dated").
+  Applied 1 Jan 2027 (run 53148947519).
+- `0002_visits_and_admin.sql`: from pisan-labs/practice-desk commit 49fe9c28 (branch
+  `admin-panel`, pull request 20), sha256
+  c2cd2d723ba984b4c9e301d13603fd853b937eef1554beb11d79211b439ce6a3; the owner's request of 2 Jan 2027
+  ("Add an admin panel so I can see who has logged in, how much time they spent on the site etc").
+  Reads platform.admins, platform.profiles, platform.app_events and auth.users; writes nothing there.
   Not applied yet: it waits for the owner's yes.
