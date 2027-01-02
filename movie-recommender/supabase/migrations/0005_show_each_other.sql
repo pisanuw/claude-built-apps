@@ -26,14 +26,13 @@
 -- AC-66: "Want to see" and "Not for me" on a suggested or shown title, and taking either back (p_intent null). The
 -- caller's own mark only: a new one is not seen (source 'tap'), made through _claim_marks (the person's lock, then the
 -- 10,000-mark cap); an existing one keeps seen, rating, "Can't remember", "Keep to myself" and the rest, and only its
--- intent changes. Taking back on a title with no mark writes nothing. p_title, when not null, is a title item (the
--- title rule) whose listing is written with the mark; the page sends none (it never sends a stored card's fields).
+-- intent changes. Taking back on a title with no mark writes nothing. p_title must be null (JSON null too): set_intent
+-- writes no listing, so it adds no writer of the shared title facts and never answers catalog_full (R5.1-4, D-125);
+-- the page sends none (a card is drawn from a stored listing already).
 create or replace function app_movie_recommender.set_intent(p_me uuid, p_media text, p_id integer, p_intent text, p_title jsonb) returns jsonb
 language plpgsql volatile security definer set search_path = '' as $$
 declare
   me uuid := app_movie_recommender._me();
-  item jsonb;
-  titled boolean := p_title is not null and pg_catalog.jsonb_typeof(p_title) <> 'null';
 begin
   if p_me is distinct from me then return app_movie_recommender._no('session_changed'); end if;
   if not exists (select 1 from app_movie_recommender.members m where m.user_id = me) then
@@ -41,19 +40,17 @@ begin
   end if;
   if p_media is null or p_media not in ('movie', 'tv') or p_id is null or p_id < 1
      or (p_intent is not null and p_intent not in ('want', 'not_for_me'))
-     or (titled and not app_movie_recommender._valid_title(p_title)) then
+     or (p_title is not null and pg_catalog.jsonb_typeof(p_title) <> 'null') then
     return app_movie_recommender._no('bad_input');
   end if;
-  item := pg_catalog.jsonb_build_object('media', p_media, 'id', p_id) || case when titled then pg_catalog.jsonb_build_object('title', p_title) else '{}'::jsonb end;
   if p_intent is null then
     perform app_movie_recommender._lock_person(me);
     if not exists (select 1 from app_movie_recommender.marks m where m.user_id = me and m.media = p_media and m.tmdb_id = p_id) then
       return pg_catalog.jsonb_build_object('ok', true);
     end if;
-  elsif not app_movie_recommender._claim_marks(me, pg_catalog.jsonb_build_array(item)) then
+  elsif not app_movie_recommender._claim_marks(me, pg_catalog.jsonb_build_array(pg_catalog.jsonb_build_object('media', p_media, 'id', p_id))) then
     return app_movie_recommender._no('too_many');
   end if;
-  if not app_movie_recommender._save_listings(pg_catalog.jsonb_build_array(item)) then return app_movie_recommender._no('catalog_full'); end if;
   insert into app_movie_recommender.marks as m (user_id, media, tmdb_id, seen, intent, source)
   select me, p_media, p_id, false, p_intent, 'tap' where p_intent is not null
   on conflict (user_id, media, tmdb_id) do update set intent = excluded.intent, updated_at = pg_catalog.now()

@@ -86,15 +86,28 @@ describe('set_intent (AC-66)', () => {
     expect(await count(`select count(*) as n from ${S}.marks`)).toBe(0);
   });
 
-  it('refuses anything outside the bounds as bad_input and writes nothing; a valid title is stored with the mark', async () => {
+  it('refuses anything outside the bounds as bad_input and writes nothing; any title is refused, a valid one too (R5.1-4)', async () => {
     for (const [media, id, v, title] of [[null, 1, 'want', null], ['book', 1, 'want', null], ['movie', null, 'want', null], ['movie', 0, 'want', null], ['movie', -3, 'want', null],
       ['movie', 1, 'maybe', null], ['movie', 1, '', null], ['movie', 1, 'WANT', null], ['movie', 1, 'want', titleItem(1, { name: 'x'.repeat(301) })], ['movie', 1, 'want', titleItem(1, { voteCount: undefined })],
       ['movie', 1, 'want', '"a title"'], ['movie', 1, 'want', '[]'], ['movie', 1, null, titleItem(1, { year: 1700 })]] as const)
       expect([media, id, v, await d.rpc(A, 'set_intent', [A, media, id, v, title])]).toEqual([media, id, v, { ok: false, error: 'bad_input' }]);
     expect(await count(`select count(*) as n from ${S}.marks`)).toBe(0);
     expect(await count(`select count(*) as n from ${S}.titles`)).toBe(0);
-    expect(await intent(A, 'movie', 1, 'want', titleItem(1))).toEqual({ ok: true });
-    expect((await d.su(`select name, fetched_at is not null as fetched from ${S}.titles where media = 'movie' and tmdb_id = 1`))[0]).toEqual({ name: 'Invented Title 1', fetched: true });
+    // R5.1-4: set_intent writes no listing, so it adds no writer of the shared facts and never answers catalog_full
+    for (const v of ['want', 'not_for_me', null]) expect(await intent(A, 'movie', 1, v, titleItem(1))).toEqual({ ok: false, error: 'bad_input' });
+    expect(await count(`select count(*) as n from ${S}.marks`)).toBe(0);
+    expect(await count(`select count(*) as n from ${S}.titles`)).toBe(0);
+    // a JSON null is no title
+    expect(await intent(A, 'movie', 1, 'want', 'null')).toEqual({ ok: true });
+    expect(await count(`select count(*) as n from ${S}.titles`)).toBe(0);
+  });
+
+  it('R5.1-4, the nearest right case: with the catalog full, a press still passes, and no listing is written', async () => {
+    await d.su(`insert into ${S}.titles (media, tmdb_id, name, original_name, genre_ids, vote_count, fetched_at) select 'tv', g, 'Full ' || g, 'Full ' || g, '{}', 1, now() from generate_series(1, 50000) g`);
+    await d.su(`insert into ${S}.marks (user_id, media, tmdb_id, seen) select $1, 'tv', g, true from generate_series(1, 50000) g`, [B]);
+    expect(await intent(A, 'movie', 1, 'want')).toEqual({ ok: true });
+    expect(await markOf(A, 'movie', 1)).toMatchObject({ seen: false, intent: 'want' });
+    expect(await count(`select count(*) as n from ${S}.titles`)).toBe(50000);
   });
 
   it('answers too_many when a new mark would be the 10,001st and writes nothing; an existing mark and a take-back still pass at the cap', async () => {

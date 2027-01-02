@@ -203,8 +203,6 @@ interface ShowState {
   forThem: Card[];
   moreForMe: boolean;
   moreForThem: boolean;
-  /** The offset of the next "Show more" (the rows each list has loaded). */
-  offset: number;
   /** 'alone': no partner now (no_partner). */
   state: 'idle' | 'loading' | 'ok' | 'error' | 'alone';
   busy: boolean;
@@ -213,7 +211,25 @@ interface ShowState {
   rereads: number;
 }
 function freshShow(filter: Media | null = null): ShowState {
-  return { filter, on: false, forMe: [], forThem: [], moreForMe: false, moreForThem: false, offset: 0, state: 'idle', busy: false, partner: null, rereads: 0 };
+  return { filter, on: false, forMe: [], forThem: [], moreForMe: false, moreForThem: false, state: 'idle', busy: false, partner: null, rereads: 0 };
+}
+
+/**
+ * R5.1-2: the offset of the next "Show more", one for both lists (the show_lists row). A drawn Show me title marked seen
+ * or "Not for me" has left the server's list, so the rows after it moved up: Show me's next row is at the number of
+ * drawn titles still in it. Show <name>'s is at the number drawn. The smaller of the two, among the lists that have
+ * more, skips nothing in either; the rows the other list gets again are dropped by appendNew.
+ */
+function nextShowOffset(v: ShowState): number {
+  const mine = v.forMe.filter((x) => !x.seen && x.intent !== 'not_for_me').length;
+  const cands = [...(v.moreForMe ? [mine] : []), ...(v.moreForThem ? [v.forThem.length] : [])];
+  return cands.length ? Math.min(...cands) : mine;
+}
+
+/** The rows of a "Show more" page not already drawn (R5.1-2). */
+function appendNew<X extends { media: Media; id: number }>(drawn: X[], page: X[]): X[] {
+  const have = new Set(drawn.map(keyOf));
+  return [...drawn, ...page.filter((x) => !have.has(keyOf(x)))];
 }
 /** Screen 13, "We disagree" (AC-65, AC-67). */
 interface DisagreeState {
@@ -1793,7 +1809,7 @@ export class App {
     if (!more && v.state !== 'ok') v.state = 'loading';
     this.render();
     try {
-      const r = await this.d.backend.rpc<ShowAnswer>('show_lists', { p_media: filter, p_offset: more ? v.offset : 0, p_limit: 60 });
+      const r = await this.d.backend.rpc<ShowAnswer>('show_lists', { p_media: filter, p_offset: more ? nextShowOffset(v) : 0, p_limit: 60 });
       if (!this.still(t) || this.show !== v) return;
       if (!r.ok) {
         if (r.error !== 'no_partner') throw new BackendError('server');
@@ -1819,11 +1835,10 @@ export class App {
       }
       Object.assign(v, {
         on: r.on,
-        forMe: more ? [...v.forMe, ...r.for_me] : r.for_me,
-        forThem: more ? [...v.forThem, ...r.for_them] : r.for_them,
+        forMe: more ? appendNew(v.forMe, r.for_me) : r.for_me,
+        forThem: more ? appendNew(v.forThem, r.for_them) : r.for_them,
         moreForMe: r.more_for_me,
         moreForThem: r.more_for_them,
-        offset: (more ? v.offset : 0) + 60,
         partner: r.partner,
         state: 'ok',
       });

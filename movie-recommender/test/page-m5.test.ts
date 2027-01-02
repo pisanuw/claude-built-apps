@@ -167,6 +167,133 @@ describe('AC-63, AC-64, AC-68: "Show me" and "Show <name>"', () => {
   });
 });
 
+describe('R5.1-2: "Show more" after titles left Show me on screen', () => {
+  it('"Not for me" and "Seen it" on drawn titles: the next page starts where the server\'s list now is, nothing skipped, nothing twice', async () => {
+    // B Loved films 1 to 62 (Show me: 60, then 2); A Loved films 63 to 125 (Show Person B: 60, then 3)
+    await films(125, Array.from({ length: 62 }, (_, i) => i + 1), Array.from({ length: 63 }, (_, i) => i + 63));
+    await lovedOn(A, B);
+    await open(A);
+    await showReady();
+    expect(rowsOf('show-me')).toHaveLength(60);
+    expect(rowsOf('show-them')).toHaveLength(60);
+    click(byKey('not-movie:5'));
+    await until(async () => (await intentOf(A.id, 5)) === 'not_for_me', '"Not for me" saved');
+    click(byKey('seen-movie:6'));
+    await until(() => !!byKey('rate-it-movie:6'), '"Seen it" saved');
+    click(byKey('show-more'));
+    await until(() => rowsOf('show-me').length === 62, 'the second page');
+    // two drawn titles left the server's list, so Show me's next row is its 58th; Show Person B's 60 drawn rows
+    // are not asked again from the 58th twice
+    expect((rpcCalls('show_lists').at(-1)!.body as { p_offset: number }).p_offset).toBe(58);
+    const me = rowsOf('show-me');
+    expect(new Set(me).size).toBe(62);
+    expect(me).toEqual(expect.arrayContaining(['movie:61', 'movie:62']));
+    const them = rowsOf('show-them');
+    expect(them).toHaveLength(63);
+    expect(new Set(them).size).toBe(63);
+    expect(byKey('show-more')).toBeNull();
+  });
+
+  it('the nearest right case: with nothing pressed, "Show more" asks from the 60th', async () => {
+    await films(125, Array.from({ length: 62 }, (_, i) => i + 1), Array.from({ length: 63 }, (_, i) => i + 63));
+    await lovedOn(A, B);
+    await open(A);
+    await showReady();
+    click(byKey('want-movie:5'));
+    await until(async () => (await intentOf(A.id, 5)) === 'want', '"Want to see" saved (it stays in the list)');
+    click(byKey('show-more'));
+    await until(() => rowsOf('show-me').length === 62, 'the second page');
+    expect((rpcCalls('show_lists').at(-1)!.body as { p_offset: number }).p_offset).toBe(60);
+    expect(rowsOf('show-them')).toHaveLength(63);
+  });
+});
+
+describe('R5.1-3: the new screens\' guards', () => {
+  it('"Show more" on Show each other computed with another partner starts the lists again under the new name (m11)', async () => {
+    await films(70, Array.from({ length: 61 }, (_, i) => i + 1));
+    await lovedOn(A, B);
+    await open(A);
+    await showReady();
+    expect(rowsOf('show-me')).toHaveLength(60);
+    // behind the page, B leaves and C joins, Loves film 65, and both switch "Share my Loved list" on again
+    await w.add(C);
+    await w.rest.rpc(B.id, 'leave_group', { p_me: B.id });
+    const inv = await w.rest.rpc<{ code: string }>(A.id, 'create_invite', { p_me: A.id });
+    await w.rest.rpc(C.id, 'accept_invite', { p_me: C.id, p_code: inv.code });
+    await w.rest.su(`insert into ${S}.marks (user_id, media, tmdb_id, seen, rating) values ($1, 'movie', 65, true, 4)`, [C.id]);
+    await lovedOn(A, C);
+    // the "Show more" page passes; the read after the status names C is held, so whatever the page drew from the
+    // mixed page would stay on screen
+    const before = rpcCalls('show_lists').length;
+    const held = gate();
+    let answers = 0;
+    w.rest.holdAnswer = (fn) => (fn === 'show_lists' && ++answers >= 2 ? held.wait : undefined);
+    click(byKey('show-more'));
+    await until(() => rpcCalls('show_lists').length >= before + 2, 'the status read, then the lists read again');
+    await turns(20);
+    expect(rowsOf('show-me')).not.toContain('movie:65');
+    expect(w.text()).not.toContain('Show Person C');
+    held.open();
+    w.rest.holdAnswer = undefined;
+    await until(() => rowsOf('show-me').join() === 'movie:65', 'C\'s list alone');
+    expect(w.root.querySelector('h2#show-them-h')!.textContent).toBe('Show Person C');
+    await turns(20);
+    expect(rowsOf('show-me')).toEqual(['movie:65']);
+  });
+
+  it('switching "Share my Loved list" off drops the open lists: with the next read held, nothing of them is drawn (m12)', async () => {
+    await films(4, [1]);
+    await lovedOn(A, B);
+    await open(A);
+    await showReady();
+    expect(rowsOf('show-me')).toEqual(['movie:1']);
+    location.hash = '#/pair';
+    await until(() => !!byKey('share-loved') && (byKey('share-loved') as HTMLInputElement).checked, 'the switch, on');
+    check('share-loved', false);
+    await until(async () => (await w.rest.su<{ share_loved: boolean }>(`select share_loved from ${S}.members where user_id = $1`, [A.id]))[0].share_loved === false, 'switched off');
+    await until(() => !(byKey('share-loved') as HTMLInputElement).checked && byKey('share-loved')!.getAttribute('aria-disabled') !== 'true');
+    const held = gate();
+    let holding = false;
+    w.rest.holdAnswer = (fn) => {
+      if (fn !== 'show_lists' || holding) return;
+      holding = true;
+      return held.wait;
+    };
+    location.hash = '#/show';
+    await until(() => holding, 'the read held');
+    await turns(20);
+    expect(byKey('show-me')).toBeNull();
+    expect(w.text()).not.toContain('Shown Invented 1');
+    held.open();
+    w.rest.holdAnswer = undefined;
+    await until(() => !!byKey('show-off'), 'says the lists are off');
+    expect(byKey('show-me')).toBeNull();
+  });
+
+  it('a press of A\'s still being saved does not show on B\'s card for the same title after a change of person (m13)', async () => {
+    await w.rest.su(`insert into ${S}.titles (media, tmdb_id, name, original_name, year, genre_ids, vote_count, fetched_at, maker_ids, cast_ids, rec_ids, runtime, details_at)
+      select 'movie', 300000 + g, 'Rated Invented ' || g, 'Rated Invented ' || g, 1990 + g % 10, case when g <= 12 then array[18] else array[99] end,
+             case when g <= 12 then g else 1000 + g end, now(), '{}', '{}', '{}'::integer[], 100, now() from generate_series(1, 20) g`);
+    for (const p of [A, B]) await w.rest.su(`insert into ${S}.marks (user_id, media, tmdb_id, seen, rating) select $1, 'movie', 300000 + g, true, case when g <= 12 then 4 else 1 end from generate_series(1, 20) g`, [p.id]);
+    await open(A, '#/new');
+    await until(() => !!byKey('new-heading'), 'A\'s New for both');
+    const first = w.root.querySelector<HTMLElement>('ul.suggestions > li')!.dataset.row!;
+    const saving = gate();
+    w.rest.hold = (fn, who) => (fn === 'set_intent' && who === A.id ? saving.wait : undefined);
+    click(byKey(`want-${first}`));
+    await until(() => rpcCalls('set_intent').length === 1 && byKey(`want-${first}`)!.getAttribute('aria-disabled') === 'true', 'A\'s press being saved');
+    await w.signOut();
+    await w.signIn(B);
+    await until(() => w.app.person?.id === B.id && !!byKey('new-heading') && !!byKey(`want-${first}`), 'B\'s New for both, with the same title');
+    expect(byKey(`want-${first}`)!.getAttribute('aria-disabled')).toBeNull();
+    expect(byKey(`want-${first}`)!.getAttribute('aria-pressed')).toBe('false');
+    click(byKey(`want-${first}`));
+    await until(async () => (await intentOf(B.id, Number(first.split(':')[1]))) === 'want', 'B\'s own press saved');
+    saving.open();
+    w.rest.hold = undefined;
+  });
+});
+
 describe('AC-66: "Want to see" and "Not for me"', () => {
   it('on Show me: "Want to see" shows a badge and is taken back; "Not for me" is marked, taken back, and leaves the list at the next read', async () => {
     await films(5, [1, 2, 3]);

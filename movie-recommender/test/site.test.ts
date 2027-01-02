@@ -81,6 +81,9 @@ describe('AC-22: the About page', () => {
     expect(rows.join(' ')).toContain('"Want to see" and "Not for me"');
     expect(text).toContain('"Show me" and "Show <their name>", only while you have both switched on "Share my Loved list": each of you sees the titles the other rated Loved that you have not seen, and which of your own Loved titles the other has not seen. Never another rating.');
     expect(text).toContain('So after you take back "We watched this together", you can tell whether they had answered.');
+    // R5.1-1: what a title missing from Show me can mean, and no promise that it tells nothing
+    expect(text).toContain('A title missing from Show me is one they did not rate Loved, one they keep to themselves, or one your own ratings score below 0.');
+    expect(text).not.toContain('nothing definite');
     // CR-42: the person's own kept title among the reasons
     expect(text).toContain('is one they marked seen or "Not for me" (never which of the two), one you keep to yourself, one you pressed "We watched this together" on, or one they answered a "Seen it?" about, whatever they answered.');
     expect(text).toContain('"We disagree": for a title you have both rated two or more steps apart, each of you sees the other\'s rating. Nothing about other titles.');
@@ -119,6 +122,9 @@ describe('R4.2-1: the README\'s privacy promises match the disclosure (CR-34 opt
     expect(text).toContain(FACTS_DISCLOSURE);
     expect(text).toContain("The ratings are hidden from the other person when the app is used normally (apart from what you both choose to share), but whoever runs HintWise's database could read them outside the app.");
     expect(text).not.toMatch(/made-up title facts|outside the app's pages/);
+    // R5.1-5: the take-back of "Want to see" and "Not for me" is offered only while the title is on the screen (D-118)
+    expect(text).toContain('Press either again, while the title is still on the screen, to take it back.');
+    expect(text).not.toContain('Press either again to take it back.');
   });
 });
 
