@@ -853,3 +853,67 @@ describe('R2.2-2: two reads of the kept titles in flight', () => {
     w.rest.holdAnswer = undefined;
   });
 });
+
+describe('CR-20, R2.3-2: "Keep to myself" shows what the database holds, also after two quick changes', () => {
+  const box = (k: string) => byKey(k) as HTMLInputElement;
+  const privateOf = async (id: number) => (await w.rest.su<{ private: boolean }>(`select private from ${S}.marks where user_id = $1 and tmdb_id = $2`, [A.id, id]))[0].private;
+  const saves = () => w.rest.calls.filter((c) => c.url.endsWith('/set_private')).length;
+  /** Holds every set_private answer (after the database wrote it) until its gate opens. */
+  const holdSaves = () => {
+    const answers: { open: () => void }[] = [];
+    w.rest.holdAnswer = (fn) => {
+      if (fn !== 'set_private') return;
+      const g = gate();
+      answers.push(g);
+      return g.wait;
+    };
+    return answers;
+  };
+  async function waiting() {
+    await w.rest.rpc(A.id, 'tap_marks', { p_me: A.id, p_items: [{ media: 'movie', id: 1, seen: true, title: title(1) }] });
+  }
+
+  for (const place of ['card', 'Your ratings'] as const) {
+    const k = place === 'card' ? 'keep-card-movie:1' : 'keep-r-movie:1';
+    const where = place === 'card' ? 'on the card' : 'in Your ratings';
+    const go = async () => {
+      await waiting();
+      await open(A, place === 'card' ? '#/card' : '#/ratings');
+      await until(() => !!byKey(k), 'the box');
+    };
+
+    it(`K2 ${where}: checked and at once unchecked, the answers landing in reverse: the box agrees with the database`, async () => {
+      await go();
+      const answers = holdSaves();
+      check(k, true);
+      await until(() => answers.length === 1, 'the first save written, its answer held');
+      // the box shows the value being saved and cannot be changed meanwhile; a change that gets through is not sent
+      expect(box(k).disabled).toBe(true);
+      expect(box(k).checked).toBe(true);
+      check(k, false);
+      await turns(30);
+      expect(saves()).toBe(1);
+      for (const a of [...answers].reverse()) a.open();
+      w.rest.holdAnswer = undefined;
+      await until(() => !box(k).disabled, 'the save answered');
+      expect(box(k).checked).toBe(await privateOf(1));
+      expect(box(k).checked).toBe(true);
+      // and the next change goes through
+      check(k, false);
+      await until(async () => !box(k).disabled && !(await privateOf(1)) && !box(k).checked, 'shared again');
+    });
+
+    it(`${where}, one change saves and shows at once; a refused save puts the box back`, async () => {
+      await go();
+      check(k, true);
+      expect(box(k).checked).toBe(true);
+      await until(async () => (await privateOf(1)) && !box(k).disabled && box(k).checked, 'kept');
+      w.rest.down = true;
+      check(k, false);
+      await until(() => !box(k).disabled && w.text().includes(T.notSaved), 'the save failed');
+      w.rest.down = false;
+      expect(box(k).checked).toBe(true);
+      expect(await privateOf(1)).toBe(true);
+    });
+  }
+});

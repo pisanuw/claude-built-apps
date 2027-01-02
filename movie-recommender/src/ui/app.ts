@@ -222,6 +222,11 @@ export class App {
   private shareBusy = false;
   /** Keys whose stale listing this page load has already asked /api/details for (AC-36). */
   private refreshed = new Set<string>();
+  /**
+   * "Keep to myself" saves in flight, by title key, with the value being saved (CR-20): the title's box shows that
+   * value and cannot be changed until the answer lands; then it shows what the database holds.
+   */
+  private keeping = new Map<string, boolean>();
   private invite: { code: string | null; state: 'idle' | 'loading' | 'ok' | 'invalid' | 'error'; name: string; busy: boolean; message: string } = { code: null, state: 'idle', name: '', busy: false, message: '' };
   private made: { code: string; link: string; copied: boolean } | null = null;
   /** The invitation code, only while the browser could not store it (R1.1-5, R1.2-2); the hour applies to it too. */
@@ -981,7 +986,15 @@ export class App {
   /** "Keep to myself" on one of the person's own titles (AC-37), from the card or from Your ratings. */
   private async setKept(item: { media: Media; id: number }, on: boolean, then: (ok: boolean) => void): Promise<void> {
     const t = this.ticket();
+    const k = keyOf(item);
     if (!t || !this.d.backend) return;
+    // one save per title at a time (CR-20): a change made while one runs is not sent, and the box is drawn again
+    if (this.keeping.has(k)) {
+      this.render();
+      return;
+    }
+    this.keeping.set(k, on);
+    this.render();
     try {
       const r = await this.d.backend.rpc('set_private', { p_me: t.me, p_media: item.media, p_id: item.id, p_private: on });
       if (!this.still(t)) return;
@@ -989,6 +1002,8 @@ export class App {
       then(r.ok);
     } catch {
       if (this.still(t)) then(false);
+    } finally {
+      this.keeping.delete(k);
     }
     this.render();
   }
@@ -1525,7 +1540,7 @@ export class App {
             ...RATINGS.map((r) => h('button', { type: 'button', class: 'button rate', 'data-key': `rate-${r.value}`, 'aria-keyshortcuts': KEYS[r.value], 'aria-disabled': c.busy ? 'true' : null, onclick: () => void this.press(kind, r.value) }, ...keyed(r.label, KEYS[r.value]))),
             h('button', { type: 'button', class: 'button rate quiet', 'data-key': 'rate-skip', 'aria-keyshortcuts': KEYS.skip, 'aria-disabled': c.busy ? 'true' : null, onclick: () => void this.press(kind, null) }, ...keyed(SKIP_LABEL, KEYS.skip))),
           h('div', { class: 'row' }, undoButton),
-          this.keepControl(`card-${keyOf(current)}`, c.kept.has(keyOf(current)), (on) => this.keepOnCard(kind, current, on)))),
+          this.keepControl(`card-${keyOf(current)}`, current, c.kept.has(keyOf(current)), (on) => this.keepOnCard(kind, current, on)))),
       c.message ? h('p', { class: 'error', role: 'alert' }, c.message) : null,
     ];
   }
@@ -1558,11 +1573,13 @@ export class App {
   }
 
   /** AC-37: "Keep to myself", with its two lines. */
-  private keepControl(id: string, on: boolean, onChange: (on: boolean) => void): HTMLElement {
+  private keepControl(id: string, item: { media: Media; id: number }, on: boolean, onChange: (on: boolean) => void): HTMLElement {
     const name = this.status?.partner?.name ?? 'The other person';
+    // while its save runs, the box shows the value being saved and cannot be changed (CR-20)
+    const saving = this.keeping.get(keyOf(item));
     return h('div', { class: 'keep' },
       h('label', { class: 'switch' },
-        h('input', { type: 'checkbox', 'data-key': `keep-${id}`, checked: on, 'aria-describedby': `keep-text-${id}`, onchange: (e: Event) => onChange((e.target as HTMLInputElement).checked) }),
+        h('input', { type: 'checkbox', 'data-key': `keep-${id}`, checked: saving ?? on, disabled: saving !== undefined, 'aria-describedby': `keep-text-${id}`, onchange: (e: Event) => onChange((e.target as HTMLInputElement).checked) }),
         ' ', T.keepToMyself),
       h('p', { id: `keep-text-${id}`, class: 'small muted' }, keepText(name).join(' ')));
   }
@@ -1591,7 +1608,7 @@ export class App {
           ...RATINGS.map((r) => h('button', { type: 'button', class: 'button rate', 'data-key': `r-${k}-${r.value}`, 'aria-pressed': String(x.rating === r.value), onclick: () => void this.rateFromList(x, r.value) }, r.label)),
           h('button', { type: 'button', class: 'button rate quiet', 'data-key': `r-${k}-skip`, 'aria-pressed': String(x.skipped), onclick: () => void this.rateFromList(x, null) }, SKIP_LABEL),
           h('button', { type: 'button', class: 'button quiet', 'data-key': `r-${k}-remove`, onclick: () => void this.removeFromList(x) }, 'Remove mark')),
-        this.keepControl(`r-${k}`, x.private, (on) => void this.setKept(x, on, (ok) => {
+        this.keepControl(`r-${k}`, x, x.private, (on) => void this.setKept(x, on, (ok) => {
           if (!ok) l.message = T.notSaved;
           else {
             x.private = on;
