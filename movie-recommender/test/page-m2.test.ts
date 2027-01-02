@@ -218,13 +218,15 @@ describe('AC-32, AC-33: putting each other\'s titles first', () => {
     expect(w.text()).toContain(T.shareTitles);
     expect(w.text()).toContain(shareText('Person B'));
     expect(shareText('Person B')).toBe('Person B can learn which titles you have rated, never what you thought, and you can learn theirs.');
+    // the status line of this switch (milestone 5 adds "Share my Loved list", with a line of its own)
+    const line = () => byKey('titles-state')?.textContent ?? '';
     check('share-titles', true);
-    await until(() => w.text().includes('On for you. It starts when Person B switches it on too.'));
+    await until(() => line() === 'On for you. It starts when Person B switches it on too.');
     await w.rest.rpc(B.id, 'set_sharing', { p_me: B.id, p_titles: true, p_loved: null });
     window.dispatchEvent(new Event('focus'));
-    await until(() => w.text().includes('On for both of you.'));
+    await until(() => line() === 'On for both of you.');
     check('share-titles', false);
-    await until(() => w.text().includes('Off. It works only when you and Person B both switch it on.'));
+    await until(() => line() === 'Off. It works only when you and Person B both switch it on.');
     expect(await w.rest.su(`select share_titles from ${S}.members where user_id = $1`, [A.id])).toEqual([{ share_titles: false }]);
   });
 
