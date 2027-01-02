@@ -547,17 +547,19 @@ export class App {
     if (this.route === 'card') void this.loadCard(this.kind);
     if (this.route === 'lists') void this.loadLiked(false);
     if (this.route === 'ratings') void this.loadRatings(false);
-    if (this.route === 'new' && this.news.state !== 'working') void this.loadNew();
+    if (this.route === 'new' && this.news.state !== 'working' && this.status.partner) void this.loadNew();
   }
 
-  /** Loads what the route shows, when it has not been loaded yet; Both liked is read again every time (R1.1-1). */
+  /** Loads what the route shows, when it has not been loaded yet; Both liked and New for both are read again every time (R1.1-1). */
   private loadRoute(): void {
     if (!this.status?.member) return;
     if (this.route === 'rate' && this.grid[this.kind].state === 'idle') void this.loadGrid(this.kind);
     if ((this.route === 'card' || this.route === 'rate') && this.card[this.kind].state === 'idle') void this.loadCard(this.kind);
     if (this.route === 'lists') void this.loadLiked(false);
     if (this.route === 'ratings' && this.ratings.state === 'idle') void this.loadRatings(false);
-    if (this.route === 'new' && this.news.state === 'idle') void this.loadNew();
+    // New for both is asked again on every visit, as Both liked is: the other's ratings may have changed elsewhere; the
+    // fetching from TMDB runs once a page load (prepared)
+    if (this.route === 'new' && this.news.state !== 'working' && this.status.partner) void this.loadNew();
   }
 
   // ---- invitations -------------------------------------------------------------------------------------------------
@@ -1571,7 +1573,8 @@ export class App {
       if (!r.ok) {
         if (r.error === 'no_partner') {
           n.state = 'alone';
-          void this.loadStatus(true);
+          // the pair changed elsewhere: the status is read again (once: with no partner, loadRoute does not ask again)
+          if (this.status?.partner) void this.loadStatus(true);
         } else n.state = 'error';
       } else if (r.me !== t.me) n.state = 'error';
       else {

@@ -9,7 +9,7 @@
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { aboutPage, ADMIN_SENTENCE, ABOVE_TABLE, CODE_LOG, DATA_ROWS, TMDB_NOTICE_1, TMDB_NOTICE_2 } from '../src/ui/about';
+import { aboutPage, ADMIN_SENTENCE, ABOVE_TABLE, CODE_LOG, DATA_ROWS, SUGGESTIONS_TEXT, TMDB_NOTICE_1, TMDB_NOTICE_2 } from '../src/ui/about';
 import { codeFromHash, forgetCode, freshHeld, INVITE_KEY, INVITE_MAX_MS, inviteLink, keepCode, keptCode, normalizeCode, type KeyStore } from '../src/core/invite';
 import { validTitle } from '../src/core/title';
 import { ratingLabel } from '../src/core/words';
@@ -63,8 +63,14 @@ describe('AC-22: the About page', () => {
     expect(text).toContain(CODE_LOG);
     expect(text).toContain('30 days');
     expect(text).toContain('Delete my account');
-    // only what milestone 3 has
-    for (const later of ['Tonight', 'JustWatch', 'Show me', 'New for both', 'Want to see']) expect([later, text.includes(later)]).toEqual([later, false]);
+    // milestone 4: New for both, what it can tell, and that nothing of it is kept
+    expect(text).toContain(SUGGESTIONS_TEXT);
+    expect(text).toContain('whether the other person has rated enough (yes or no), never how many.');
+    expect(text).toContain('a title kept to yourself still counts as marked');
+    expect(text).toContain('"Test my suggestions" shows each of you your own numbers only.');
+    expect(rows).toHaveLength(12);
+    // only what milestone 4 has
+    for (const later of ['Tonight', 'JustWatch', 'Show me', 'Want to see', 'Not for me']) expect([later, text.includes(later)]).toEqual([later, false]);
   });
 
   it('is reachable signed out and signed in, and its logo is smaller than the app\'s name in the stylesheet', async () => {

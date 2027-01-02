@@ -243,17 +243,50 @@ describe('AC-54, AC-55, AC-57: new_for_both', () => {
   it('AC-54: at most 30, the caller\'s top 30; a title B scores 0 or less is left out', async () => {
     await ready();
     for (let i = 101; i <= 140; i++) await title('movie', { id: i, genres: [1], votes: 1000 - i, wellKnown: true });
-    // 141: A likes maker 60 (title 21, Loved by A only), B did not like it: A scores it above 0, B below
-    await title('movie', { id: 21, genres: [], makers: [60] });
-    await rate(A, 'movie', 21, 4);
-    await rate(B, 'movie', 21, 1);
+    // 141: A Loved the films of maker 60 (21 to 25), B did not like them: A scores 141 highest of all, B below 0
+    for (let i = 21; i <= 25; i++) {
+      await title('movie', { id: i, genres: [], makers: [60] });
+      await rate(A, 'movie', i, 4);
+      await rate(B, 'movie', i, 1);
+    }
     await title('movie', { id: 141, genres: [], makers: [60], votes: 5, wellKnown: true });
-    const s = await scores(A, 'movie', [141]);
-    expect(s.get(141)).toBeGreaterThan(0);
+    const s = await scores(A, 'movie', [141, 101]);
+    expect(s.get(141)).toBeGreaterThan(s.get(101)!);
     expect((await scores(B, 'movie', [141])).get(141)).toBeLessThan(0);
+    // 142: A Loved the films of maker 61 (26 to 30), B found them OK: A scores it highest, B only just above 0, so
+    // the lower of the two scores would cut it from the 30; the caller's own order puts it first
+    for (let i = 26; i <= 30; i++) {
+      await title('movie', { id: i, genres: [], makers: [61] });
+      await rate(A, 'movie', i, 4);
+      await rate(B, 'movie', i, 2);
+    }
+    await title('movie', { id: 142, genres: [], makers: [61], votes: 5, wellKnown: true });
+    const b142 = (await scores(B, 'movie', [142, 101]));
+    expect(b142.get(142)).toBeGreaterThan(0);
+    expect(b142.get(142)).toBeLessThan(b142.get(101)!);
     const r = await nfb(A);
     expect(r.items).toHaveLength(30);
-    expect(r.items.map((x) => x.id)).toEqual(Array.from({ length: 30 }, (_, k) => 101 + k));
+    expect(r.items.map((x) => x.id)).toEqual([142, ...Array.from({ length: 29 }, (_, k) => 101 + k)]);
+  });
+
+  it('AC-54: the order is the caller\'s own score only, not the other\'s and not the lower of the two', async () => {
+    // both rate 20 films of genre 1: 1 to 5 by maker 50, 6 to 10 by maker 70. A: 1 to 10 Loved or Liked; B: maker 50's
+    // It was OK, maker 70's Loved. Z (maker 50): A high, B low; W (maker 70): A lower, B high; V: genre only
+    for (let i = 1; i <= 20; i++) await title('movie', { id: i, genres: [1], makers: i <= 5 ? [50] : i <= 10 ? [70] : [] });
+    for (let i = 1; i <= 20; i++) await rate(A, 'movie', i, i <= 5 ? 4 : 3);
+    for (let i = 1; i <= 20; i++) await rate(B, 'movie', i, i <= 5 ? 2 : i <= 10 ? 4 : 3);
+    const [Z, W, V] = [101, 102, 103];
+    await title('movie', { id: Z, genres: [1], makers: [50], wellKnown: true, votes: 1 });
+    await title('movie', { id: W, genres: [1], makers: [70], wellKnown: true, votes: 1 });
+    await title('movie', { id: V, genres: [1], wellKnown: true, votes: 1 });
+    const a = await scores(A, 'movie', [Z, W, V]);
+    const b = await scores(B, 'movie', [Z, W, V]);
+    // the two people order them differently, and the lower of the two puts W first
+    expect(a.get(Z)! > a.get(W)! && a.get(W)! > a.get(V)!).toBe(true);
+    expect(b.get(W)! > b.get(Z)!).toBe(true);
+    expect(Math.min(a.get(W)!, b.get(W)!)).toBeGreaterThan(Math.min(a.get(Z)!, b.get(Z)!));
+    expect((await nfb(A)).items.map((x) => x.id)).toEqual([Z, W, V]);
+    expect((await nfb(B)).items.map((x) => x.id)[0]).toBe(W);
   });
 
   it('AC-57: tested is true only when both people\'s tests of that kind pass', async () => {
@@ -356,6 +389,19 @@ describe('AC-52: candidates, seeds and details', () => {
     expect(await d.rpc(A, 'missing_details')).toEqual({ ok: true, me: A, items: [{ media: 'tv', id: 4 }, { media: 'movie', id: 3 }, { media: 'movie', id: 2 }] });
     for (let i = 10; i < 60; i++) await rate(A, 'movie', i, 3);
     expect((await d.rpc<{ items: unknown[] }>(A, 'missing_details')).items).toHaveLength(40);
+  });
+
+  it('AC-36 with AC-52: details the purge blanked (older than 180 days) are missing again, and the well-known mark goes with an old listing', async () => {
+    await title('movie', { id: 1 });
+    await title('movie', { id: 2, wellKnown: true });
+    await rate(A, 'movie', 1, 4);
+    await d.su(`update ${S}.titles set details_at = now() - interval '181 days' where tmdb_id = 1`);
+    await d.su(`update ${S}.titles set fetched_at = now() - interval '181 days' where tmdb_id = 2`);
+    expect((await d.rpc<{ items: unknown[] }>(A, 'missing_details')).items).toEqual([]);
+    expect(await d.rpc(null, 'purge_stale_titles')).toEqual({ ok: true });
+    expect((await d.rpc<{ items: unknown[] }>(A, 'missing_details')).items).toEqual([{ media: 'movie', id: 1 }]);
+    // 2 had no mark: deleted with its old listing, so it is no longer a well-known candidate
+    expect(await count(`select count(*) as n from ${S}.titles where well_known`)).toBe(0);
   });
 
   it('save_titles: details with their time, the well-known mark, and only titles the caller has a reason to write', async () => {
