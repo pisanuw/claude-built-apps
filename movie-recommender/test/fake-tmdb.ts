@@ -25,6 +25,8 @@ export interface FakeTmdb {
   override?: (media: 'movie' | 'tv', page: number) => unknown[] | undefined;
   /** The results of `/3/search/{movie,tv}` for a query (TMDB's list shape); none when unset. */
   search?: (media: 'movie' | 'tv', query: string) => unknown[];
+  /** Replaces a title's details answer when it returns something (TMDB's shape, with credits and recommendations). */
+  detailsOf?: (media: 'movie' | 'tv', id: number) => Record<string, unknown> | undefined;
   /** When set, a request waits for the promise it returns (a held answer: a slow TMDB, without a clock). */
   hold?: (url: URL) => Promise<void> | undefined;
 }
@@ -33,6 +35,26 @@ export interface FakeTmdb {
 export function namedResult(media: 'movie' | 'tv', id: number, name: string, year = 1999, over: Record<string, unknown> = {}): Record<string, unknown> {
   const common = { id, poster_path: `/s${id}.jpg`, original_language: 'en', genre_ids: [18], vote_count: 500, adult: false, ...over };
   return media === 'movie' ? { title: name, original_title: name, release_date: `${year}-05-01`, ...common } : { name, original_name: name, first_air_date: `${year}-05-01`, ...common };
+}
+
+/**
+ * The made-up details of title n (TMDB's shape): a running time, a director (films) or a creator (series), six billed
+ * cast members (TMDB's `order` out of step with the list's), and two recommendations of the same kind; `credits` and
+ * `recommendations` only when the request appends them. Invented people: ids only, names "Invented Person".
+ */
+export function fakeDetails(media: 'movie' | 'tv', n: number, total: number, appended: string[] = ['credits', 'recommendations']): Record<string, unknown> {
+  const base = media === 'movie' ? 100000 : 200000;
+  const out: Record<string, unknown> = media === 'movie'
+    ? { runtime: 90 + (n % 40) }
+    : { episode_run_time: [40 + (n % 20)], created_by: [{ id: 700000 + (n % 5), name: 'Invented Person' }] };
+  if (appended.includes('credits'))
+    out.credits = {
+      cast: [5, 0, 1, 2, 3, 4].map((order, k) => ({ id: 800000 + ((n + k) % 11), name: 'Invented Person', order })),
+      crew: media === 'movie' ? [{ id: 900000 + (n % 7), job: 'Director', name: 'Invented Person' }, { id: 990000 + n, job: 'Writer', name: 'Invented Person' }] : [],
+    };
+  if (appended.includes('recommendations'))
+    out.recommendations = { page: 1, results: [n + 1, n + 2].filter((k) => k <= total).map((k) => ({ ...fakeResult(media, k), id: base + k })) };
+  return out;
 }
 
 /** A gate for `hold`: `wait` is pending until `open()` is called. */
@@ -71,10 +93,13 @@ export function fakeTmdb(total = 200): FakeTmdb {
       if (one) {
         // a title's details: genres as objects, as TMDB gives them; an id beyond the made-up list is unknown (404)
         const media = one[1] as 'movie' | 'tv';
+        const override = f.detailsOf?.(media, Number(one[2]));
+        if (override) return Response.json(override);
         const n = Number(one[2]) - (media === 'movie' ? 100000 : 200000);
         if (n < 1 || n > f.total) return Response.json({ success: false, status_code: 34 }, { status: 404 });
         const { genre_ids: genreIds, ...rest } = fakeResult(media, n) as Record<string, unknown> & { genre_ids: number[] };
-        return Response.json({ ...rest, genres: genreIds.map((id) => ({ id, name: `Genre ${id}` })), runtime: 100 });
+        const appended = (u.searchParams.get('append_to_response') ?? '').split(',');
+        return Response.json({ ...rest, genres: genreIds.map((id) => ({ id, name: `Genre ${id}` })), ...fakeDetails(media, n, f.total, appended) });
       }
       const m = /^\/3\/discover\/(movie|tv)$/.exec(u.pathname);
       if (!m) return new Response('{}', { status: 404 });

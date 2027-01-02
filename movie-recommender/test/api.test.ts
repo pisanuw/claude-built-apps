@@ -193,8 +193,10 @@ describe('AC-27, AC-28, AC-36: decades, the language filter and /api/details', (
     const items = (body(r) as { items: TitleItem[] }).items;
     // an id TMDB does not know (999999) is left out; genres come from the details' objects
     expect(items.map((i) => i.id)).toEqual([100003, 100001]);
-    expect(items[1]).toEqual({ media: 'movie', id: 100001, name: 'Invented Film 0001', originalName: 'Invented Film 0001', year: 1991, poster: '/invmovie1.jpg', language: 'en', genreIds: [18, 35], voteCount: 99999 });
-    for (const it of items) expect(Object.keys(it).sort()).toEqual([...TITLE_FIELDS].sort());
+    // M4 adds the details beside the listing fields (AC-52; test/api-m4.test.ts maps them)
+    expect(items[1]).toEqual({ media: 'movie', id: 100001, name: 'Invented Film 0001', originalName: 'Invented Film 0001', year: 1991, poster: '/invmovie1.jpg', language: 'en', genreIds: [18, 35], voteCount: 99999,
+      details: { runtime: 91, makers: [900001], cast: [800002, 800003, 800004, 800005, 800006], recs: [100002, 100003] } });
+    for (const it of items) expect(Object.keys(it).sort()).toEqual([...TITLE_FIELDS, 'details'].sort());
     expect(tmdb.calls.map((c) => new URL(c.url).pathname).sort()).toEqual(['/3/movie/100001', '/3/movie/100003', '/3/movie/999999']);
     const tv = body(await det('kind=tv&ids=200002')) as { items: TitleItem[] };
     expect(tv.items[0]).toMatchObject({ media: 'tv', id: 200002, name: 'Invented Series 0002' });

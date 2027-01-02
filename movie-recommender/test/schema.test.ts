@@ -44,6 +44,11 @@ const CONTRACT: Record<string, string> = {
   import_marks: 'p_me uuid, p_items jsonb',
   set_together: 'p_me uuid, p_media text, p_id integer, p_on boolean',
   answer_together: 'p_me uuid, p_media text, p_id integer, p_seen boolean',
+  // milestone 4
+  missing_details: 'p_skip jsonb',
+  my_seeds: 'p_media text',
+  new_for_both: 'p_media text',
+  test_suggestions: 'p_media text',
 };
 
 async function clean() {
@@ -59,7 +64,7 @@ beforeEach(clean);
 
 describe('AC-25: the file', () => {
   it('holds one file per milestone so far, and every file applies a second time, in order, without an error', async () => {
-    expect(MIGRATION_FILES).toEqual(['0001_init.sql', '0002_rate_fast.sql', '0003_imports.sql']);
+    expect(MIGRATION_FILES).toEqual(['0001_init.sql', '0002_rate_fast.sql', '0003_imports.sql', '0004_new_for_both.sql']);
     for (let round = 0; round < 2; round++) for (const m of MIGRATIONS) await expect(d.db.exec(m)).resolves.toBeDefined();
   });
 
@@ -198,7 +203,7 @@ describe('AC-25 and S3-2: grants', () => {
     expect(await count(`select count(*) filter (where has_schema_privilege('anon', $1, 'usage')) as n`, [S])).toBe(1);
   });
 
-  it('lets each role execute exactly the contract rows of milestones 1 to 3: none for public, anon only purge_stale_titles, the helpers for nobody', async () => {
+  it('lets each role execute exactly the contract rows of milestones 1 to 4: none for public, anon only purge_stale_titles, the helpers for nobody', async () => {
     const fns = await d.su<{ name: string; args: string; pub: boolean; anon: boolean; authn: boolean; definer: boolean; config: string[] | null; vol: string }>(
       `select p.proname as name, pg_get_function_identity_arguments(p.oid) as args,
          coalesce(p.proacl is null or exists (select 1 from aclexplode(p.proacl) a where a.grantee = 0 and a.privilege_type = 'EXECUTE'), true) as pub,

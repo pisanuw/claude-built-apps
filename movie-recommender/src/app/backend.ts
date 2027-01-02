@@ -6,7 +6,7 @@
  * and the page drops one that is not the person shown.
  */
 import type { SupabaseClient } from '@supabase/supabase-js';
-import type { Media, TitleItem } from '../core/title';
+import type { DetailItem, Media, TitleItem } from '../core/title';
 
 export interface Card {
   media: Media;
@@ -26,6 +26,40 @@ export interface QueueCard extends Card {
   together: boolean;
   /** A series in the queue's last group: 1 or 2 imported episodes, not put first by the other's rating (AC-47, D-87). */
   few: boolean;
+}
+
+/** A reason of a suggestion (AC-58): a title the person liked (with the other, "both"), or "Well known". */
+export interface Reason {
+  kind: 'both' | 'mine' | 'well_known';
+  via?: 'recommends' | 'maker' | 'cast';
+  media?: Media;
+  id?: number;
+  name?: string;
+}
+
+/** An item of "New for both" (new_for_both): a card, its reasons, and the person's own "Want to see". */
+export interface NewItem extends Card {
+  reasons: Reason[];
+  want: boolean;
+}
+
+export interface NewAnswer {
+  me: string;
+  ready: boolean;
+  need_mine: number;
+  partner_ready: boolean;
+  tested: boolean;
+  items: NewItem[];
+}
+
+/** The person's own test of their suggestions (test_suggestions, AC-56). */
+export interface TestResult {
+  me: string;
+  liked: number;
+  not_liked: number;
+  ours: number | null;
+  popular: number | null;
+  passes: boolean;
 }
 
 export interface Partner {
@@ -81,8 +115,11 @@ export interface Backend {
   rpc<T>(fn: string, args?: Record<string, unknown>): Promise<Answer<T>>;
   /** One page of the most-voted titles of a kind and decade, in one original language or any (AC-27, AC-28). */
   titles(kind: Media, page: number, decade?: number, language?: string | null): Promise<TitlePage>;
-  /** The listing fields of up to 20 titles of a kind, fetched again (AC-36). */
-  details(kind: Media, ids: number[]): Promise<TitleItem[]>;
+  /** The listing fields of up to 20 titles of a kind, fetched again (AC-36), with their details (AC-52), and the ids
+   * asked for that TMDB no longer knows (R4.1-3). */
+  details(kind: Media, ids: number[]): Promise<{ items: DetailItem[]; gone: number[] }>;
+  /** One page (1 to 25) of TMDB's most-voted titles of a kind, which "New for both" stores as well known (AC-52). */
+  topTitles(kind: Media, page: number): Promise<TitlePage>;
   /** At most 5 results for each of up to 20 names of a kind, in a POST body (AC-45, AC-51). */
   search(kind: Media, names: string[]): Promise<TitleItem[][]>;
 }
@@ -136,10 +173,18 @@ export function makeBackend(client: AppClient, apiFetch: ApiFetch): Backend {
       return body;
     },
 
-    async details(kind: Media, ids: number[]): Promise<TitleItem[]> {
-      const body = await api<{ items: TitleItem[] }>(`/api/details?kind=${kind}&ids=${ids.join(',')}`);
+    async details(kind: Media, ids: number[]): Promise<{ items: DetailItem[]; gone: number[] }> {
+      const body = await api<{ items: DetailItem[]; gone?: unknown }>(`/api/details?kind=${kind}&ids=${ids.join(',')}`);
       if (!Array.isArray(body.items)) throw new BackendError('tmdb');
-      return body.items;
+      // only ids that were asked for count as gone
+      const gone = Array.isArray(body.gone) ? ids.filter((id) => (body.gone as unknown[]).includes(id)) : [];
+      return { items: body.items, gone };
+    },
+
+    async topTitles(kind: Media, page: number): Promise<TitlePage> {
+      const body = await api<TitlePage>(`/api/titles?kind=${kind}&list=top&page=${page}`);
+      if (!Array.isArray(body.items)) throw new BackendError('tmdb');
+      return body;
     },
 
     async search(kind: Media, names: string[]): Promise<TitleItem[][]> {

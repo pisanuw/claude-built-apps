@@ -276,7 +276,8 @@ describe('AC-37: Keep to myself', () => {
     await open(A, '#/card');
     await until(() => w.root.querySelector('.rating-card h2')?.textContent === 'Kept Film');
     expect(w.text()).toContain(keepText('Person B').join(' '));
-    expect(keepText('Person B')).toEqual(['Person B can still see your rating if they rate it too.', 'Suggestions for two still leave it out.']);
+    // AC-37's lines as CR-37 words them (spec/SPEC.md): a kept rating still counts in suggestions for two (D-91)
+    expect(keepText('Person B').join(' ')).toBe('Person B can still see your rating if they rate it too. Suggestions for two still leave the title out, and your rating still counts in them.');
     check('keep-card-movie:100150', true);
     await until(async () => (await w.marksOf(A.id)).find((m) => m.tmdb_id === 100150)?.rating === null && (await w.rest.su<{ private: boolean }>(`select private from ${S}.marks where tmdb_id = 100150`))[0].private);
     click(byKey('rate-4'));
@@ -689,8 +690,10 @@ describe('R2.1-6: "Show more" under a rating filter after a change', () => {
 });
 
 describe('R2.1-3: every stale card a page shows is fetched again, 20 ids a call', () => {
-  it('30 rated films with no stored listing: two /api/details calls, and all 30 named', async () => {
-    await w.rest.su(`insert into ${S}.marks (user_id, media, tmdb_id, seen, rating, created_at) select $1, 'movie', 100000 + g, true, 3, now() - g * interval '1 minute' from generate_series(1, 30) g`, [A.id]);
+  // seen and not rated: from M4 a visit also completes the details of rated titles (AC-52), which would ask /api/details
+  // for the same 30 ids beside this refresh
+  it('30 seen films with no stored listing: two /api/details calls, and all 30 named', async () => {
+    await w.rest.su(`insert into ${S}.marks (user_id, media, tmdb_id, seen, rating, created_at) select $1, 'movie', 100000 + g, true, null, now() - g * interval '1 minute' from generate_series(1, 30) g`, [A.id]);
     await open(A, '#/ratings');
     await until(() => {
       const shown = [...w.root.querySelectorAll('.rating-row .stub-name')].map((e) => e.textContent);

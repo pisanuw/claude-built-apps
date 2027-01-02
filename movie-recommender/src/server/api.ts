@@ -8,8 +8,13 @@
  * - `GET /api/titles?kind=movie|tv&decade=1950..2020&page=N[&language=xx]`: 401 without a signed-in token, 400 for
  *   any other parameter or value, 403 to a non-member (the caller's own token asks `my_status`), else the mapped
  *   fields only. `language` is one of the grid's fixed list (AC-28).
- * - `GET /api/details?kind=movie|tv&ids=1,2,...` (at most 20 ids, AC-36): the same 401, 400 and 403, else the
- *   listing fields of those titles, mapped the same way, for a blanked title shown again.
+ * - `GET /api/titles?kind=movie|tv&list=top&page=1..25` (AC-52): the same, one page of TMDB's 500 most-voted titles of
+ *   the kind, which "New for both" stores as well known.
+ * - `GET /api/details?kind=movie|tv&ids=1,2,...` (at most 20 ids, AC-36, AC-52): the same 401, 400 and 403, else the
+ *   listing fields of those titles, mapped the same way, and their details (running time, directors or creators,
+ *   first 5 cast, recommendations), as `{"items":[...],"gone":[...]}`: `gone` holds the ids TMDB no longer knows
+ *   (404) or answers with no usable title, which the page records as checked (R4.1-3, D-108); an id whose request
+ *   failed is in neither list (D-109), and the call answers 503 only when every request failed or TMDB refused.
  * - `POST /api/search` with the body `{"kind":"movie"|"tv","names":[...]}` (1 to 20 names of 1 to 300 characters,
  *   AC-51): the same 401, 400 and 403, else `{"results":[[...],...]}`, at most 5 mapped results for each name, in the
  *   order of the names. Names come in the body only, never in the address, and no name is logged (AC-45): an
@@ -17,9 +22,9 @@
  *
  * Nothing here logs, and no answer carries the token or TMDB's reply.
  */
-import { checkToken, DECADES, details, discover, MAX_PAGE, search, TmdbError, type TmdbState } from './tmdb';
+import { checkToken, DECADES, details, discover, MAX_PAGE, search, TmdbError, topList, type TmdbState } from './tmdb';
 import { cleanText } from './tmdb';
-import { isGridLanguage, MAX_DETAIL_IDS, MAX_INT, MAX_NAME, MAX_SEARCH_NAMES, type Media } from '../core/title';
+import { isGridLanguage, MAX_DETAIL_IDS, MAX_INT, MAX_NAME, MAX_SEARCH_NAMES, TOP_PAGES, type Media } from '../core/title';
 
 export interface ApiRequest {
   readonly method: string;
@@ -50,6 +55,10 @@ export interface ApiDeps {
   now: () => number;
   /** Where the health check is remembered (one per function instance). */
   health: HealthMemo;
+  /** The time limit of one call's TMDB requests (R3.2-3); by default `AbortSignal.timeout(API_DEADLINE_MS)`. */
+  deadline?: () => AbortSignal;
+  /** The time limit of each TMDB request (R3.2-3); by default `AbortSignal.timeout(TMDB_REQUEST_MS)`. */
+  requestLimit?: () => AbortSignal;
 }
 
 export interface HealthMemo {
@@ -58,6 +67,55 @@ export interface HealthMemo {
 }
 
 export const HEALTH_MEMO_MS = 10 * 60 * 1000;
+
+/**
+ * The longest one call waits for TMDB, all its requests together (R3.2-3): Netlify stops a synchronous function after
+ * 10 seconds and answers with its own error, so the function gives up first and answers its own 503 with `tmdb`
+ * `unreachable`, which the page shows as "Try again".
+ */
+export const API_DEADLINE_MS = 8_000;
+
+/**
+ * The longest one TMDB request may take (R3.2-3), well inside the call's deadline: a search call of 20 names runs at
+ * most four rounds of 5, and one slow request ends its call at once with 503 `unreachable`, so the page stops at
+ * "Stopped at n of m. Try again" with what it found kept, and goes on from there.
+ */
+export const TMDB_REQUEST_MS = 3_000;
+
+/**
+ * fetch for TMDB that gives up when the call's deadline passes or the request's own limit does, whether the headers
+ * or the body are late: the request is aborted and its promise rejects as TMDB unreachable. It resolves only once the
+ * whole body has arrived, with a Response holding it.
+ */
+export function withDeadline(fetchImpl: typeof fetch, deadline: AbortSignal, perRequest: () => AbortSignal = () => AbortSignal.timeout(TMDB_REQUEST_MS)): typeof fetch {
+  return ((input: RequestInfo | URL, init?: RequestInit) => {
+    if (deadline.aborted) return Promise.reject(new TmdbError('unreachable'));
+    // the two limits as one signal (by hand: AbortSignal.any is missing from some runtimes, jsdom's among them)
+    const own = perRequest();
+    const both = new AbortController();
+    let stop = () => undefined as void;
+    const stopped = new Promise<never>((_, reject) => {
+      stop = () => {
+        both.abort();
+        reject(new TmdbError('unreachable'));
+      };
+      if (own.aborted) stop();
+      deadline.addEventListener('abort', stop, { once: true });
+      own.addEventListener('abort', stop, { once: true });
+    });
+    // a fetch that ignores the signal still gives up at the limit; and the body is read inside the limits too, so a
+    // body that is slow to arrive is cut off as well (R3.2-3, round 1 of milestone 4): the answer handed on is whole
+    const whole = (async () => {
+      const res = await Promise.race([fetchImpl(input, { ...init, signal: both.signal }), stopped]);
+      const text = await Promise.race([res.text(), stopped]);
+      return new Response(res.status === 204 || res.status === 304 ? null : text, { status: res.status, statusText: res.statusText, headers: res.headers });
+    })();
+    return whole.finally(() => {
+      deadline.removeEventListener('abort', stop);
+      own.removeEventListener('abort', stop);
+    });
+  }) as typeof fetch;
+}
 
 const HEADERS = {
   'content-type': 'application/json; charset=utf-8',
@@ -99,8 +157,17 @@ function paramsOf(query: string, required: string[], optional: string[] = []): U
   return q;
 }
 
-/** The parameters of `/api/titles`: kind, decade and page, each once, and an optional language; or null. */
-export function titleParams(query: string): { kind: Media; decade: number; page: number; language: string | null } | null {
+/** The parameters of `/api/titles`: kind, decade and page, each once, and an optional language; or kind, `list=top`
+ * and a page from 1 to 25, TMDB's most-voted titles of the kind (AC-52); or null. */
+export function titleParams(query: string): { kind: Media; decade: number; page: number; language: string | null } | { kind: Media; top: true; page: number } | null {
+  const top = paramsOf(query, ['kind', 'list', 'page']);
+  if (top) {
+    const kind = top.get('kind');
+    const page = top.get('page');
+    if ((kind !== 'movie' && kind !== 'tv') || top.get('list') !== 'top') return null;
+    if (page === null || !/^[1-9]\d?$/.test(page) || Number(page) > TOP_PAGES) return null;
+    return { kind, top: true, page: Number(page) };
+  }
   const q = paramsOf(query, ['kind', 'decade', 'page'], ['language']);
   if (!q) return null;
   const kind = q.get('kind');
@@ -177,8 +244,10 @@ async function health(deps: ApiDeps): Promise<TmdbState> {
   return state;
 }
 
-export async function handle(req: ApiRequest, deps: ApiDeps): Promise<ApiResponse> {
+export async function handle(req: ApiRequest, given: ApiDeps): Promise<ApiResponse> {
   const route = routeOf(req.path);
+  const deadline = given.deadline ? given.deadline() : AbortSignal.timeout(API_DEADLINE_MS);
+  const deps: ApiDeps = { ...given, tmdbFetch: withDeadline(given.tmdbFetch, deadline, given.requestLimit) };
   const method = req.method.toUpperCase();
   if (route === '/health') {
     if (method !== 'GET' && method !== 'HEAD') return json(405, { error: 'method_not_allowed' }, method, { allow: 'GET, HEAD' });
@@ -199,8 +268,10 @@ export async function handle(req: ApiRequest, deps: ApiDeps): Promise<ApiRespons
     if (who === 'unavailable') return json(503, { error: 'unavailable' });
     try {
       const body = listing
-        ? await discover(listing.kind, listing.decade, listing.page, deps.token(), deps.tmdbFetch, listing.language)
-        : { items: await details(byId!.kind, byId!.ids, deps.token(), deps.tmdbFetch) };
+        ? 'top' in listing
+          ? await topList(listing.kind, listing.page, deps.token(), deps.tmdbFetch)
+          : await discover(listing.kind, listing.decade, listing.page, deps.token(), deps.tmdbFetch, listing.language)
+        : await details(byId!.kind, byId!.ids, deps.token(), deps.tmdbFetch);
       // The browser may keep the answer a day at most, and no shared cache at all (SPEC.md section 6, TMDB's terms).
       return json(200, body, 'GET', { 'cache-control': 'private, max-age=86400' });
     } catch (e) {

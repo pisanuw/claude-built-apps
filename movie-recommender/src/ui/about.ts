@@ -1,11 +1,12 @@
 /**
- * The About and privacy page (AC-22; screen 15). It names only what exists in milestone 3: "Delete my account",
- * "Delete my data", "Download my data", the import and "We watched this together", and the rows of section 5's
- * personal data table that milestone 3 keeps. Each claim is borne out by the code named in
- * projects/movie-recommender/HANDOFF.md ("Builder notes", milestones 1 to 3, the personal data claims).
+ * The About and privacy page (AC-22; screen 15). It names only what exists in milestone 4: "Delete my account",
+ * "Delete my data", "Download my data", the import, "We watched this together" and "New for both" with "Test my
+ * suggestions", and the rows of section 5's personal data table that milestone 4 keeps (milestone 4 adds no row: its
+ * suggestions are worked out each time and kept nowhere). Each claim is borne out by the code named in
+ * projects/movie-recommender/HANDOFF.md ("Builder notes", milestones 1 to 4, the personal data claims).
  */
 import { h } from './dom';
-import { APP_NAME } from '../core/words';
+import { APP_NAME, FACTS_DISCLOSURE } from '../core/words';
 
 export const TMDB_NOTICE_1 = 'This product uses the TMDB API but is not endorsed or certified by TMDB.';
 export const TMDB_NOTICE_2 = 'This application uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB.';
@@ -28,6 +29,9 @@ export const DATA_ROWS: [what: string, where: string, kept: string, who: string,
   ['Visits', 'HintWise\'s own visit counter (the page\'s path only, no cookies; an invitation code comes after # and is never sent)', 'As the platform keeps its counts', 'HintWise', 'No', 'Supabase'],
 ];
 
+/** Milestone 4: how "New for both" is worked out, and that nothing of it is kept. */
+export const SUGGESTIONS_TEXT = 'New for both is worked out each time you open it, by counting and fixed weights over both people\'s ratings and TMDB\'s facts about each title (genres, directors or creators, the first five cast, the decade, and the titles TMDB recommends for the ones you liked). Nothing is learned from the data, and no suggestion, score or test result is kept. TMDB\'s facts are stored once for everyone, with no person in them.';
+
 export const BROWSER_KEEPS = [
   'the sign-in: your email address, your name and the keys that keep you signed in, until you press "Sign out";',
   'a random browser id that the email code is tied to; it stays after "Sign out";',
@@ -44,7 +48,11 @@ export const LEARN = [
   'Rating a title yourself: if you both then rated it Liked or Loved, the other\'s rating shows in Both liked. The app does not stop someone rating a title only to learn this.',
   'Putting each other\'s titles first, only while you have both switched it on: each of you can learn which titles the other has rated (over time, all they have not kept to themselves), never what they thought. "Keep to myself" takes a title out of it.',
   '"We watched this together", when one of you presses it: the other is asked "Seen it?" about that title, and learns that you say you watched it together. Nothing more: not your rating, not when, not what else you watched. You are not told their answer. If they say yes and rate it, their rating shows to you as any rating does (in Both liked, and, with titles put first, that they rated it).',
-  'How fresh a title\'s stored facts are can show that the other person (or you, on another device) looked it up or marked it lately; never what they thought. "Keep to myself" does not hide this.',
+  'New for both: a title listed is one neither of you has marked seen (a title kept to yourself still counts as marked) and that the other person\'s ratings, as well as yours, score above 0. A title you might expect that is missing is one they marked, one their ratings score 0 or less, or one past the 30 shown. Where they rated a director or an actor only once, a suggestion can point to that rating. When the app is used normally, it never shows their ratings or scores as numbers, or which of their titles led to it, and the order comes from your ratings only. A reason names only a title you rated Liked or Loved ("which you both liked" when they did too, as Both liked shows), or says "Well known".',
+  FACTS_DISCLOSURE,
+  'Before New for both is shown: whether the other person has rated enough (yes or no), never how many.',
+  'The heading of New for both says in one yes or no whether the method passed the test on both people\'s ratings. "Test my suggestions" shows each of you your own numbers only.',
+  'Whether a title\'s stored facts are fresh or already fetched can show that the other person (or you, on another device) looked the title up, tapped, imported or rated it lately, or liked a title that TMDB recommends it for; never their rating. "Keep to myself" does not hide this.',
   'Nothing shows a count or a date of the other person\'s activity.',
 ];
 
@@ -64,6 +72,7 @@ export function aboutPage(): HTMLElement {
   return h('section', { class: 'about', 'aria-labelledby': 'about-h' },
     h('h2', { id: 'about-h' }, `About ${APP_NAME}`),
     h('p', {}, 'Two people tap what they have watched, say in private what they thought, and see what they both liked. It is private: only two invited people use it. It uses no AI model: what it shows comes from your own marks and ratings and from TMDB\'s public facts about films and series.'),
+    h('p', {}, SUGGESTIONS_TEXT),
     h('div', { class: 'tmdb' },
       h('img', { src: 'tmdb-logo.svg', alt: 'TMDB', width: 83, height: 60, class: 'tmdb-logo' }),
       h('div', {}, h('p', {}, TMDB_NOTICE_1), h('p', {}, TMDB_NOTICE_2), h('p', {}, 'Film and series facts and posters come from ', h('a', { href: 'https://www.themoviedb.org/' }, 'themoviedb.org'), '.'))),

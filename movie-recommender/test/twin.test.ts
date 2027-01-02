@@ -42,7 +42,7 @@ async function build(v: Variant): Promise<Db> {
               select m, g, 'Invented ' || m || ' ' || g, 'Invented', 1990 + g, case when g % 2 = 0 then 'en' else 'fr' end, 100 * g, now() - interval '1 day'
               from generate_series(1, 10) g, (values ('movie'), ('tv')) k(m)`);
   for (const [m, id, seen, rating, skipped] of A_MARKS)
-    await d.su(`insert into ${S}.marks (user_id, media, tmdb_id, seen, rating, skipped, created_at) values ($1, $2, $3::integer, $4, $5, $6, '2027-01-01T00:00:00Z'::timestamptz + $3::integer * interval '1 minute')`, [A, m, id, seen, rating, skipped]);
+    await d.su(`insert into ${S}.marks (user_id, media, tmdb_id, seen, rating, skipped, created_at, updated_at) values ($1, $2, $3::integer, $4, $5, $6, '2027-01-01T00:00:00Z'::timestamptz + $3::integer * interval '1 minute', '2027-01-01T00:00:00Z'::timestamptz + $3::integer * interval '1 minute')`, [A, m, id, seen, rating, skipped]);
   for (const [m, id, seen, rating] of B_SHARED)
     await d.su(`insert into ${S}.marks (user_id, media, tmdb_id, seen, rating) values ($1, $2, $3, $4, $5)`, [B, m, id, seen, rating]);
   for (let i = 0; i < UNRATED.length; i++) {
@@ -127,9 +127,24 @@ async function script(d: Db): Promise<[string, unknown][]> {
   await call('set_together on a title not seen', 'set_together', [A, 'movie', 6, true]);
   await call('answer_together with no question', 'answer_together', [A, 'tv', 10, true]);
   await call('import_marks of 101 items (bad_input)', 'import_marks', [A, Array.from({ length: 101 }, (_, i) => ({ media: 'movie', id: 100 + i, source: 'netflix', episodes: null, title: null }))]);
+  // milestone 4, sharing off (neither person has rated enough, so new_for_both is not ready and says only whether B is
+  // ready: no, in every twin): the details of A's rated titles, a well-known title saved, and the reads around them
+  await call('missing_details', 'missing_details');
+  for (const m of ['movie', 'tv']) {
+    await call(`my_seeds ${m}`, 'my_seeds', [m]);
+    await call(`new_for_both ${m}`, 'new_for_both', [m]);
+    await call(`test_suggestions ${m}`, 'test_suggestions', [m]);
+  }
+  await call('save_titles with details', 'save_titles', [A, [{ media: 'movie', id: 2, title: titleItem(2), details: { runtime: 90, makers: [7], cast: [8], recs: [50] } },
+    { media: 'movie', id: 50, title: titleItem(50), well_known: true }]]);
+  await call('missing_details after', 'missing_details');
+  await call('my_seeds after', 'my_seeds', ['movie']);
+  await call('new_for_both after', 'new_for_both', ['movie']);
+  await call('new_for_both bad kind', 'new_for_both', ['book']);
   await call('remove_partner', 'remove_partner', [A]);
   await call('set_together alone', 'set_together', [A, 'movie', 9, true]);
   await call('both_liked alone', 'both_liked', [null, 0, 60, null]);
+  await call('new_for_both alone', 'new_for_both', ['movie']);
   await call('my_status alone', 'my_status');
   await call('leave_group', 'leave_group', [A]);
   await call('both_liked gone', 'both_liked', [null, 0, 60, null]);
@@ -152,7 +167,7 @@ describe('AC-14: twin databases that differ only in B\'s rows on titles A has no
     }
   }, 120_000);
 
-  it('give A identical answers from every function of 0001 to 0003 a member can call, codes and times aside', () => {
+  it('give A identical answers from every function of 0001 to 0004 a member can call, codes and times aside', () => {
     for (let i = 1; i < answers.length; i++) expect([`twin ${i}`, answers[i]]).toEqual([`twin ${i}`, answers[0]]);
   });
 
@@ -247,4 +262,68 @@ describe('AC-34: with sharing on, B\'s rating values and B\'s unrated marks chan
     for (const id of other) expect([7, 9, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]).toContain(id);
     expect((calls.get('other_rated tv 1870-2100 null') as { items: { id: number }[] }).items.map((i) => i.id)).toEqual([8]);
   });
+});
+
+/**
+ * F3-1 (review-m3-fix1.md): the twins above give A no series with 1 or 2 imported episodes, so `few` is false on every
+ * item there. These give A such series on titles B's rows vary on (the reviewer's probe, taken in): tv 1 (2 episodes),
+ * 2 (1), 3 (5), 4 (2) and 5 (1), all imported and waiting.
+ * - AC-14 form: with sharing off on either side, B's rows on them (none; each rated; rated and kept, skipped, not
+ *   seen) change nothing in A's next_to_rate, `few` included.
+ * - AC-34 form: with sharing on for both, B's rated set is fixed (tv 1 shared, tv 4 kept to themselves); the values
+ *   and B's unrated marks vary, and A's answers are identical; `few` is true over the kept one.
+ */
+describe('F3-1: twins that give A few-episode series on which B\'s rows differ', () => {
+  type FewRow = { seen: boolean; rating: number | null; skipped: boolean; private: boolean } | undefined;
+  const rated = (rating: number, priv = false): FewRow => ({ seen: true, rating, skipped: false, private: priv });
+
+  async function fewWorld(bRows: Record<number, FewRow>, share: [boolean, boolean]): Promise<Db> {
+    const d = await startDb();
+    await pairUp(d, A, B);
+    await d.addUser(A, { name: 'Person A' });
+    await d.addUser(B, { name: 'Person B' });
+    await d.rpc(A, 'import_marks', [A, [[1, 2], [2, 1], [3, 5], [4, 2], [5, 1]].map(([id, e]) => ({ media: 'tv', id, source: 'netflix', episodes: e, title: titleItem(id) }))]);
+    for (const [id, r] of Object.entries(bRows)) {
+      if (!r) continue;
+      await d.su(`insert into ${S}.marks (user_id, media, tmdb_id, seen, rating, skipped, private) values ($1, 'tv', $2, $3, $4, $5, $6)`, [B, Number(id), r.seen, r.rating, r.skipped, r.private]);
+    }
+    await d.rpc(A, 'set_sharing', [A, share[0], null]);
+    await d.rpc(B, 'set_sharing', [B, share[1], null]);
+    return d;
+  }
+  const fewAnswers = async (d: Db) => {
+    const out: unknown[] = [];
+    for (const n of [1, 3, 20]) out.push(await d.rpc(A, 'next_to_rate', ['tv', n]));
+    await d.db.close();
+    return out;
+  };
+
+  const VARIANTS: Record<number, FewRow>[] = [
+    {},
+    { 1: rated(4), 2: rated(1), 4: rated(3), 5: rated(2) },
+    { 1: rated(2, true), 2: { seen: true, rating: null, skipped: true, private: false }, 4: { seen: false, rating: null, skipped: false, private: false }, 5: rated(4) },
+  ];
+  for (const share of [[false, false], [true, false], [false, true]] as [boolean, boolean][]) {
+    it(`AC-14 form, sharing ${share[0] ? 'on' : 'off'} for A and ${share[1] ? 'on' : 'off'} for B: identical, and few over the 1-or-2-episode series`, async () => {
+      const all: unknown[][] = [];
+      for (const v of VARIANTS) all.push(await fewAnswers(await fewWorld(v, share)));
+      for (let i = 1; i < all.length; i++) expect([i, all[i]]).toEqual([i, all[0]]);
+      const full = (all[0][2] as { items: { id: number; few: boolean }[] }).items.map((x) => [x.id, x.few]);
+      expect(full).toEqual([[3, false], [1, true], [4, true], [2, true], [5, true]]);
+    }, 60_000);
+  }
+
+  it('AC-34 form: sharing on for both, B\'s rated set fixed, values and unrated marks vary: identical, few true over the kept one', async () => {
+    const TWINS: Record<number, FewRow>[] = [
+      { 1: rated(1), 4: rated(1, true) },
+      { 1: rated(4), 4: rated(4, true), 2: { seen: true, rating: null, skipped: false, private: false } },
+      { 1: rated(2), 4: rated(3, true), 2: { seen: true, rating: null, skipped: true, private: false }, 5: { seen: false, rating: null, skipped: false, private: false } },
+    ];
+    const all: unknown[][] = [];
+    for (const t of TWINS) all.push(await fewAnswers(await fewWorld(t, [true, true])));
+    for (let i = 1; i < all.length; i++) expect([i, all[i]]).toEqual([i, all[0]]);
+    const full = (all[0][2] as { items: { id: number; few: boolean }[] }).items.map((x) => [x.id, x.few]);
+    // 1 put first (B rated it, shared): not few; 4 is kept by B: it stays in the last group under the heading
+    expect(full).toEqual([[1, false], [3, false], [4, true], [2, true], [5, true]]);
+  }, 60_000);
 });

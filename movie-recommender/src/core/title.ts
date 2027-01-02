@@ -67,5 +67,31 @@ export const isGridLanguage = (v: unknown): v is string => typeof v === 'string'
 /** The most ids one `/api/details` call takes (AC-36). */
 export const MAX_DETAIL_IDS = 20;
 
+/** A title's details (AC-52): running time, directors (films) or creators (series), first 5 cast, TMDB's recommendations. */
+export interface Details {
+  runtime: number | null;
+  makers: number[];
+  cast: number[];
+  recs: number[];
+}
+export const MAX_MAKERS = 10;
+export const MAX_CAST = 5;
+export const MAX_RECS = 20;
+export const MAX_RUNTIME = 100000;
+
+/** A title from `/api/details` (M4): the listing fields and, when TMDB gave them, the details. */
+export interface DetailItem extends TitleItem {
+  details: Details | null;
+}
+
+/** The same check as the database's _valid_details. */
+export function validDetails(d: Details): boolean {
+  const ids = (a: unknown, max: number) => Array.isArray(a) && a.length <= max && a.every((g) => intIn(g, 1, MAX_INT)) && new Set(a).size === a.length;
+  return (d.runtime === null || intIn(d.runtime, 0, MAX_RUNTIME)) && ids(d.makers, MAX_MAKERS) && ids(d.cast, MAX_CAST) && ids(d.recs, MAX_RECS);
+}
+
+/** The pages of TMDB's most-voted list "New for both" stores (AC-52): 25 pages of 20, the 500 most-voted titles. */
+export const TOP_PAGES = 25;
+
 /** The most names one `/api/search` call takes, all of one kind (AC-51). */
 export const MAX_SEARCH_NAMES = 20;

@@ -57,6 +57,15 @@ describe('AC-17: the token is in no built file and no build output', () => {
     expect(Object.keys(pkg.dependencies)).toEqual(['@supabase/supabase-js']);
   });
 
+  it('AC-59: no model SDK and no model host in the page, the function or the installed packages (milestone 4 included)', () => {
+    const built = files(dir).filter((f) => /\.(m?js|html)$/.test(f)).map((f) => fs.readFileSync(f, 'utf8')).join('\n');
+    expect(built).not.toMatch(/anthropic|openai|llm-gateway|generativelanguage|\/v1\/messages|\/v1\/chat\/completions/i);
+    const lock = fs.readFileSync('package-lock.json', 'utf8');
+    expect(lock).not.toMatch(/"node_modules\/(@anthropic-ai\/[^"]*|openai|@google\/generative-ai|@mistralai\/[^"]*|cohere-ai)"/);
+    // the scoring lives in the database only: no copy of it in the page or the function
+    for (const f of files('src')) expect([f, /_weight|score\(|affinity/i.test(fs.readFileSync(f, 'utf8'))]).toEqual([f, false]);
+  });
+
   it('AC-36: builds the scheduled purge with its daily schedule in the file, and it calls the purge as anon', async () => {
     const file = path.join(dir, 'functions', 'purge.mjs');
     const text = fs.readFileSync(file, 'utf8');
