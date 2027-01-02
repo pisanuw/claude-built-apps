@@ -3,6 +3,7 @@
 // handler, and so is /api/replies (the function's own logic is test/server.test.ts); Chromium maps the live hosts to a
 // closed port, so nothing here reaches Cloudflare, the function, the gateway or Anthropic. No real key is used.
 import { expect, test, type Page, type Route } from '@playwright/test';
+import { axe, serious } from './a11y';
 import { open, pixels } from './helpers';
 import { TEST_KEY, replies, standIn } from './stand-in';
 
@@ -221,4 +222,27 @@ test.describe('free replies (a build with VITE_FREE_REPLIES=on)', () => {
     // Each choice has an accessible name, in a group with a name.
     await expect(page.getByRole('group', { name: 'Replies from' })).toBeVisible();
   });
+
+  // AC-32 in the switched-on build: the choice of where replies come from, the check's box and the free replies open.
+  for (const theme of ['light', 'dark'] as const) {
+    test(`AC-32 (${theme}): with free replies offered and their replies open, axe finds nothing serious or critical`, async ({ page }) => {
+      await standIns(page, (n) => (n == 1 ? { status: 200, json: { replies: ['Free A', 'Free B', 'Free C'] } } : { status: 503, json: { error: 'off' } }));
+      await page.emulateMedia({ colorScheme: theme });
+      await open(page);
+      await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+      const found = async (where: string) => {
+        const all = await axe(page);
+        test.info().annotations.push({ type: `axe: ${where}`, description: all.length ? JSON.stringify(all) : 'no violation' });
+        return serious(all);
+      };
+      expect(await found(`${theme}, free replies offered`)).toEqual([]);
+      await yourTurn(page, 'hi there');
+      await suggest(page).click();
+      await expect(page.getByLabel('Reply 3', { exact: true })).toHaveValue('Free C');
+      expect(await found(`${theme}, free replies open`)).toEqual([]);
+      await page.getByRole('button', { name: 'Try again' }).click();
+      await expect(page.getByText('Free replies are not switched on. You can use your own key.')).toBeVisible();
+      expect(await found(`${theme}, AC-28's sentence`)).toEqual([]);
+    });
+  }
 });
