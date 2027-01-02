@@ -95,7 +95,10 @@ describe('AC-23: search engines are told not to index, and the deploy files', ()
     expect(y).toMatch(/^supabase: true$/m);
     expect(y).toMatch(/^provider: netlify$/m);
     expect(y).toMatch(/^ {2}functionsDir: netlify\/functions$/m);
-    expect(y).toMatch(/^ {2}siteName: movie-recommender$/m);
+    expect(y).toMatch(/^ {2}siteName: movie-recommender-934$/m);
+    // the site's .netlify.app address is never linked: the page, its files and the README name hintwise.org only
+    const walk = (dir: string): string[] => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(`${dir}/${e.name}`) : [`${dir}/${e.name}`]));
+    for (const f of [...walk('src'), ...walk('public'), 'index.html', 'README.md']) expect([f, read(f).includes('netlify.app')]).toEqual([f, false]);
     expect(y).toMatch(/^ {2}customDomain: movie-recommender\.pisan\.me$/m);
     expect(y).toMatch(/^ {2}accountSlug: yusuf-pisan$/m);
     expect(y).toMatch(/^envPassthrough:\n {2}- TMDB_READ_TOKEN$/m);
