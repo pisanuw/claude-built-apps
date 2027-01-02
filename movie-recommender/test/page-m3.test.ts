@@ -171,6 +171,68 @@ describe('AC-41 to AC-45, AC-48: a Netflix import', () => {
     expect(w.text()).toContain('3 in series found');
   });
 
+  // R3.2-3 with the conductor's note: a real history asks of the order of 1,500 names, so a slow or failed batch in the
+  // middle of a long import must stop with what was found kept, and "Try again" goes on from there without asking
+  // again for a name already answered. 300 invented film names, 15 search calls of 20.
+  describe('R3.2-3: a slow or failed batch in the middle of a long import', () => {
+    const NAMES = Array.from({ length: 300 }, (_, i) => `Invented Long Import ${String(i + 1).padStart(3, '0')}`);
+    const asked = () => w.apiCalls.filter((c) => c.path === '/api/search').map((c) => (JSON.parse(c.body!) as { names: string[] }).names);
+    const setup = async () => {
+      w.tmdb.search = (media, q) => (media === 'movie' && q.startsWith('Invented Long Import') ? [namedResult('movie', 500000 + Number(q.slice(-3)), q)] : []);
+      await open(A);
+      await until(() => !!byKey('import-file'));
+    };
+    const check = async () => {
+      expect(w.text()).toContain(T.searchKept);
+      click(byKey('import-retry'));
+      await until(() => w.text().includes('Mark as seen'), 'the list after Try again');
+      expect(w.text()).toContain('300 in films found');
+      // the 140 names of the seven calls before the stop were asked once; the stopped call's 20 again, with the rest
+      const calls = asked();
+      const counts = new Map<string, number>();
+      for (const n of calls.flat()) counts.set(n, (counts.get(n) ?? 0) + 1);
+      for (const n of NAMES.slice(0, 140)) expect([n, counts.get(n)]).toEqual([n, 1]);
+      for (const n of NAMES.slice(140, 160)) expect([n, counts.get(n)]).toEqual([n, 2]);
+      for (const n of NAMES.slice(160)) expect([n, counts.get(n)]).toEqual([n, 1]);
+      expect(calls).toHaveLength(16);
+    };
+
+    it('a slow batch (one TMDB request over its limit) stops at 140 of 300, and Try again goes on from there', { timeout: 60_000 }, async () => {
+      await setup();
+      // the eighth call's searches never answer; the request limit (held here, not timed) ends them
+      let searches = 0;
+      const never = gate();
+      const limits: AbortController[] = [];
+      w.tmdb.hold = (u) => (u.pathname === '/3/search/movie' && ++searches > 140 && searches <= 160 ? never.wait : undefined);
+      w.requestLimit = () => {
+        const c = new AbortController();
+        limits.push(c);
+        return c.signal;
+      };
+      choose(fileOf(csv(NAMES)));
+      await until(() => searches > 140, 'the eighth call asked');
+      for (const c of limits) c.abort();
+      await until(() => w.text().includes('Stopped at 140 of 300'), 'stopped in the middle');
+      w.tmdb.hold = undefined;
+      w.requestLimit = undefined;
+      await check();
+    });
+
+    it('a failed batch (TMDB answers an error) stops at 140 of 300, and Try again goes on from there', { timeout: 60_000 }, async () => {
+      await setup();
+      let searches = 0;
+      const inner = w.tmdb.fetch;
+      w.tmdb.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        if (url.includes('/3/search/') && ++searches > 140 && searches <= 145) return new Response('{}', { status: 500 });
+        return inner(input, init);
+      }) as typeof fetch;
+      choose(fileOf(csv(NAMES)));
+      await until(() => w.text().includes('Stopped at 140 of 300'), 'stopped in the middle');
+      await check();
+    });
+  });
+
   it('shows a title name that is markup as text, and runs nothing', async () => {
     w.tmdb.search = (media, q) => (q === 'Odd Film' ? [namedResult(media, 777, 'Odd Film'), namedResult(media, 778, '<img src=x onerror="window.__ran=1">')] : []);
     w.tmdb.search = ((inner) => (media: 'movie' | 'tv', q: string) => (q === 'Odd Film' ? [namedResult(media, 777, '<img src=x onerror="window.__ran=1">', 1990, { original_title: 'Odd Film', original_name: 'Odd Film' })] : inner(media, q)))(w.tmdb.search);

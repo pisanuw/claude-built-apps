@@ -61,6 +61,8 @@ export interface World {
   dbCalls: { url: string; body?: string }[];
   /** Every file the page saved ("Download my data"). */
   downloads: { name: string; text: string }[];
+  /** When set, each TMDB request of the function's calls ends when the signal it returns aborts (a slow TMDB, R3.2-3). */
+  requestLimit?: () => AbortSignal;
   /** A second page of the same browser (a reload, or a new tab): a new App over the same client and storage. */
   newPage(): App;
   /** Signs `p` in through the shared client (the library's SIGNED_IN event). */
@@ -118,7 +120,7 @@ export async function makeWorld(opts: { titles?: number; rest?: PgRest; storage?
     const method = init.method ?? 'GET';
     const body = typeof init.body === 'string' ? init.body : undefined;
     apiCalls.push({ path, who: sub, method, body });
-    const r = await handle({ method, path, headers: { authorization: authz }, body }, { token: () => GOOD_TOKEN, tmdbFetch: tmdb.fetch, membership: membershipVia(host, ANON, dbFetch), now: () => Date.now(), health: memo });
+    const r = await handle({ method, path, headers: { authorization: authz }, body }, { token: () => GOOD_TOKEN, tmdbFetch: tmdb.fetch, membership: membershipVia(host, ANON, dbFetch), now: () => Date.now(), health: memo, requestLimit: w.requestLimit });
     return new Response(r.body, { status: r.status, headers: r.headers });
   };
   const backend = makeBackend(client, apiFetch);

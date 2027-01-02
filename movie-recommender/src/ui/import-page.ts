@@ -248,7 +248,7 @@ export class ImportPage {
     const run = this.run!;
     if (this.phase === 'searching') return [...out, h('p', { role: 'status' }, `Finding titles: ${run.done} of ${run.total}`)];
     if (this.phase === 'stopped')
-      return [...out, h('p', { role: 'alert', class: 'error' }, `Stopped at ${run.done} of ${run.total}. Try again`), h('button', { type: 'button', class: 'button primary', 'data-key': 'import-retry', onclick: () => this.retry() }, T.tryAgain)];
+      return [...out, h('p', { role: 'alert', class: 'error' }, `Stopped at ${run.done} of ${run.total}. Try again`), h('p', { class: 'muted' }, T.searchKept), h('button', { type: 'button', class: 'button primary', 'data-key': 'import-retry', onclick: () => this.retry() }, T.tryAgain)];
     if (this.phase === 'done') return [...out, ...this.doneView()];
     return [...out, ...this.reviewView()];
   }

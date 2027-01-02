@@ -5,7 +5,7 @@
  * address the page asks for, and nothing is logged. Also the netlify wrapper's POST body, in base64 or not.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { API_DEADLINE_MS, handle, MAX_SEARCH_BODY, searchParams, withDeadline, type ApiDeps, type HealthMemo, type Membership } from '../src/server/api';
+import { API_DEADLINE_MS, TMDB_REQUEST_MS, handle, MAX_SEARCH_BODY, searchParams, withDeadline, type ApiDeps, type HealthMemo, type Membership } from '../src/server/api';
 import { handler } from '../src/server/netlify';
 import { normName, sameName, exactMatches } from '../src/core/match';
 import { TITLE_FIELDS, validTitle } from '../src/core/title';
@@ -158,7 +158,34 @@ describe('AC-51: POST /api/search', () => {
     expect([r.status, json(r)]).toEqual([503, { error: 'tmdb', tmdb: 'unreachable' }]);
     // the first five were asked, then the deadline ended the call: no later batch started
     expect(asked).toBe(5);
-    expect(signals.every((s) => s === stop.signal)).toBe(true);
+    // each request's signal follows the call's deadline (it is combined with the request's own limit)
+    expect(signals.every((s) => s?.aborted)).toBe(true);
+  });
+
+  it('R3.2-3: one TMDB request over its own limit ends the call with 503 unreachable, before the call\'s deadline', async () => {
+    const limits: AbortController[] = [];
+    let asked = 0;
+    const hung = (async () => {
+      asked += 1;
+      return new Promise<Response>(() => undefined);
+    }) as typeof fetch;
+    const never = new AbortController();
+    const p = handle({ method: 'POST', path: '/api/search', headers: { authorization: 'Bearer t' }, body: JSON.stringify({ kind: 'movie', names: ['Invented Name 1', 'Invented Name 2'] }) },
+      deps({ tmdbFetch: hung, deadline: () => never.signal, requestLimit: () => { const c = new AbortController(); limits.push(c); return c.signal; } }));
+    while (asked < 2) await new Promise((r) => setTimeout(r, 0));
+    // the second request's own limit passes; the call's deadline never does
+    limits[1].abort();
+    const r = await p;
+    expect([r.status, json(r)]).toEqual([503, { error: 'tmdb', tmdb: 'unreachable' }]);
+    expect(never.signal.aborted).toBe(false);
+  });
+
+  it('R3.2-3: the default limit of one request is 3 seconds, well inside the call\'s 8', async () => {
+    expect(TMDB_REQUEST_MS).toBe(3_000);
+    expect(TMDB_REQUEST_MS * 2).toBeLessThan(API_DEADLINE_MS);
+    const spy = vi.spyOn(AbortSignal, 'timeout');
+    await post({ kind: 'movie', names: ['Orchard Lane'] });
+    expect(spy).toHaveBeenCalledWith(TMDB_REQUEST_MS);
   });
 
   it('R3.2-3, the nearest case: a TMDB that answers before the deadline is unchanged, and titles, details and health share it', async () => {
@@ -175,7 +202,7 @@ describe('AC-51: POST /api/search', () => {
     expect((await handle({ method: 'GET', path: '/api/details?kind=movie&ids=100001', headers: { authorization: 'Bearer t' } }, d)).status).toBe(200);
     expect((await handle({ method: 'GET', path: '/api/health' }, d)).status).toBe(200);
     expect(seen.length).toBeGreaterThanOrEqual(4);
-    expect(seen.every((s) => s === stop.signal)).toBe(true);
+    expect(seen.every((s) => s instanceof AbortSignal && !s.aborted)).toBe(true);
     // a deadline already passed asks TMDB nothing
     stop.abort();
     const before = seen.length;

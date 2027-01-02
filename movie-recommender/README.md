@@ -7,7 +7,7 @@ liked. Your rating of a title stays hidden from the other person until both of y
 It is for two invited people only. It is not listed anywhere, and search engines are asked not to index it.
 Address: `https://movie-recommender.hintwise.org`.
 
-## What it does now (milestones 1 to 3)
+## What it does now (milestones 1 to 4)
 
 - **Pair up.** A HintWise admin starts the pair and makes an invitation link (valid for 7 days, used once). The
   other person opens it, signs in (Google or an emailed code) and accepts. Either can leave; the starter can remove
@@ -32,7 +32,15 @@ Address: `https://movie-recommender.hintwise.org`.
 - **We watched this together.** On a title you have seen, press it: the other person is asked "Seen it?" about that
   title, and learns nothing else of yours. You are not told their answer.
 
-Later milestones add suggestions for two, and what you can stream tonight (see the plan in the project's records).
+- **New for both** (Lists): once you have both rated 20 films (or 10 series), titles neither of you has seen that
+  both of you would probably like, films and series apart, each with its reasons (a title you liked, or both liked,
+  that TMDB recommends it for or that shares a director, creator or cast member with it; or "Well known"). It is
+  worked out each time by counting and fixed weights over both people's ratings and TMDB's facts, never a trained
+  model. The list is headed "These are guesses" unless "Test my suggestions" passes for both of you: each title you
+  rated is hidden in turn and scored from the rest, and the test passes when it puts titles you liked above ones you
+  did not at least 5 points more often than ordering by popularity does. Each of you sees only your own numbers.
+
+A later milestone adds what you can stream tonight (see the plan in the project's records).
 
 ## What is stored, and where
 
@@ -41,8 +49,10 @@ Later milestones add suggestions for two, and what you can stream tonight (see t
   behind row level security. Every read that crosses two people goes through a database function that shows only
   what the About page says.
 - **Your sign-in** (email address and name): Supabase Auth, shared by HintWise apps.
-- **Facts about films and series** (names, years, posters' paths): a shared cache with no person in it, from
-  [TMDB](https://www.themoviedb.org/). Posters load from TMDB's image server.
+- **Facts about films and series** (names, years, posters' paths; and from milestone 4 running times, directors or
+  creators, the first five cast, TMDB's recommendations and whether a title is among TMDB's 500 most voted): a shared
+  cache with no person in it, from [TMDB](https://www.themoviedb.org/). Posters load from TMDB's image server.
+- **Suggestions and test results**: not stored. New for both is worked out each time it is opened.
 - **"We watched this together" presses**, and for each mark its source (a tap, Netflix or Prime Video), the episode
   count from an import and whether you answered a "Seen it?": in the same database.
 - **An imported file**: only in your browser's memory while the page is open. The names in it go to TMDB's search
@@ -72,11 +82,14 @@ npm run lint && npm run typecheck && npm run coverage && npm run build
 npm run e2e        # Playwright: two people on a stand-in back end; MR_CHROMIUM=<path> for another Chromium build
 ```
 
-- The database tests run every migration (`supabase/migrations/`, in order) in PGlite. The concurrency tests need a
-  real Postgres:
+- The database tests run every migration (`supabase/migrations/`, in order) in PGlite. The concurrency tests and the
+  timing of New for both (AC-60) need a real Postgres:
   `MR_PG_URL=postgres://postgres:race@127.0.0.1:55441/postgres` (CI starts one).
 - The function at `/api/*` (`src/server/`) holds `TMDB_READ_TOKEN`. Tests and builds use made-up TMDB answers only.
-  `/api/search` takes names in a POST body only and logs nothing. The import's parser is `src/core/imports.ts`;
+  `/api/search` takes names in a POST body only and logs nothing. Each TMDB request has a 3-second limit and each call
+  8 seconds, so a slow TMDB answers the function's own 503 and an import stops with "Try again", keeping what it found.
+  The scoring of New for both is in the database only (`0004_new_for_both.sql`); `test/score-ref.ts` writes section
+  5's formula a second time for the tests. The import's parser is `src/core/imports.ts`;
   every test file is invented.
 - The scheduled function `purge` (`src/server/purge*.ts`) runs daily (its schedule is in the built file) and calls
   `purge_stale_titles` as `anon`, the one database function `anon` may run. It answers `{"ok":true}` only, with no

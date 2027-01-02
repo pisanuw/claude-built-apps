@@ -56,6 +56,7 @@ export const T = {
   fileUnreadable: 'This file could not be read. Choose it again.',
   noResults: 'Nothing of that name. Try other words, or Skip.',
   searchFailed: 'The search did not work. Try again.',
+  searchKept: 'The titles found so far are kept: "Try again" goes on from where it stopped.',
   watchedTogether: 'We watched this together',
   fewEpisodes: 'You watched only a few episodes of these',
   seenYes: 'Yes, I have seen it',

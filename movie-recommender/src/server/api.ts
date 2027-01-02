@@ -55,6 +55,8 @@ export interface ApiDeps {
   health: HealthMemo;
   /** The time limit of one call's TMDB requests (R3.2-3); by default `AbortSignal.timeout(API_DEADLINE_MS)`. */
   deadline?: () => AbortSignal;
+  /** The time limit of each TMDB request (R3.2-3); by default `AbortSignal.timeout(TMDB_REQUEST_MS)`. */
+  requestLimit?: () => AbortSignal;
 }
 
 export interface HealthMemo {
@@ -71,18 +73,39 @@ export const HEALTH_MEMO_MS = 10 * 60 * 1000;
  */
 export const API_DEADLINE_MS = 8_000;
 
-/** fetch for TMDB that gives up when the call's deadline passes: the request is aborted and its promise rejects. */
-export function withDeadline(fetchImpl: typeof fetch, signal: AbortSignal): typeof fetch {
+/**
+ * The longest one TMDB request may take (R3.2-3), well inside the call's deadline: a search call of 20 names runs at
+ * most four rounds of 5, and one slow request ends its call at once with 503 `unreachable`, so the page stops at
+ * "Stopped at n of m. Try again" with what it found kept, and goes on from there.
+ */
+export const TMDB_REQUEST_MS = 3_000;
+
+/**
+ * fetch for TMDB that gives up when the call's deadline passes or the request's own limit does: the request is
+ * aborted and its promise rejects as TMDB unreachable.
+ */
+export function withDeadline(fetchImpl: typeof fetch, deadline: AbortSignal, perRequest: () => AbortSignal = () => AbortSignal.timeout(TMDB_REQUEST_MS)): typeof fetch {
   return ((input: RequestInfo | URL, init?: RequestInit) => {
-    if (signal.aborted) return Promise.reject(new TmdbError('unreachable'));
+    if (deadline.aborted) return Promise.reject(new TmdbError('unreachable'));
+    // the two limits as one signal (by hand: AbortSignal.any is missing from some runtimes, jsdom's among them)
+    const own = perRequest();
+    const both = new AbortController();
     let stop = () => undefined as void;
     const stopped = new Promise<never>((_, reject) => {
-      stop = () => reject(new TmdbError('unreachable'));
-      signal.addEventListener('abort', stop, { once: true });
+      stop = () => {
+        both.abort();
+        reject(new TmdbError('unreachable'));
+      };
+      if (own.aborted) stop();
+      deadline.addEventListener('abort', stop, { once: true });
+      own.addEventListener('abort', stop, { once: true });
     });
-    const asked = fetchImpl(input, { ...init, signal });
-    // a fetch that ignores the signal still gives up at the deadline
-    return Promise.race([asked, stopped]).finally(() => signal.removeEventListener('abort', stop));
+    const asked = fetchImpl(input, { ...init, signal: both.signal });
+    // a fetch that ignores the signal still gives up at the limit
+    return Promise.race([asked, stopped]).finally(() => {
+      deadline.removeEventListener('abort', stop);
+      own.removeEventListener('abort', stop);
+    });
   }) as typeof fetch;
 }
 
@@ -216,7 +239,7 @@ async function health(deps: ApiDeps): Promise<TmdbState> {
 export async function handle(req: ApiRequest, given: ApiDeps): Promise<ApiResponse> {
   const route = routeOf(req.path);
   const deadline = given.deadline ? given.deadline() : AbortSignal.timeout(API_DEADLINE_MS);
-  const deps: ApiDeps = { ...given, tmdbFetch: withDeadline(given.tmdbFetch, deadline) };
+  const deps: ApiDeps = { ...given, tmdbFetch: withDeadline(given.tmdbFetch, deadline, given.requestLimit) };
   const method = req.method.toUpperCase();
   if (route === '/health') {
     if (method !== 'GET' && method !== 'HEAD') return json(405, { error: 'method_not_allowed' }, method, { allow: 'GET, HEAD' });
