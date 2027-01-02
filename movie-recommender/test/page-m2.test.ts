@@ -276,7 +276,8 @@ describe('AC-37: Keep to myself', () => {
     await open(A, '#/card');
     await until(() => w.root.querySelector('.rating-card h2')?.textContent === 'Kept Film');
     expect(w.text()).toContain(keepText('Person B').join(' '));
-    expect(keepText('Person B')).toEqual(['Person B can still see your rating if they rate it too.', 'Suggestions for two still leave it out.']);
+    // AC-37's lines as CR-37 words them (spec/SPEC.md): a kept rating still counts in suggestions for two (D-91)
+    expect(keepText('Person B').join(' ')).toBe('Person B can still see your rating if they rate it too. Suggestions for two still leave the title out, and your rating still counts in them.');
     check('keep-card-movie:100150', true);
     await until(async () => (await w.marksOf(A.id)).find((m) => m.tmdb_id === 100150)?.rating === null && (await w.rest.su<{ private: boolean }>(`select private from ${S}.marks where tmdb_id = 100150`))[0].private);
     click(byKey('rate-4'));

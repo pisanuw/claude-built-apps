@@ -6,7 +6,7 @@
  * projects/movie-recommender/HANDOFF.md ("Builder notes", milestones 1 to 4, the personal data claims).
  */
 import { h } from './dom';
-import { APP_NAME } from '../core/words';
+import { APP_NAME, FACTS_DISCLOSURE } from '../core/words';
 
 export const TMDB_NOTICE_1 = 'This product uses the TMDB API but is not endorsed or certified by TMDB.';
 export const TMDB_NOTICE_2 = 'This application uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB.';
@@ -48,10 +48,11 @@ export const LEARN = [
   'Rating a title yourself: if you both then rated it Liked or Loved, the other\'s rating shows in Both liked. The app does not stop someone rating a title only to learn this.',
   'Putting each other\'s titles first, only while you have both switched it on: each of you can learn which titles the other has rated (over time, all they have not kept to themselves), never what they thought. "Keep to myself" takes a title out of it.',
   '"We watched this together", when one of you presses it: the other is asked "Seen it?" about that title, and learns that you say you watched it together. Nothing more: not your rating, not when, not what else you watched. You are not told their answer. If they say yes and rate it, their rating shows to you as any rating does (in Both liked, and, with titles put first, that they rated it).',
-  'New for both: a title listed is one neither of you has marked seen (a title kept to yourself still counts as marked) and that the other person\'s ratings, as well as yours, score above 0. A title you might expect that is missing is one they marked, one their ratings score 0 or less, or one past the 30 shown. Where they rated a director or an actor only once, a suggestion can point to that rating. It never shows their ratings or scores as numbers, or which of their titles led to it, and the order comes from your ratings only. A reason names only a title you rated Liked or Loved ("which you both liked" when they did too, as Both liked shows), or says "Well known".',
+  'New for both: a title listed is one neither of you has marked seen (a title kept to yourself still counts as marked) and that the other person\'s ratings, as well as yours, score above 0. A title you might expect that is missing is one they marked, one their ratings score 0 or less, or one past the 30 shown. Where they rated a director or an actor only once, a suggestion can point to that rating. In the app\'s pages it never shows their ratings or scores as numbers, or which of their titles led to it, and the order comes from your ratings only. A reason names only a title you rated Liked or Loved ("which you both liked" when they did too, as Both liked shows), or says "Well known".',
+  FACTS_DISCLOSURE,
   'Before New for both is shown: whether the other person has rated enough (yes or no), never how many.',
   'The heading of New for both says in one yes or no whether the method passed the test on both people\'s ratings. "Test my suggestions" shows each of you your own numbers only.',
-  'How fresh a title\'s stored facts are can show that the other person (or you, on another device) looked it up or marked it lately; never what they thought. "Keep to myself" does not hide this.',
+  'Whether a title\'s stored facts are fresh or already fetched can show that the other person (or you, on another device) looked the title up, tapped, imported or rated it lately, or liked a title that TMDB recommends it for; never their rating. "Keep to myself" does not hide this.',
   'Nothing shows a count or a date of the other person\'s activity.',
 ];
 

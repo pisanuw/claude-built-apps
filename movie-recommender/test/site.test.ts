@@ -68,6 +68,13 @@ describe('AC-22: the About page', () => {
     expect(text).toContain('whether the other person has rated enough (yes or no), never how many.');
     expect(text).toContain('a title kept to yourself still counts as marked');
     expect(text).toContain('"Test my suggestions" shows each of you your own numbers only.');
+    // CR-34 option (b), word for word (AC-22), and the "never shows" sentence limited to the app's pages
+    expect(text).toContain("Someone who writes made-up title facts into the app's database, outside the app's pages, can learn from New for both what the other thought of a title they pick, such as whether they liked it, without rating it. This is accepted while both people are invited.");
+    expect(text).toContain("In the app's pages it never shows their ratings or scores as numbers, or which of their titles led to it, and the order comes from your ratings only.");
+    expect(text).not.toMatch(/\. It never shows their ratings/);
+    // CR-36: the freshness sentence says what section 5 says, and ends "never their rating"
+    expect(text).toContain("Whether a title's stored facts are fresh or already fetched can show that the other person (or you, on another device) looked the title up, tapped, imported or rated it lately, or liked a title that TMDB recommends it for; never their rating. \"Keep to myself\" does not hide this.");
+    expect(text).not.toContain('looked it up or marked it lately; never what they thought');
     expect(rows).toHaveLength(12);
     // only what milestone 4 has
     for (const later of ['Tonight', 'JustWatch', 'Show me', 'Want to see', 'Not for me']) expect([later, text.includes(later)]).toEqual([later, false]);

@@ -120,19 +120,27 @@ export const episodesLine = (n: number): string => `You watched ${n} episode${n 
 /** AC-32's sentence, with the other's name. */
 export const shareText = (name: string): string => `${name} can learn which titles you have rated, never what you thought, and you can learn theirs.`;
 
-/** AC-37's two lines, with the other's name. */
-export const keepText = (name: string): string[] => [`${name} can still see your rating if they rate it too.`, 'Suggestions for two still leave it out.'];
+/** AC-37's two lines, with the other's name (CR-37: a kept rating still counts in suggestions for two, D-91). */
+export const keepText = (name: string): string[] => [
+  `${name} can still see your rating if they rate it too.`,
+  'Suggestions for two still leave the title out, and your rating still counts in them.',
+];
+
+/** CR-34 option (b), pending the owner's choice: the disclosure on screen 5 (AC-6) and the About page (AC-22). */
+export const FACTS_DISCLOSURE =
+  "Someone who writes made-up title facts into the app's database, outside the app's pages, can learn from New for both what the other thought of a title they pick, such as whether they liked it, without rating it. This is accepted while both people are invited.";
 
 /** AC-31: the key of each rating button, and of Can't remember and Undo. */
 export const KEYS: Record<string, string> = { 4: '4', 3: '3', 2: '2', 1: '1', skip: '0', undo: 'U' };
 
-/** Screen 5's text (AC-6), with S3-3's admin sentence. */
+/** Screen 5's text (AC-6), with S3-3's admin sentence and CR-34's disclosure. */
 export function acceptText(inviter: string): string[] {
   return [
     "Once you accept, you see each other's name, and each other's rating of a title when you have both rated it.",
     "Anyone can learn the other's rating of a title by rating it themselves.",
     "Suggestions for two are worked out from both sets of ratings, so a suggestion says something about the other's taste, though it never shows a rating. They also leave out what either of you has seen, so they, and how fresh a title's details are, can hint at what you have watched.",
-    'In the app, nothing else you watched or thought is shared unless you choose to.',
+    FACTS_DISCLOSURE,
+    "In the app's pages, nothing else you watched or thought is shared unless you choose to.",
     `${inviter} is a HintWise admin, so the app also shows them your email address and when you first and last used it. Being an admin shows them none of your ratings.`,
     `Outside the app, whoever runs HintWise's database can read everything you mark and rate; for this app, take that to be ${inviter}.`,
   ];
