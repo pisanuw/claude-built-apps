@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The page around the picture, under jsdom with a recording canvas: AC-3 to AC-19 as far as the DOM shows them.
 // Pixels, real fonts, real files and the real share and download are checked in Playwright (e2e/).
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { KEY_MAX, browserStorage, type Outcome } from '../src/ai';
 import type { Photo } from '../src/chat';
 import { pngChunks } from '../src/export';
@@ -627,6 +627,161 @@ describe('AC-13 and AC-14: saving and sharing', () => {
     h.main().click();
     expect(h.status()).toBe('');
     expect(h.deps.download).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('the picture, large', () => {
+  // jsdom has the dialog element without its methods: these do what the browser's do, as far as the page sees.
+  const proto = HTMLDialogElement.prototype;
+  const own = { showModal: proto.showModal, close: proto.close };
+  beforeAll(() => {
+    proto.showModal = function (this: HTMLDialogElement) {
+      this.open = true;
+      this.querySelector('button')?.focus();
+    };
+    proto.close = function (this: HTMLDialogElement) {
+      if (!this.open) return;
+      this.open = false;
+      this.dispatchEvent(new Event('close'));
+    };
+  });
+  afterAll(() => void Object.assign(proto, own));
+  // A test may leave it open.
+  afterEach(() => document.documentElement.classList.remove('still'));
+
+  const NAME = 'See the picture large';
+  const dialog = () => h.root.querySelector('dialog')!;
+  /** Its "Close"; the replies have a button of that name too. */
+  const shut = () => dialog().querySelector('button')!;
+  const picture = () => dialog().querySelector('img')!;
+  const locked = () => document.documentElement.classList.contains('still');
+  const phone = { touchFirst: true, canShareFiles: true };
+
+  it('a press on the picture, or its button by keyboard, opens the PNG that would be saved, named by the chat\'s text', async () => {
+    const made: Blob[] = [];
+    h = setup({ createUrl: vi.fn((b: Blob) => (made.push(b), `blob:picture-${made.length}`)) });
+    await h.app.fontsReady;
+    expect(dialog().open).toBe(false);
+    for (const press of [() => h.app.canvas.click(), () => h.button(NAME).click()]) {
+      press();
+      expect(dialog().open).toBe(true);
+      expect(dialog().getAttribute('aria-label')).toBe('The picture, large');
+      expect(picture().getAttribute('src')).toBe(`blob:picture-${made.length}`);
+      expect(picture().alt).toBe(h.app.canvas.getAttribute('aria-label'));
+      expect([picture().getAttribute('width'), picture().getAttribute('height')]).toEqual([String(h.app.canvas.width), String(h.app.canvas.height)]);
+      expect(pngChunks(await bytesOf(made.at(-1)!)).map((c) => c.type)).not.toContain('tEXt');
+      dialog().close();
+    }
+    expect(made).toHaveLength(2);
+    expect(h.deps.track).not.toHaveBeenCalled();
+  });
+
+  it('"Close" and a press outside the picture close it; a press on the picture does not; the focus comes back and the file is let go', () => {
+    const outside = [() => dialog().click(), () => shut().click(), () => shut().parentElement!.click()];
+    for (const close of outside) {
+      h.app.canvas.click();
+      expect(document.activeElement).toBe(shut());
+      expect(locked()).toBe(true);
+      picture().click();
+      expect(dialog().open).toBe(true);
+      close();
+      expect(dialog().open).toBe(false);
+      expect(locked()).toBe(false);
+      expect(document.activeElement).toBe(h.button(NAME));
+      expect(h.deps.revokeUrl).toHaveBeenLastCalledWith('blob:picture');
+      expect(picture().hasAttribute('src')).toBe(false);
+    }
+  });
+
+  it('shows the latest words, and a picture that changes while it is open (a photo decoded late)', async () => {
+    let done: (p: Photo) => void = () => {};
+    let n = 0;
+    h = setup({ decodePhoto: () => new Promise<Photo>((r) => (done = r)), createUrl: vi.fn(() => `blob:picture-${++n}`) });
+    await h.app.fontsReady;
+    h.button('WhatsApp').click();
+    const file = h.field('Photo') as HTMLInputElement;
+    Object.defineProperty(file, 'files', { configurable: true, value: [new File(['x'], 'p.png')] });
+    file.dispatchEvent(new Event('change'));
+    type(h.boxes()[0], 'The very latest words');
+    h.app.canvas.click();
+    expect(picture().alt).toContain('The very latest words');
+    expect(picture().getAttribute('src')).toBe('blob:picture-1');
+    done({ width: 10, height: 10 } as unknown as Photo);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(picture().getAttribute('src')).toBe('blob:picture-2');
+    expect(h.deps.revokeUrl).toHaveBeenCalledWith('blob:picture-1');
+  });
+
+  it('opens only what can be saved: not while the fonts load, nor when the PNG cannot be made, which it says', async () => {
+    let loaded: (ok: boolean) => void = () => {};
+    h = setup({ loadFonts: () => new Promise((r) => (loaded = r)) });
+    expect(h.button(NAME).disabled).toBe(true);
+    h.app.canvas.click();
+    expect(dialog().open).toBe(false);
+    loaded(true);
+    await h.app.fontsReady;
+    dataUrl = () => 'data:,';
+    h.app.canvas.click();
+    expect(dialog().open).toBe(false);
+    expect(locked()).toBe(false);
+    expect(h.status()).toBe(TEXT.pngFailed);
+    dataUrl = () => dataUrlOf(pngBytes([]));
+    h.app.canvas.click();
+    expect(dialog().open).toBe(true);
+    expect(h.status()).toBe('');
+  });
+
+  it('a chat too long for one picture has no large view, and the hint is not shown', () => {
+    const hint = () => [...h.root.querySelectorAll('p')].find((p) => p.textContent == 'Press the picture to see it large.')!;
+    expect(hint().hidden).toBe(false);
+    h.app.state.m = Array.from({ length: 80 }, () => ({ ...h.app.state.m[0], text: 'A long line about the weather. '.repeat(20) }));
+    (h.field('Show the whole chat') as HTMLInputElement).click();
+    expect(h.app.plan!.tooLong).toBe(true);
+    expect(h.button(NAME).disabled).toBe(true);
+    expect(hint().hidden).toBe(true);
+    (h.field('Show the whole chat') as HTMLInputElement).click();
+    expect(h.button(NAME).disabled).toBe(false);
+    expect(hint().hidden).toBe(false);
+  });
+
+  it('leaves the picture to press and hold as it was, with its file', async () => {
+    let n = 0;
+    h = setup({ device: { touchFirst: true, canShareFiles: false }, createUrl: vi.fn(() => `blob:picture-${++n}`) });
+    await h.app.fontsReady;
+    h.main().click();
+    const hold = h.root.querySelector('.hold') as HTMLElement;
+    const src = hold.querySelector('img')!.getAttribute('src');
+    h.app.canvas.click();
+    shut().click();
+    expect(hold.hidden).toBe(false);
+    expect(hold.querySelector('img')!.getAttribute('src')).toBe(src);
+    expect(hold.querySelector('a')!.getAttribute('href')).toBe(src);
+    expect(h.deps.revokeUrl).not.toHaveBeenCalledWith(src);
+  });
+
+  it('looking at it large between two presses changes neither: the second press of a share that hangs, nor a late failure', async () => {
+    let reject: (e: Error) => void = () => {};
+    const share = vi.fn(() => new Promise<void>((_, r) => (reject = r)));
+    h = setup({ device: phone, share });
+    await h.app.fontsReady;
+    const hold = () => h.root.querySelector('.hold') as HTMLElement;
+    h.main().click();
+    h.app.canvas.click();
+    shut().click();
+    clock += SHARE_GRACE_MS;
+    h.main().click();
+    expect(share).toHaveBeenCalledTimes(1);
+    expect(hold().hidden).toBe(false);
+
+    h = setup({ device: phone, share });
+    await h.app.fontsReady;
+    h.main().click();
+    h.app.canvas.click();
+    shut().click();
+    reject(new Error('NotAllowedError'));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(hold().hidden).toBe(false);
   });
 });
 

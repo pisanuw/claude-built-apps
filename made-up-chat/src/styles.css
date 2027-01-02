@@ -121,12 +121,27 @@ label.c { display: flex; gap: 8px; align-items: center; min-height: 44px; }
 .replies-list textarea { width: 100%; resize: vertical; }
 
 .frame canvas { width: 100%; height: auto; display: block; border: 1px solid var(--line); border-radius: 12px; }
+/* The button that shows the picture large lies under the canvas, at its size (D-61): the canvas takes the presses. */
+.frame { position: relative; }
+.frame canvas { position: relative; cursor: pointer; }
+.zoom { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border: 0; border-radius: 12px; background: none; }
+.zoom:disabled + canvas { cursor: auto; }
 .status p { margin: 8px 0 0; }
 .status p[hidden] { display: none; }
 .pv > .row { margin-top: 12px; }
 .hold { margin-bottom: 12px; }
 .hold img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 12px; margin: 8px 0; }
 .note { font-size: 14px; color: var(--muted); }
+/* Beside the main button, so it takes no height from the first screen. */
+.tip { flex: 1 1 0; margin: 0; font-size: 14px; color: var(--muted); }
+
+/* The picture, large: the whole screen, "Close" always in view, the picture at the screen's width or its own. */
+.large { position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: var(--bg); color: var(--text); overflow: auto; overscroll-behavior: contain; }
+.large .bar { position: sticky; top: 0; display: flex; justify-content: flex-end; padding: 8px 16px; background: var(--bg); border-bottom: 1px solid var(--line); }
+.large img { display: block; max-width: 100%; height: auto; margin: 0 auto; outline: 1px solid var(--line); }
+@media screen {
+  html.still { overflow: hidden; }
+}
 .about { max-width: 60ch; color: var(--muted); }
 .noscript { padding: 12px; border: 1px solid var(--line); background: var(--surface); }
 
@@ -137,6 +152,7 @@ label.c { display: flex; gap: 8px; align-items: center; min-height: 44px; }
   /* On a phone the screen-size picture is kept short enough that the main button is in the first screen with it
      (design guide, section 2); the picture itself is the same, only shown smaller on a short screen. The whole chat
      (.whole) keeps the column's width and the page scrolls, as before: capped, it became a strip (R4.1-1, D-59). */
+  .frame:not(.whole) { width: fit-content; margin: 0 auto; }
   .frame:not(.whole) canvas { width: auto; max-width: 100%; max-height: max(320px, calc(100vh - 224px)); max-height: max(320px, calc(100svh - 224px)); margin: 0 auto; }
   .m { grid-template-columns: 104px minmax(0, 1fr); }
   .m .t { grid-column: 2; }
@@ -156,6 +172,8 @@ label.c { display: flex; gap: 8px; align-items: center; min-height: 44px; }
 }
 @media print {
   .ed, .pv > .row, .status, .hold, .pv > .note { display: none !important; }
+  .zoom, .large { display: none !important; }
+  .frame:not(.whole) { width: auto; }
   #app { min-height: 0; }
   .layout { display: block; }
   .pv { max-width: 393px; }

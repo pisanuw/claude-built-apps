@@ -16,7 +16,8 @@ examples.](demo.gif)
 2. Start from one of the three examples, or press "New chat", and type both sides. The picture changes as you type.
 3. Set the little things if you like: the title, the phone's clock, the signal bars, the battery, a name and a photo
    for the messenger look, a time and an emoji reaction under each message.
-4. Press "Share picture" on a phone (the share menu opens, so the picture can go to Photos or straight into a chat), or
+4. Press the picture to see it large, just as it will be saved. "Close" or a press beside it goes back.
+5. Press "Share picture" on a phone (the share menu opens, so the picture can go to Photos or straight into a chat), or
    "Save picture" on a computer (it downloads `made-up-chat.png`).
 
 Stuck for an answer? Type your side, then "Suggest replies": AI writes up to three replies for the other side, in the
@@ -58,9 +59,9 @@ real.
 ## Limitations
 
 - The dark looks were matched to real screens; the light looks, a few icons and some spacing are guesses.
-- On a small phone the picture of one screen is shown smaller, so that the button to save it fits on the first screen;
-  with "Show the whole chat" on and a chat longer than one screen, the picture is shown at the page's width and you
-  scroll to see it all. The saved picture is full size either way.
+- On a small phone the picture of one screen is shown smaller, so that the button to save it fits on the first screen
+  (press it to see it large); with "Show the whole chat" on and a chat longer than one screen, the picture is shown at
+  the page's width and you scroll to see it all. The saved picture is full size either way.
 - The messenger look uses your device's own font, so letters and emoji look a little different on each device.
 - A very long chat shown whole is saved at a lower resolution (786 pixels wide above about 4,700 points), and above
   about 10,700 points it is too long for one picture.
