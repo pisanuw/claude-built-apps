@@ -73,17 +73,22 @@ export interface Backend {
   titles(kind: Media, page: number, decade?: number, language?: string | null): Promise<TitlePage>;
   /** The listing fields of up to 20 titles of a kind, fetched again (AC-36). */
   details(kind: Media, ids: number[]): Promise<TitleItem[]>;
+  /** At most 5 results for each of up to 20 names of a kind, in a POST body (AC-45, AC-51). */
+  search(kind: Media, names: string[]): Promise<TitleItem[][]>;
 }
 
 export function makeBackend(client: AppClient, apiFetch: ApiFetch): Backend {
-  /** A GET to the function with the person's token: 'auth' for 401 and 403, 'tmdb' for anything else that fails. */
-  async function api<T>(path: string): Promise<T> {
+  /** A request to the function with the person's token: 'auth' for 401 and 403, 'tmdb' for anything else that fails.
+   * A body goes as a POST (the search's names never go in the address, AC-45). */
+  async function api<T>(path: string, body?: unknown): Promise<T> {
     const { data } = await client.auth.getSession();
     const token = data.session?.access_token;
     if (!token) throw new BackendError('auth');
     let res: Response;
     try {
-      res = await apiFetch(path, { headers: { authorization: `Bearer ${token}`, accept: 'application/json' } });
+      res = await apiFetch(path, body === undefined
+        ? { headers: { authorization: `Bearer ${token}`, accept: 'application/json' } }
+        : { method: 'POST', headers: { authorization: `Bearer ${token}`, accept: 'application/json', 'content-type': 'application/json' }, body: JSON.stringify(body) });
     } catch {
       throw new BackendError('network');
     }
@@ -125,6 +130,12 @@ export function makeBackend(client: AppClient, apiFetch: ApiFetch): Backend {
       const body = await api<{ items: TitleItem[] }>(`/api/details?kind=${kind}&ids=${ids.join(',')}`);
       if (!Array.isArray(body.items)) throw new BackendError('tmdb');
       return body.items;
+    },
+
+    async search(kind: Media, names: string[]): Promise<TitleItem[][]> {
+      const body = await api<{ results: TitleItem[][] }>('/api/search', { kind, names });
+      if (!Array.isArray(body.results) || body.results.length !== names.length || !body.results.every(Array.isArray)) throw new BackendError('tmdb');
+      return body.results;
     },
   };
 }

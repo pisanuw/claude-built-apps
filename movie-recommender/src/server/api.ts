@@ -10,11 +10,16 @@
  *   fields only. `language` is one of the grid's fixed list (AC-28).
  * - `GET /api/details?kind=movie|tv&ids=1,2,...` (at most 20 ids, AC-36): the same 401, 400 and 403, else the
  *   listing fields of those titles, mapped the same way, for a blanked title shown again.
+ * - `POST /api/search` with the body `{"kind":"movie"|"tv","names":[...]}` (1 to 20 names of 1 to 300 characters,
+ *   AC-51): the same 401, 400 and 403, else `{"results":[[...],...]}`, at most 5 mapped results for each name, in the
+ *   order of the names. Names come in the body only, never in the address, and no name is logged (AC-45): an
+ *   imported name is a viewing history. The body is capped before it is parsed.
  *
  * Nothing here logs, and no answer carries the token or TMDB's reply.
  */
-import { checkToken, DECADES, details, discover, MAX_PAGE, TmdbError, type TmdbState } from './tmdb';
-import { isGridLanguage, MAX_DETAIL_IDS, MAX_INT, type Media } from '../core/title';
+import { checkToken, DECADES, details, discover, MAX_PAGE, search, TmdbError, type TmdbState } from './tmdb';
+import { cleanText } from './tmdb';
+import { isGridLanguage, MAX_DETAIL_IDS, MAX_INT, MAX_NAME, MAX_SEARCH_NAMES, type Media } from '../core/title';
 
 export interface ApiRequest {
   readonly method: string;
@@ -23,6 +28,8 @@ export interface ApiRequest {
   /** The query, when it comes apart from the path (Netlify's event). */
   readonly query?: string;
   readonly headers?: Record<string, string | undefined>;
+  /** The body of a POST, as text. */
+  readonly body?: string;
 }
 
 export interface ApiResponse {
@@ -120,6 +127,35 @@ export function detailParams(query: string): { kind: Media; ids: number[] } | nu
   return { kind, ids };
 }
 
+/** The longest body `/api/search` reads: 20 names of 300 characters, each quote or backslash escaped, fit well inside it. */
+export const MAX_SEARCH_BODY = 16_000;
+
+/** The body of `/api/search`: exactly a kind and 1 to 20 names, each 1 to 300 characters once cleaned; or null. */
+export function searchParams(text: string | undefined): { kind: Media; names: string[] } | null {
+  if (typeof text !== 'string' || text.length > MAX_SEARCH_BODY) return null;
+  let v: unknown;
+  try {
+    v = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const o = v as Record<string, unknown>;
+  const keys = Object.keys(o);
+  if (keys.length !== 2 || !keys.includes('kind') || !keys.includes('names')) return null;
+  if (o.kind !== 'movie' && o.kind !== 'tv') return null;
+  if (!Array.isArray(o.names) || o.names.length < 1 || o.names.length > MAX_SEARCH_NAMES) return null;
+  const names: string[] = [];
+  for (const n of o.names) {
+    if (typeof n !== 'string') return null;
+    const c = cleanText(n);
+    const len = Array.from(c).length;
+    if (len < 1 || len > MAX_NAME) return null;
+    names.push(c);
+  }
+  return { kind: o.kind, names };
+}
+
 /** The bearer token of a request, or null. */
 export function bearerOf(headers: Record<string, string | undefined> | undefined): string | null {
   let value: string | undefined;
@@ -164,6 +200,24 @@ export async function handle(req: ApiRequest, deps: ApiDeps): Promise<ApiRespons
         : { items: await details(byId!.kind, byId!.ids, deps.token(), deps.tmdbFetch) };
       // The browser may keep the answer a day at most, and no shared cache at all (SPEC.md section 6, TMDB's terms).
       return json(200, body, 'GET', { 'cache-control': 'private, max-age=86400' });
+    } catch (e) {
+      if (e instanceof TmdbError) return json(503, { error: 'tmdb', tmdb: e.state });
+      return json(503, { error: 'tmdb', tmdb: 'unreachable' });
+    }
+  }
+  if (route === '/search') {
+    if (method !== 'POST') return json(405, { error: 'method_not_allowed' }, method, { allow: 'POST' });
+    const token = bearerOf(req.headers);
+    if (!token) return json(401, { error: 'sign_in' });
+    const asked = searchParams(req.body);
+    if (!asked) return json(400, { error: 'bad_request' });
+    const who = await deps.membership(token);
+    if (who === 'unauthorized') return json(401, { error: 'sign_in' });
+    if (who === 'not_member') return json(403, { error: 'not_member' });
+    if (who === 'unavailable') return json(503, { error: 'unavailable' });
+    try {
+      const results = await Promise.all(asked.names.map((n) => search(asked.kind, n, deps.token(), deps.tmdbFetch)));
+      return json(200, { results }, 'POST');
     } catch (e) {
       if (e instanceof TmdbError) return json(503, { error: 'tmdb', tmdb: e.state });
       return json(503, { error: 'tmdb', tmdb: 'unreachable' });
