@@ -28,6 +28,7 @@ import { defaultSchedule, lastTurnShown, playRun, type RunPlayer, type Schedule 
 import { aboutScreen } from './about';
 import { whyScreen } from './why';
 import { defaultJudge, type Judge, type Judged, type Judging } from './judge';
+import { jarPicture, jarWords, sizeFor } from './jar';
 import { makeForm } from './make';
 import { decodeProgram, encodeProgram } from '../core/challenge';
 import { EXAMPLE } from '../core/make';
@@ -710,7 +711,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     return el(
       'div',
       { class: 'card' },
-      el('ol', { class: 'program' }, ...programSentences(p.program).map((s) => el('li', {}, s))),
+      el('ol', { class: 'program' }, ...programSentences(p.program).map((s) => el('li', {}, ...jarWords(s)))),
       el('p', { class: 'note' }, CARD_NOTE),
       el(
         'details',
@@ -727,11 +728,22 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     return el('b', { class: 'jar-value' }, el('span', { 'aria-hidden': 'true' }, w.text), el('span', { class: 'visually-hidden' }, w.label));
   }
 
-  function jars(pos: Position, label = 'The jars at the start'): HTMLElement {
+  /** The table the game is played on: the jars, then the stake and the bet, or the run. */
+  const table = (...inside: HTMLElement[]): HTMLElement => el('div', { class: 'table' }, ...inside);
+
+  /** After the bet: the card with the jars under it, as the run left them, and the result beside both. */
+  const settled = (p: { program: Program }, onTable: HTMLElement[], result: HTMLElement): HTMLElement[] => [el('div', { class: 'settled' }, programCard(p), table(...onTable)), result];
+
+  /** The five places of today's set as counters: played, this one, still to come. The heading says it in words. */
+  const places = (at: number): HTMLElement =>
+    el('span', { class: 'places', 'aria-hidden': 'true' }, ...Array.from({ length: SET_SIZE }, (_, k) => el('span', { class: k < at ? 'place is-played' : k === at ? 'place is-now' : 'place' })));
+
+  function jars(program: Program, pos: Position, label = 'The jars at the start'): HTMLElement {
+    const size = sizeFor(program.start);
     return el(
       'ul',
       { class: 'jars', 'aria-label': label },
-      ...pos.map((v, i) => el('li', { class: `jar jar-${JARS[i]}` }, el('span', { class: 'swatch', 'aria-hidden': 'true' }), `${JARS[i]} `, jarValue(v))),
+      ...pos.map((v, i) => el('li', { class: `jar jar-${JARS[i]}` }, jarPicture(v, size), el('span', { class: 'jar-label' }, `${JARS[i]} `, jarValue(v)))),
     );
   }
 
@@ -745,7 +757,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
       'div',
       { class: 'first-turn', role: 'status', tabindex: '-1' },
       el('p', {}, firstTurnWords(s.line, p.program.lines.length), ' ', el('span', { class: 'first-line' }, words)),
-      jars(s.next, 'The jars after turn 1'),
+      jars(p.program, s.next, 'The jars after turn 1'),
     );
   }
 
@@ -864,15 +876,19 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
         'div',
         { class: 'status' },
         el('h2', { id: 'program-heading', tabindex: '-1' }, `Program ${placeWords(i + 1, SET_SIZE)}`),
+        places(i),
         el('p', { class: 'chips' }, `${MSG.chips}: `, el('strong', { class: 'balance' }, String(showsResult ? r.afterEach[i] : balance))),
       ),
     );
     if (noticeOn === i && bet) section.append(el('p', { class: 'notice', role: 'status' }, MSG.otherTab));
     if (!bet && r.loaned[i]) section.append(el('p', { class: 'loan', role: 'status' }, MSG.loan));
-    section.append(programCard(p), ...jarsBeside(p, todayKey(i), Boolean(showsResult), phase === 'run'));
-    if (!bet) section.append(...stakeAndSides(i, balance));
-    else if (!showsResult) section.append(!bet.open ? runPanel(bet) : phase === 'bonus' ? bonusStep(bet) : otherOpenStep(bet));
-    else section.append(resultBlock(i, i < SET_SIZE - 1));
+    const onTable = jarsBeside(p, todayKey(i), Boolean(showsResult), phase === 'run');
+    if (showsResult) section.append(...settled(p, onTable, resultBlock(i, i < SET_SIZE - 1)));
+    else {
+      if (!bet) onTable.push(...stakeAndSides(i, balance));
+      else onTable.push(!bet.open ? runPanel(bet) : phase === 'bonus' ? bonusStep(bet) : otherOpenStep(bet));
+      section.append(programCard(p), table(...onTable));
+    }
     return section;
   }
 
@@ -882,15 +898,14 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
    */
   function jarsBeside(p: Puzzle, key: string, showsResult: boolean, running: boolean): HTMLElement[] {
     const after = showsResult ? ranTo.get(key) : undefined;
-    if (!after) return [jars(startOf(p.program), running ? 'The jars' : 'The jars at the start')];
+    if (!after) return [jars(p.program, startOf(p.program), running ? 'The jars' : 'The jars at the start')];
     const kind = verdictOf(p).kind;
-    return kind === 'grows' || kind === 'trapped' ? [jars(after.pos, 'The jars after the run'), el('p', { class: 'run-end' }, cutShortWords(after.turn))] : [jars(after.pos, 'The jars after the run')];
+    return kind === 'grows' || kind === 'trapped' ? [jars(p.program, after.pos, 'The jars after the run'), el('p', { class: 'run-end' }, cutShortWords(after.turn))] : [jars(p.program, after.pos, 'The jars after the run')];
   }
 
   function dayCard(): HTMLElement {
     const r = replay(record.bets);
     const right = record.bets.filter((b) => b.correct).length;
-    const marks = record.bets.map((b) => (b.correct ? '\u25A0' : '\u25A1')).join('');
     return el(
       'section',
       { class: 'day-card', 'aria-labelledby': 'day-heading' },
@@ -898,7 +913,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
       el('p', { class: 'day-chips' }, `${MSG.chips}: `, el('strong', {}, String(r.after))),
       el('p', { class: 'day-number' }, setWords(record.day)),
       el('p', { class: 'day-right' }, rightWords(right, SET_SIZE)),
-      el('p', { class: 'marks', role: 'img', 'aria-label': record.bets.map((b) => (b.correct ? 'right' : 'wrong')).join(', ') }, marks),
+      el('p', { class: 'marks', role: 'img', 'aria-label': record.bets.map((b) => (b.correct ? 'right' : 'wrong')).join(', ') }, ...record.bets.map((b) => el('span', { class: b.correct ? 'mark is-right' : 'mark' }, b.correct ? '\u25A0' : '\u25A1'))),
       shareBlock(r.after),
       el('p', { class: 'day-more' }, el('a', { href: '#/more', class: 'button-link' }, MSG.more), ' ', el('a', { href: '#/nobody', class: 'button-link' }, MSG.nobody)),
       el(
@@ -1089,9 +1104,9 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
   function oneProgram(p: Puzzle, inMore: boolean): HTMLElement[] {
     const bet = betOn(p.id);
     const running = moreRunning === p.id;
-    const out: HTMLElement[] = [programCard(p), ...jarsBeside(p, moreKey(p.id), Boolean(bet) && !running, running)];
-    if (running && bet) out.push(moreRunPanel(bet.side));
-    else if (bet) out.push(moreResult(p, bet, inMore));
+    const out: HTMLElement[] = [...jarsBeside(p, moreKey(p.id), Boolean(bet) && !running, running)];
+    if (bet && !running) return settled(p, out, moreResult(p, bet, inMore));
+    if (bet) out.push(moreRunPanel(bet.side));
     // A stored sign-in still being read: no bet yet, or it would be the guest's (R5.1-4).
     else if (holding) out.push(el('p', { class: 'checking-record', role: 'status' }, MSG.checkingRecord), firstTurnBlock(p, moreKey(p.id)));
     else
@@ -1104,7 +1119,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
         ),
         firstTurnBlock(p, moreKey(p.id)),
       );
-    return out;
+    return [programCard(p), table(...out)];
   }
 
   function moreRunPanel(side: Side): HTMLElement {
@@ -1172,7 +1187,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
       (turn, pos, line) => {
         main.querySelector('.run-turn')!.textContent = runTurnWords(turn);
         main.querySelector('.run-line')!.textContent = ranWords(line, p.program.lines.length);
-        main.querySelector('.jars')!.replaceWith(jars(pos, 'The jars'));
+        main.querySelector('.jars')!.replaceWith(jars(p.program, pos, 'The jars'));
         lastFrame = { turn, pos };
       },
       () => {
@@ -1387,7 +1402,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
       (turn, pos, line) => {
         main.querySelector('.run-turn')!.textContent = runTurnWords(turn);
         main.querySelector('.run-line')!.textContent = ranWords(line, p.lines.length);
-        main.querySelector('.jars')!.replaceWith(jars(pos, 'The jars'));
+        main.querySelector('.jars')!.replaceWith(jars(p, pos, 'The jars'));
         lastFrame = { turn, pos };
       },
       () => {
@@ -1415,18 +1430,35 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
     const v = proven(ch.judged);
     const section = el('section', { class: 'play challenge-play', 'aria-labelledby': 'program-heading' }, el('div', { class: 'status' }, el('h2', { id: 'program-heading', tabindex: '-1' }, MSG.friendBets)));
     const frame = !ch.running && v ? ranTo.get('c') : undefined;
-    section.append(programCard({ program: p }));
-    if (frame) {
-      section.append(jars(frame.pos, 'The jars after the run'));
-      if (v!.kind === 'grows' || v!.kind === 'trapped') section.append(el('p', { class: 'run-end' }, cutShortWords(frame.turn)));
-    } else section.append(jars(startOf(p), ch.running ? 'The jars' : 'The jars at the start'));
+    const shown: HTMLElement[] = [frame ? jars(p, frame.pos, 'The jars after the run') : jars(p, startOf(p), ch.running ? 'The jars' : 'The jars at the start')];
+    if (frame && (v!.kind === 'grows' || v!.kind === 'trapped')) shown.push(el('p', { class: 'run-end' }, cutShortWords(frame.turn)));
+    if (v && ch.side && !ch.running) {
+      const right = ch.side === 'stops' ? v.kind === 'stops' : neverStops(v);
+      section.append(
+        ...settled(
+          { program: p },
+          shown,
+          el(
+            'section',
+            { class: `result ${right ? 'is-right' : 'is-wrong'}`, 'aria-labelledby': 'result-c' },
+            el('h3', { id: 'result-c', class: 'result-heading', tabindex: '-1' }, right ? MSG.right : MSG.wrong),
+            el('div', { class: 'proof' }, ...proofSentences(p, v).map((t) => el('p', {}, t))),
+            ...checkBlock({ program: p }, v, 'c', 'check-c'),
+            el('p', { class: 'day-more' }, el('a', { href: '#/make', class: 'button-link' }, MSG.makeOwn)),
+          ),
+        ),
+      );
+      return section;
+    }
+    const onTable = table(...shown);
+    section.append(programCard({ program: p }), onTable);
     if (ch.judged && !v) {
-      section.append(el('p', { class: 'mk-problem', role: 'alert', tabindex: '-1', id: 'result-c' }, MSG.cannotProve), el('a', { href: '#/make', class: 'button-link' }, MSG.makeOwn));
+      onTable.append(el('p', { class: 'mk-problem', role: 'alert', tabindex: '-1', id: 'result-c' }, MSG.cannotProve), el('a', { href: '#/make', class: 'button-link' }, MSG.makeOwn));
       return section;
     }
     if (!ch.side) {
-      if (!ch.judged) section.append(el('p', { class: 'checking', role: 'status' }, MSG.checking));
-      section.append(
+      if (!ch.judged) onTable.append(el('p', { class: 'checking', role: 'status' }, MSG.checking));
+      onTable.append(
         el(
           'div',
           { class: 'sides' },
@@ -1437,27 +1469,13 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
       );
       return section;
     }
-    if (!v || ch.running) {
-      const run = moreRunPanel(ch.side);
-      if (!v) {
-        run.querySelector('.run-turn')!.replaceWith(el('p', { class: 'checking', role: 'status' }, MSG.checking));
-        run.querySelector('.run-line')?.remove();
-        run.querySelector('.skip')?.remove();
-      }
-      section.append(run);
-      return section;
+    const run = moreRunPanel(ch.side);
+    if (!v) {
+      run.querySelector('.run-turn')!.replaceWith(el('p', { class: 'checking', role: 'status' }, MSG.checking));
+      run.querySelector('.run-line')?.remove();
+      run.querySelector('.skip')?.remove();
     }
-    const right = ch.side === 'stops' ? v.kind === 'stops' : neverStops(v);
-    section.append(
-      el(
-        'section',
-        { class: `result ${right ? 'is-right' : 'is-wrong'}`, 'aria-labelledby': 'result-c' },
-        el('h3', { id: 'result-c', class: 'result-heading', tabindex: '-1' }, right ? MSG.right : MSG.wrong),
-        el('div', { class: 'proof' }, ...proofSentences(p, v).map((t) => el('p', {}, t))),
-        ...checkBlock({ program: p }, v, 'c', 'check-c'),
-        el('p', { class: 'day-more' }, el('a', { href: '#/make', class: 'button-link' }, MSG.makeOwn)),
-      ),
-    );
+    onTable.append(run);
     return section;
   }
 
@@ -1493,9 +1511,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
       'section',
       { class: 'play review', 'aria-labelledby': 'program-heading' },
       el('div', { class: 'status' }, el('h2', { id: 'program-heading', tabindex: '-1' }, `Program ${placeWords(i + 1, SET_SIZE)}`)),
-      programCard(p),
-      jars(startOf(p.program)),
-      resultBlock(i, false),
+      ...settled(p, [jars(p.program, startOf(p.program))], resultBlock(i, false)),
       el('button', { type: 'button', class: 'back', onclick: () => reopen(null) }, MSG.backToDay),
     );
   }
@@ -1651,7 +1667,7 @@ export function mountApp(root: HTMLElement, opts: AppOptions = {}): App {
       (turn, pos, line) => {
         main.querySelector('.run-turn')!.textContent = runTurnWords(turn);
         main.querySelector('.run-line')!.textContent = ranWords(line, p.lines.length);
-        main.querySelector('.jars')!.replaceWith(jars(pos, 'The jars'));
+        main.querySelector('.jars')!.replaceWith(jars(p, pos, 'The jars'));
         lastFrame = { turn, pos };
       },
       () => {

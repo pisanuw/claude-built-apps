@@ -29,7 +29,7 @@ export function detectRepeatedCalls(entries: Entry[]): Finding[] {
     if (distinctPaths.size < MIN_CALLS) continue;
 
     const totalMs = sumBy(g, (e) => e.time);
-    const slowest = Math.max(...g.map((e) => e.time));
+    const slowest = g.reduce((most, e) => Math.max(most, e.time), 0);
     findings.push({
       detector: 'repeated-calls',
       severity: g.length >= 6 ? 'high' : 'medium',

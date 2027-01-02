@@ -21,9 +21,13 @@ export function whyScreen(): HTMLElement {
     el('div', { class: 'card' }, el('p', { class: 'why-program-label' }, `${WHY.programLabel}:`), el('ol', { class: 'program' }, ...WHY.program.map((s) => el('li', {}, s)))),
     el(
       'div',
-      { class: 'sides' },
-      el('button', { type: 'button', class: 'side', onclick: () => answer('stop') }, WHY.stop),
-      el('button', { type: 'button', class: 'side', onclick: () => answer('never') }, WHY.never),
+      { class: 'table' },
+      el(
+        'div',
+        { class: 'sides' },
+        el('button', { type: 'button', class: 'side', onclick: () => answer('stop') }, WHY.stop),
+        el('button', { type: 'button', class: 'side', onclick: () => answer('never') }, WHY.never),
+      ),
     ),
     outcome,
     lesson,

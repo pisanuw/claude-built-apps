@@ -1,0 +1,11 @@
+Font served by Will It Stop? (https://will-it-stop.hintwise.org)
+
+charis-sil-latin-400-normal.woff2, charis-sil-latin-700-normal.woff2
+
+Charis SIL, weights 400 and 700, upright, Latin part. Copyright (c) 1997-2022
+SIL International (http://www.sil.org/), with Reserved Font Names "Charis" and
+"SIL". Licensed under the SIL Open Font License, Version 1.1; the full text is
+beside this file: OFL-CharisSIL.txt.
+
+The files are copied unchanged from the npm package @fontsource/charis-sil,
+version 6.0.2.

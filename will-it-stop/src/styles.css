@@ -5,21 +5,30 @@
 
 :root {
   color-scheme: light;
-  --bg: #f6f6f9;
+  --bg: #f2f3ef;
   --surface: #ffffff;
-  --text: #1c1c2b;
-  --muted: #4b4b60;
-  --border: #d6d6e2;
-  --field-border: #6c6c82;
-  --accent: #3730a3;
+  --text: #18201c;
+  --muted: #4b5751;
+  --border: #d3d9d4;
+  --field-border: #66726c;
+  --accent: #0f5a43;
   --on-accent: #ffffff;
-  --accent-soft: #e9e8fb;
-  --focus: #3730a3;
+  --accent-soft: #e0ebe5;
+  --focus: #0f5a43;
   --right: #166534;
-  --wrong: #b91c1c;
-  --jar-red: #c2410c;
+  --wrong: #b3261e;
+  --jar-red: #b8301c;
   --jar-blue: #1d4ed8;
-  --jar-gold: #a16207;
+  --jar-gold: #8a5a00;
+  /* The table: a quiet tray under the jars, what is written on it, the edge of a control, the glass, the counters. */
+  --table: #e1e7e1;
+  --table-ink: #18201c;
+  --table-muted: #46524c;
+  --table-line: #5f6e66;
+  --glass: #fbfcfa;
+  --counter-red: #c93f29;
+  --counter-blue: #2f62dc;
+  --counter-gold: #a87205;
   /* Google's sign-in button, light theme (BUILD_ROUTINE.md), and which G it shows. */
   --signin-fill: #ffffff;
   --signin-stroke: #747775;
@@ -31,21 +40,29 @@
 @media screen {
   :root[data-theme="dark"] {
     color-scheme: dark;
-    --bg: #11131c;
-    --surface: #191c29;
-    --text: #e9e9f1;
-    --muted: #aaacc0;
-    --border: #34374b;
-    --field-border: #8b8da4;
-    --accent: #a5b4fc;
-    --on-accent: #11131c;
-    --accent-soft: #272b46;
-    --focus: #a5b4fc;
+    --bg: #121513;
+    --surface: #1d211f;
+    --text: #ebeeeb;
+    --muted: #a9b3ad;
+    --border: #363d39;
+    --field-border: #85918a;
+    --accent: #7fd0b0;
+    --on-accent: #0e1f18;
+    --accent-soft: #21352d;
+    --focus: #7fd0b0;
     --right: #4ade80;
     --wrong: #fca5a5;
-    --jar-red: #fb923c;
+    --jar-red: #ff9180;
     --jar-blue: #93c5fd;
     --jar-gold: #fcd34d;
+    --table: #262d29;
+    --table-ink: #ebeeeb;
+    --table-muted: #b4beb8;
+    --table-line: #8b9991;
+    --glass: #151917;
+    --counter-red: #ff7f6b;
+    --counter-blue: #8cbcff;
+    --counter-gold: #ffd35c;
     --signin-fill: #131314;
     --signin-stroke: #8e918f;
     --signin-text: #e3e3e3;
@@ -57,21 +74,29 @@
 @media screen and (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --bg: #11131c;
-    --surface: #191c29;
-    --text: #e9e9f1;
-    --muted: #aaacc0;
-    --border: #34374b;
-    --field-border: #8b8da4;
-    --accent: #a5b4fc;
-    --on-accent: #11131c;
-    --accent-soft: #272b46;
-    --focus: #a5b4fc;
+    --bg: #121513;
+    --surface: #1d211f;
+    --text: #ebeeeb;
+    --muted: #a9b3ad;
+    --border: #363d39;
+    --field-border: #85918a;
+    --accent: #7fd0b0;
+    --on-accent: #0e1f18;
+    --accent-soft: #21352d;
+    --focus: #7fd0b0;
     --right: #4ade80;
     --wrong: #fca5a5;
-    --jar-red: #fb923c;
+    --jar-red: #ff9180;
     --jar-blue: #93c5fd;
     --jar-gold: #fcd34d;
+    --table: #262d29;
+    --table-ink: #ebeeeb;
+    --table-muted: #b4beb8;
+    --table-line: #8b9991;
+    --glass: #151917;
+    --counter-red: #ff7f6b;
+    --counter-blue: #8cbcff;
+    --counter-gold: #ffd35c;
     --signin-fill: #131314;
     --signin-stroke: #8e918f;
     --signin-text: #e3e3e3;
@@ -80,58 +105,128 @@
   }
 }
 
+/* The book face, served with the page so that the lettering and the line breaks are the same on every device: Charis SIL,
+   two weights, Latin part, unchanged from @fontsource/charis-sil 6.0.2 (public/fonts/FONTS.txt, with its licence).
+   index.html asks for the regular one early; the faces after them show until they arrive. */
+@font-face {
+  font-family: 'Charis SIL';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('/fonts/charis-sil-latin-400-normal.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Charis SIL';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('/fonts/charis-sil-latin-700-normal.woff2') format('woff2');
+}
+
+/* What shows until the files arrive: the serif a device has (Windows, Apple, Android, Linux), its letters scaled to
+   Charis SIL's average width over the words of the first screen and its line to Charis SIL's, so that the change moves little.
+   Each is used only where the device has that font. Charter, on Apple's devices, is as wide as it is. */
+@font-face {
+  font-family: 'Charis like Cambria';
+  font-weight: 400;
+  src: local('Cambria');
+  size-adjust: 108.5%;
+  ascent-override: 110.3%;
+  descent-override: 40.5%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: 'Charis like Cambria';
+  font-weight: 700;
+  src: local('Cambria Bold'), local('Cambria-Bold');
+  size-adjust: 107.4%;
+  ascent-override: 111.4%;
+  descent-override: 40.9%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: 'Charis like Georgia';
+  font-weight: 400;
+  src: local('Georgia');
+  size-adjust: 100.8%;
+  ascent-override: 118.7%;
+  descent-override: 43.6%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: 'Charis like Georgia';
+  font-weight: 700;
+  src: local('Georgia Bold'), local('Georgia-Bold');
+  size-adjust: 93.7%;
+  ascent-override: 127.7%;
+  descent-override: 46.9%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: 'Charis like Noto Serif';
+  font-weight: 400;
+  src: local('Noto Serif'), local('NotoSerif'), local('Noto Serif Regular'), local('NotoSerif-Regular');
+  size-adjust: 93.3%;
+  ascent-override: 128.2%;
+  descent-override: 47.1%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: 'Charis like Noto Serif';
+  font-weight: 700;
+  src: local('Noto Serif Bold'), local('NotoSerif-Bold');
+  size-adjust: 94.7%;
+  ascent-override: 126.3%;
+  descent-override: 46.4%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: 'Charis like Times';
+  font-weight: 400;
+  src: local('Times New Roman'), local('Liberation Serif');
+  size-adjust: 109.7%;
+  ascent-override: 109.1%;
+  descent-override: 40.1%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: 'Charis like Times';
+  font-weight: 700;
+  src: local('Times New Roman Bold'), local('Liberation Serif Bold');
+  size-adjust: 111.3%;
+  ascent-override: 107.5%;
+  descent-override: 39.5%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: 'Charis like DejaVu Serif';
+  font-weight: 400;
+  src: local('DejaVu Serif');
+  size-adjust: 87.3%;
+  ascent-override: 137.0%;
+  descent-override: 50.3%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: 'Charis like DejaVu Serif';
+  font-weight: 700;
+  src: local('DejaVu Serif Bold');
+  size-adjust: 84.5%;
+  ascent-override: 141.6%;
+  descent-override: 52.0%;
+  line-gap-override: 0%;
+}
+
 body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font: 16px/1.45 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  font: 16px/1.45 'Charis SIL', Charter, 'Charis like Cambria', 'Charis like Georgia', 'Charis like Noto Serif', 'Charis like Times', 'Charis like DejaVu Serif', serif;
 }
 
-.menu {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 0.5rem;
-  font-size: 0.875rem;
-}
-
-.menu a {
-  color: var(--accent);
-  font-weight: 600;
-  text-decoration: none;
-  padding: 0.5rem 0.125rem;
-}
-
-.menu a[aria-current='page'] {
-  text-decoration: underline;
-  text-underline-offset: 0.2em;
-}
-
-/* The title, the theme switch and sign-in share the first row (sign-in at the right, AC-39), and the menu takes the
-   rows below it: one row on a wide screen; at 360 to 375 px, two with a font as narrow as Arial or Inter and three
-   with a wider one such as DejaVu Sans (acceptance/m3.md, observation 1; DECISIONS D-47, D-68, D-79). */
-.top-bar hw-theme-toggle,
-.top-bar #signin {
-  order: 2;
-}
-.top-bar .menu {
-  order: 3;
-  flex-basis: 100%;
-}
-@media (max-width: 40rem) {
-  .menu {
-    gap: 0 0.3125rem;
-    font-size: 0.8125rem;
-  }
-  .menu a {
-    padding: 0.375rem 0.125rem;
-  }
-}
-
-main {
-  max-width: 44rem;
-  margin: 0 auto;
-  padding: 0 1rem 2rem;
-  box-sizing: border-box;
+b,
+strong {
+  font-weight: 700;
 }
 
 :focus-visible {
@@ -139,285 +234,10 @@ main {
   outline-offset: 2px;
 }
 
-.intro {
-  margin: 0 0 0.5rem;
-  color: var(--muted);
-}
-
-.status {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 0 1rem;
-}
-
-.status h2,
-.day-card h2 {
-  margin: 0;
-  font-size: 1.125rem;
-}
-
-.chips {
-  margin: 0;
-}
-
-.loan {
-  margin: 0.25rem 0;
-  font-weight: 600;
-}
-
-.card {
-  margin: 0.5rem 0;
-  padding: 0.625rem 0.875rem;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-}
-
-.program {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  font-size: 1.0625rem;
-}
-
-.program li {
-  margin: 0.125rem 0;
-}
-
-.note {
-  margin: 0.375rem 0 0;
-  color: var(--muted);
-  font-size: 0.9375rem;
-}
-
-.words summary {
-  margin-top: 0.25rem;
+main a,
+.guest-offer a {
   color: var(--accent);
-  cursor: pointer;
-  font-size: 0.9375rem;
-}
-
-.words dl {
-  margin: 0.25rem 0 0;
-  font-size: 0.9375rem;
-}
-
-.words dt {
-  font-weight: 600;
-}
-
-.words dd {
-  margin: 0 0 0.25rem 1rem;
-}
-
-.jars {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.25rem 1rem;
-  list-style: none;
-  margin: 0 0 0.5rem;
-  padding: 0;
-}
-
-.jar {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.375rem;
-}
-
-.jar b {
-  font-variant-numeric: tabular-nums;
-}
-
-.swatch {
-  display: inline-block;
-  width: 0.875rem;
-  height: 1rem;
-  border-radius: 0 0 4px 4px;
-  border: 2px solid var(--text);
-  border-top-width: 0;
-}
-
-.jar-red .swatch {
-  background: var(--jar-red);
-}
-
-.jar-blue .swatch {
-  background: var(--jar-blue);
-}
-
-.jar-gold .swatch {
-  background: var(--jar-gold);
-}
-
-.stake {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.25rem 0.75rem;
-  margin: 0 0 0.5rem;
-  padding: 0;
-  border: 0;
-}
-
-.stake legend {
-  float: left;
-  margin-right: 0.5rem;
-  font-weight: 600;
-}
-
-.stake-option {
-  display: inline-flex;
-  align-items: center;
-  min-height: 44px;
-  padding: 0 0.25rem;
-}
-
-.stake-option input {
-  width: 1.25rem;
-  height: 1.25rem;
-  margin: 0 0.25rem 0 0;
-  accent-color: var(--accent);
-}
-
-.stake-option:has(input:disabled) {
-  color: var(--muted);
-  text-decoration: line-through;
-}
-
-.sides {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 0.5rem;
-}
-
-main button {
-  min-height: 44px;
-  padding: 0.5rem 1rem;
-  border-radius: 8px;
-  font: inherit;
-  font-weight: 600;
-  cursor: pointer;
-  border: 2px solid var(--accent);
-  background: var(--surface);
-  color: var(--accent);
-}
-
-main button.side {
-  background: var(--accent);
-  color: var(--on-accent);
-  font-size: 1.0625rem;
-}
-
-.result {
-  margin-top: 0.5rem;
-  padding: 0.625rem 0.875rem;
-  border-left: 4px solid var(--right);
-  background: var(--surface);
-  border-radius: 0 10px 10px 0;
-}
-
-.result.is-wrong {
-  border-left-color: var(--wrong);
-}
-
-.result h3 {
-  margin: 0;
-  font-size: 1.25rem;
-}
-
-.is-right h3 {
-  color: var(--right);
-}
-
-.is-wrong h3 {
-  color: var(--wrong);
-}
-
-.result p {
-  margin: 0.375rem 0;
-}
-
-.chips-won {
-  font-weight: 600;
-}
-
-.result .next {
-  margin-top: 0.25rem;
-}
-
-.day-card {
-  margin-top: 1rem;
-  padding: 0.75rem 0.875rem;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-}
-
-.day-card p {
-  margin: 0.25rem 0;
-}
-
-.marks {
-  font-size: 1.75rem;
-  letter-spacing: 0.25rem;
-  line-height: 1.2;
-}
-
-.day-lines {
-  margin: 0.5rem 0 0;
-  padding: 0;
-  list-style: none;
-}
-
-.day-lines li {
-  margin: 0.25rem 0;
-}
-
-main button.reopen {
-  width: 100%;
-  text-align: left;
-  font-weight: 500;
-  border-width: 1px;
-}
-
-.review .back {
-  margin-top: 0.75rem;
-}
-
-/* Milestone 2: share, the countdown and the new set (AC-25, AC-26). */
-.share {
-  margin: 0.5rem 0;
-}
-
-.share-status:empty {
-  display: none;
-}
-
-.share-text {
-  margin: 0.25rem 0 0;
-  padding: 0.5rem;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  font: inherit;
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-}
-
-.countdown {
-  color: var(--muted);
-}
-
-main button.new-day {
-  margin-top: 0.5rem;
-}
-
-.error {
-  color: var(--wrong);
-  font-weight: 600;
+  text-underline-offset: 0.15em;
 }
 
 .visually-hidden {
@@ -432,36 +252,785 @@ main button.new-day {
   border: 0;
 }
 
-main button.first-turn-button {
-  margin-top: 0.5rem;
-  border-width: 1px;
-  font-weight: 500;
+.error {
+  color: var(--wrong);
+  font-weight: 700;
 }
 
-.first-turn {
-  margin-top: 0.5rem;
+/* ---- The header ---- */
+
+/* The title, the theme switch and sign-in share the first row (sign-in at the right, AC-39), and the menu takes the
+   rows below it: one row on a wide screen; on a phone two, and three with a font as wide as DejaVu Sans
+   (acceptance/m3.md, observation 1; DECISIONS D-47, D-68, D-79). */
+.top-bar hw-theme-toggle,
+.top-bar #signin {
+  order: 2;
+}
+.top-bar #signin {
+  margin-left: 0;
+}
+.top-bar #signin:empty {
+  display: none;
+}
+.top-bar .menu {
+  order: 3;
+  flex-basis: 100%;
+}
+
+.menu {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1.125rem;
+  font-size: 0.9375rem;
+}
+
+.menu a {
+  color: var(--muted);
+  text-decoration: none;
+  padding: 0.5rem 0;
+}
+
+.menu a:hover {
+  color: var(--text);
+}
+
+.menu a[aria-current='page'] {
+  color: var(--text);
+  text-decoration: underline 2px var(--accent);
+  text-underline-offset: 0.4em;
+}
+
+@media (max-width: 40rem) {
+  .menu {
+    gap: 0 0.625rem;
+    font-size: 0.8125rem;
+  }
+  .menu a {
+    padding: 0.375rem 0;
+  }
+}
+
+/* A rule closes the head of the page, as in a printed booklet; the open page's line lies on it. */
+@media (min-width: 48rem) {
+  .top-bar .menu {
+    border-bottom: 1px solid var(--border);
+  }
+  .menu a[aria-current='page'] {
+    margin-bottom: -1px;
+    padding-bottom: calc(0.5rem - 1px);
+    border-bottom: 2px solid var(--accent);
+    text-decoration: none;
+  }
+}
+
+/* Sign-in (AC-39; S3-3). Every bar button (Google, Email code, the person, Sign out) takes Google's button values for
+   the page's theme, from the tokens above (white, or Google's dark button on a dark page), with Google's dark G on a
+   dark page; the open panel, its boxes, its small print and its links take the page's own. */
+.hw-signin .hw-signin-button {
+  background: var(--signin-fill);
+  border-color: var(--signin-stroke);
+  color: var(--signin-text);
+}
+.hw-signin .hw-signin-button:focus-visible,
+.hw-signin .hw-signin-text:focus-visible {
+  outline-color: var(--focus);
+}
+.hw-signin-google-logo .hw-g-light {
+  display: var(--g-light);
+}
+.hw-signin-google-logo .hw-g-dark {
+  display: var(--g-dark);
+}
+.hw-signin .hw-signin-panel {
+  background: var(--surface);
+  color: var(--text);
+  border-color: var(--field-border);
+  line-height: 1.4;
+}
+.hw-signin .hw-signin-panel input {
+  background: var(--surface);
+  color: var(--text);
+  border-color: var(--field-border);
+  border-radius: 8px;
+}
+.hw-signin .hw-signin-hint {
+  color: var(--muted);
+}
+.hw-signin .hw-signin-text {
+  color: var(--accent);
+}
+.hw-signin .hw-signin-error {
+  color: var(--wrong);
+}
+
+/* ---- The page, and what its parts share ---- */
+
+main {
+  max-width: 60rem;
+  margin: 0 auto;
+  padding: 0 1rem 2rem;
+  box-sizing: border-box;
+}
+
+/* What a button looks like depends on what it lies on: the page or a slip of paper, or the table. */
+body,
+.result {
+  --button-edge: var(--field-border);
+  --button-fill: var(--surface);
+  --button-hover: var(--accent-soft);
+}
+.table {
+  --button-edge: var(--table-line);
+  --button-fill: transparent;
+  --button-hover: var(--surface);
+}
+
+main button,
+main a.button-link {
+  box-sizing: border-box;
+  min-height: 44px;
+  padding: 0.5rem 1rem;
+  border: 1px solid var(--button-edge);
+  border-radius: 8px;
+  background: var(--button-fill);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+main a.button-link {
+  display: inline-flex;
+  align-items: center;
+  margin: 0.25rem 0.5rem 0.25rem 0;
+  text-decoration: none;
+}
+
+@media (hover: hover) {
+  main button:hover,
+  main a.button-link:hover {
+    background: var(--button-hover);
+  }
+}
+
+/* The main button of a step. */
+main button.side,
+main button.bonus-option,
+main button.next,
+main button.share-button,
+main button.challenge-button,
+main button.mk-ask,
+main button.new-day,
+main .nobody-form button {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 700;
+}
+
+@media (hover: hover) {
+  main button.side:hover,
+  main button.bonus-option:hover,
+  main button.next:hover,
+  main button.share-button:hover,
+  main button.challenge-button:hover,
+  main button.mk-ask:hover,
+  main button.new-day:hover,
+  main .nobody-form button:hover {
+    background: color-mix(in srgb, var(--accent) 88%, var(--on-accent));
+  }
+}
+
+main button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  main button,
+  main a.button-link {
+    transition:
+      background-color 140ms cubic-bezier(0.22, 1, 0.36, 1),
+      transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  main button:active:not(:disabled) {
+    transform: scale(0.98);
+  }
+}
+
+/* Headings: a screen's own, and the smaller ones in it. */
+main > section > h2 {
+  margin: 0.75rem 0 0.5rem;
+  font-size: 1.5rem;
+  line-height: 1.25;
+}
+main h3 {
+  font-size: 1.125rem;
+  line-height: 1.3;
+}
+@media (min-width: 48rem) {
+  main > section > h2 {
+    margin: 1.5rem 0 1rem;
+    font-size: 2rem;
+  }
+}
+
+.notice,
+.loan {
+  margin: 0;
   padding: 0.5rem 0.75rem;
   background: var(--accent-soft);
   border-radius: 8px;
 }
 
-.first-turn p {
-  margin: 0 0 0.25rem;
+.loan {
+  font-weight: 700;
 }
 
-.bonus,
-.run {
-  margin-top: 0.5rem;
-  padding: 0.625rem 0.875rem;
+/* ---- The card, the table and the slip ---- */
+
+.card {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0.625rem 1rem;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: 12px;
+}
+
+/* A program reads like a printed rule: a hanging indent, and each jar's name in its jar's colour. */
+.program {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: 1.125rem;
+  line-height: 1.4;
+}
+
+.program li {
+  margin: 0.125rem 0;
+  padding-left: 1.25rem;
+  text-indent: -1.25rem;
+  text-wrap: pretty;
+}
+
+.jar-word {
+  font-weight: 700;
+}
+
+.jar-word-red {
+  color: var(--jar-red);
+}
+
+.jar-word-blue {
+  color: var(--jar-blue);
+}
+
+.jar-word-gold {
+  color: var(--jar-gold);
+}
+
+.note {
+  margin: 0.25rem 0 0;
+  color: var(--muted);
+  font-size: 0.875rem;
+  line-height: 1.4;
+  text-wrap: pretty;
+}
+
+.words summary {
+  margin-top: 0.25rem;
+  cursor: pointer;
+  font-size: 0.875rem;
+}
+
+.words dl {
+  margin: 0.25rem 0 0;
+  font-size: 0.9375rem;
+}
+
+.words dt {
+  font-weight: 700;
+}
+
+.words dd {
+  margin: 0 0 0.25rem 1rem;
+}
+
+/* The table: a quiet tray where the jars stand, and where the bet and the run are laid. */
+.table {
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 0.75rem;
+  background: var(--table);
+  color: var(--table-ink);
+  border-radius: 12px;
+}
+
+.table > p {
+  margin: 0 0 0.75rem;
+}
+
+.table > :last-child {
+  margin-bottom: 0;
+}
+
+.run-end,
+.checking,
+.checking-record {
+  color: var(--table-muted);
+}
+
+.jars {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 1.25rem;
+  list-style: none;
+  margin: 0 0 0.75rem;
+  padding: 0;
+}
+
+.jar {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* A number that has grown for 40 turns breaks before it leaves the table. */
+.jar-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.jar-picture {
+  display: block;
+  flex: none;
+  width: 3.75rem;
+  aspect-ratio: 92 / 109;
+  overflow: visible;
+}
+
+/* Three jars on a phone: smaller, so that they stay in one row. */
+.jars:has(> :nth-child(3)) {
+  column-gap: 0.75rem;
+}
+.jars:has(> :nth-child(3)) .jar-picture {
+  width: 2.75rem;
+}
+.jars:has(> :nth-child(3)) .jar-value {
+  font-size: 1.25rem;
+}
+
+/* The glass, its shine, and the lid in the jar's colour: a jar with nothing in it is still the red jar. */
+.jar-glass {
+  fill: var(--glass);
+}
+
+.jar-line,
+.jar-shine {
+  fill: none;
+  stroke: var(--table-line);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+}
+
+.jar-shine {
+  opacity: 0.45;
+}
+
+.jar-rim {
+  stroke: var(--table-line);
+  stroke-width: 2.5;
+}
+
+.counter-rim {
+  fill: none;
+  stroke: var(--glass);
+  stroke-width: 1.25;
+}
+
+/* Nothing in the jar: where the first row would lie, in outline. */
+.counter-none {
+  fill: none;
+  stroke: var(--table-line);
+  stroke-width: 1.5;
+  stroke-dasharray: 2.5 2.5;
+  opacity: 0.6;
+}
+
+.jar-red :is(.counter, .jar-rim) {
+  fill: var(--counter-red);
+}
+
+.jar-blue :is(.counter, .jar-rim) {
+  fill: var(--counter-blue);
+}
+
+.jar-gold :is(.counter, .jar-rim) {
+  fill: var(--counter-gold);
+}
+
+.jar-value {
+  display: block;
+  font-size: 1.5rem;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The referee's slip. */
+.result {
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 1rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.result h3 {
+  margin: 0;
+  font-size: 1.5rem;
+  line-height: 1.2;
+}
+
+.is-right h3 {
+  color: var(--right);
+}
+
+.is-wrong h3 {
+  color: var(--wrong);
+}
+
+.result p {
+  margin: 0.375rem 0;
+}
+
+.chips-won,
+.bonus-result {
+  font-weight: 700;
+}
+
+/* What the referee proves, apart from the bet's own lines. */
+.proof {
+  margin: 0.75rem 0;
+  padding: 0.25rem 0;
+  border-block: 1px solid var(--border);
+}
+
+.crowd {
+  color: var(--muted);
+}
+
+main .result .next {
+  display: block;
+  width: 100%;
+  margin-top: 0.75rem;
+}
+
+/* ---- Play: today's programs, "More programs", a shared program, a challenge ---- */
+
+.intro {
+  margin: 0 0 0.5rem;
+  color: var(--muted);
+}
+
+@media (min-width: 48rem) {
+  .intro {
+    margin: 1.25rem 0 1.5rem;
+    color: var(--text);
+    font-size: 1.5rem;
+    line-height: 1.3;
+  }
+  .intro a {
+    font-size: 1rem;
+    white-space: nowrap;
+  }
+}
+
+.status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 0.75rem;
+}
+
+.status h2 {
+  margin: 0;
+  font-size: 1.125rem;
+  line-height: 1.45;
+}
+
+/* The day's five places, as counters: played ones are filled, this one is ringed. */
+.places {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  margin-top: 0.125rem;
+}
+
+.place {
+  box-sizing: border-box;
+  width: 0.625rem;
+  height: 0.625rem;
+  border: 1.5px solid var(--field-border);
+  border-radius: 50%;
+}
+
+.place.is-played {
+  background: var(--field-border);
+}
+
+.place.is-now {
+  width: 0.875rem;
+  height: 0.875rem;
+  border: 3px solid var(--accent);
+}
+
+
+.chips,
+.streak {
+  margin: 0 0 0 auto;
+}
+
+.chips strong {
+  font-size: 1.25rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.streak {
+  font-weight: 700;
+}
+
+/* The program on its card at the left, the table at the right; one above the other on a phone. */
+.play,
+.duo {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.5rem 1.5rem;
+  align-items: start;
+}
+
+/* After the bet the jars stand under the card, where the run left them, and the referee's slip is beside both. */
+.settled {
+  display: grid;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.play > .button-link,
+.play > button {
+  justify-self: start;
+}
+
+.stake {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+  margin: 0 0 0.75rem;
+  padding: 0;
+  border: 0;
+}
+
+.stake legend {
+  float: left;
+  padding: 0;
+  font-weight: 700;
+}
+
+/* A stake is a counter: the radio button itself is the counter, its number on it. The chosen one is filled. */
+.stake-option {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 3rem;
+  height: 3rem;
+  background: var(--surface);
+  border-radius: 50%;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.stake-option input {
+  appearance: none;
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  box-sizing: border-box;
+  margin: 0;
+  border: 2px solid var(--table-line);
+  border-radius: 50%;
+  cursor: inherit;
+}
+
+.stake-option:has(input:checked) {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.stake-option input:checked {
+  border-color: var(--accent);
+  box-shadow:
+    inset 0 0 0 2px var(--accent),
+    inset 0 0 0 3.5px var(--on-accent);
+}
+
+.stake-option input:focus-visible {
+  outline-offset: 3px;
+}
+
+.stake-option:has(input:disabled) {
+  background: transparent;
+  color: var(--table-muted);
+  text-decoration: line-through;
+  cursor: not-allowed;
+}
+
+/* One jar: the stake beside it, so that on a phone the program and both calls stay in the first screen. */
+@media (min-width: 22rem) {
+  .table:has(> .stake):has(> .jars > :only-child) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-content: start;
+    gap: 0.75rem 1.25rem;
+  }
+  .table:has(> .stake):has(> .jars > :only-child) > * {
+    grid-column: 1 / -1;
+    margin: 0;
+  }
+  .table:has(> .stake):has(> .jars > :only-child) > .jars {
+    grid-column: 1;
+  }
+  .table:has(> .stake):has(> .jars > :only-child) > .stake {
+    grid-column: 2;
+    display: grid;
+    grid-template-columns: repeat(3, 3rem);
+    place-content: center end;
+    gap: 0.25rem 0.5rem;
+  }
+  .table:has(> .stake):has(> .jars > :only-child) > .stake legend {
+    grid-column: 1 / -1;
+  }
+  .table:has(> .stake):has(> .jars > :only-child) > .first-turn-button {
+    justify-self: start;
+  }
+}
+
+/* Two or three jars on a phone: each name and number under its jar, and the stake beside them too. */
+@media (min-width: 22rem) and (max-width: 47.99rem) {
+  .table:has(> .stake):has(> .jars > :nth-child(2)) {
+    display: grid;
+    grid-template-columns: auto auto;
+    justify-content: space-between;
+    align-items: end;
+    gap: 0.5rem;
+  }
+  .table:has(> .stake):has(> .jars > :nth-child(2)) > * {
+    grid-column: 1 / -1;
+    margin: 0;
+  }
+  .table:has(> .stake) > .jars:has(> :nth-child(2)) {
+    grid-column: 1;
+    flex-wrap: nowrap;
+    gap: 0.5rem;
+  }
+  .table:has(> .stake) > .jars:has(> :nth-child(2)) > .jar {
+    flex-direction: column;
+    align-items: center;
+    gap: 0;
+  }
+  .table:has(> .stake) > .jars:has(> :nth-child(2)) .jar-picture {
+    width: 2.5rem;
+  }
+  .table:has(> .stake) > .jars:has(> :nth-child(2)) .jar-label {
+    font-size: 0.875rem;
+    white-space: nowrap;
+  }
+  .table:has(> .stake) > .jars:has(> :nth-child(2)) .jar-value {
+    display: inline;
+    font-size: 1rem;
+  }
+  .table:has(> .jars > :nth-child(2)) > .stake {
+    grid-column: 2;
+    display: grid;
+    grid-template-columns: repeat(3, 2.75rem);
+    justify-self: end;
+    gap: 0.25rem;
+  }
+  .table:has(> .jars > :nth-child(2)) > .stake legend {
+    grid-column: 1 / -1;
+  }
+  .table:has(> .jars > :nth-child(2)) > .stake > .stake-option {
+    width: 2.75rem;
+    height: 2.75rem;
+  }
+  .table:has(> .stake):has(> .jars > :nth-child(2)) > .first-turn-button {
+    justify-self: start;
+  }
+}
+
+/* A phone's first screen: a longer program is set closer, from five sentences on also smaller, and "The house lends
+   you" takes one plain line, so that the program and both calls fit. */
+@media (max-width: 47.99rem) {
+  .play {
+    row-gap: 0.375rem;
+  }
+  .play > .loan {
+    padding: 0;
+    background: none;
+  }
+  .play > .table:has(> .sides) {
+    padding-block: 0.625rem;
+  }
+  .play .program:has(> :nth-child(4)) > li {
+    margin: 0;
+  }
+  .play .program:has(> :nth-child(5)) {
+    font-size: 1rem;
+    line-height: 1.35;
+  }
+  .play .program:has(> :nth-child(6)) {
+    font-size: 0.9375rem;
+  }
+}
+
+.sides {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5rem;
+}
+
+main button.side {
+  min-height: 3.25rem;
+  padding-inline: 0.5rem;
+  font-size: 1.125rem;
+  line-height: 1.2;
+}
+
+main button.first-turn-button {
+  margin-top: 0.5rem;
+}
+
+.first-turn {
+  margin-top: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--table-line);
+}
+
+.first-turn .jars {
+  margin: 0;
+}
+
+.first-turn p {
+  margin: 0 0 0.5rem;
 }
 
 .bonus h3,
 .run h3 {
   margin: 0;
-  font-size: 1.0625rem;
+  font-size: 1.25rem;
 }
 
 .bonus-question {
@@ -476,7 +1045,7 @@ main button.first-turn-button {
 
 .run-turn {
   margin: 0.375rem 0 0;
-  font-size: 1.25rem;
+  font-size: 1.5rem;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
@@ -486,19 +1055,134 @@ main button.first-turn-button {
   min-height: 1.45em;
 }
 
-.bonus-result {
-  font-weight: 600;
+/* On the narrowest phones: the heading and the chips need the whole row, and the first screen every line of it. */
+@media (max-width: 23rem) {
+  .places {
+    display: none;
+  }
+  .intro {
+    margin-bottom: 0.25rem;
+  }
+  .card {
+    padding: 0.5rem 0.75rem;
+  }
+  .note,
+  .words summary {
+    font-size: 0.8125rem;
+  }
+  main button.side {
+    min-height: 3rem;
+    font-size: 1.0625rem;
+  }
 }
 
+@media (min-width: 48rem) {
+  .play {
+    grid-template-columns: minmax(0, 9fr) minmax(0, 8fr);
+    gap: 0.75rem 1.5rem;
+  }
+  .play > * {
+    grid-column: 1 / -1;
+  }
+  .play > :is(.card, .settled) {
+    grid-column: 1;
+    position: sticky;
+    top: 1rem;
+  }
+  .play > :is(.table, .result) {
+    grid-column: 2;
+  }
+  .settled {
+    gap: 1rem;
+  }
+  /* Until the bet, the card and the table are equally tall, the card's note at its foot. */
+  .play:has(.sides):not(:has(div.first-turn)) > :is(.card, .table) {
+    align-self: stretch;
+  }
+  .play > .card {
+    display: flex;
+    flex-direction: column;
+  }
+  .play .card .note {
+    margin-top: auto;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--border);
+    font-size: 0.9375rem;
+  }
+  .play .card,
+  .duo .card {
+    padding: 1.25rem 1.5rem;
+  }
+  .play .program,
+  .duo .program {
+    font-size: 1.375rem;
+    line-height: 1.35;
+  }
+  .play .program li,
+  .duo .program li {
+    margin: 0 0 0.75rem;
+  }
+  .play .result {
+    padding: 1.25rem 1.5rem 1.5rem;
+  }
+  .table {
+    padding: 1.25rem;
+  }
+  .table .jar-picture {
+    width: 4rem;
+  }
+  /* Three of them stand closer, their numbers below. */
+  .table .jars:has(> :nth-child(3)) {
+    justify-content: space-between;
+  }
+  .table .jars:has(> :nth-child(3)) .jar {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .challenge-play .status {
+    margin: 1rem 0 0.5rem;
+  }
+}
+
+@media (min-width: 62rem) {
+  main button.side {
+    font-size: 1.25rem;
+  }
+  .play .program,
+  .duo .program {
+    font-size: 1.5rem;
+  }
+  .table .jars {
+    gap: 1rem 1.5rem;
+  }
+  .table .jar-picture {
+    width: 6.5rem;
+  }
+  .table .jar-value {
+    font-size: 2rem;
+  }
+  .table .jars:has(> :nth-child(3)) .jar-picture {
+    width: 5.5rem;
+  }
+  .settled .table .jar-picture {
+    width: 5rem;
+  }
+}
+
+.challenge-play .status h2 {
+  font-size: 1.5rem;
+  line-height: 1.25;
+}
+
+/* "Check it yourself" (AC-12). */
 main button.check-toggle {
   margin: 0.25rem 0.5rem 0.25rem 0;
-  border-width: 1px;
 }
 
 .check {
   margin: 0.5rem 0;
-  padding: 0.5rem 0.75rem;
-  border: 1px solid var(--border);
+  padding: 0.75rem;
+  background: var(--bg);
   border-radius: 8px;
 }
 
@@ -511,16 +1195,18 @@ main button.check-toggle {
   margin-bottom: 0.5rem;
 }
 
-.check-box {
+.check-box,
+.nobody-box {
+  box-sizing: border-box;
   width: 6rem;
   min-height: 44px;
-  box-sizing: border-box;
-  padding: 0 0.5rem;
+  padding: 0.25rem 0.625rem;
   font: inherit;
+  font-variant-numeric: tabular-nums;
   color: var(--text);
   background: var(--surface);
-  border: 2px solid var(--field-border);
-  border-radius: 6px;
+  border: 1px solid var(--field-border);
+  border-radius: 8px;
 }
 
 .check-problem {
@@ -542,57 +1228,192 @@ main button.check-toggle {
 }
 
 .check-turn.is-marked {
-  border-left: 4px solid var(--accent);
-  padding-left: 0.5rem;
+  margin-top: 0.5rem;
+  padding: 0.25rem 0.75rem;
+  background: var(--accent-soft);
+  border-radius: 8px;
 }
 
 .check-mark {
-  font-weight: 600;
+  font-weight: 700;
 }
 
-main button:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
+/* A link or a score to hand on, and its text when the browser would not copy it. */
+.send,
+.share {
+  margin: 0.25rem 0;
 }
 
-@media print {
-  hw-theme-toggle {
-    display: none !important;
-  }
-}
-
-/* Milestone 3: links that look like buttons, "More programs", a shared program, Why? and The one nobody knows. */
-main a.button-link {
-  display: inline-flex;
-  align-items: center;
-  min-height: 44px;
-  box-sizing: border-box;
-  margin: 0.25rem 0.5rem 0.25rem 0;
-  padding: 0.5rem 1rem;
-  border: 2px solid var(--accent);
-  border-radius: 8px;
-  background: var(--surface);
-  color: var(--accent);
-  font-weight: 600;
-  text-decoration: none;
-}
-
-.streak,
-.why-outcome,
-.nobody-result {
-  font-weight: 600;
-}
-
-.why-outcome:empty,
-.nobody-result:empty,
-.nobody-problem:empty,
+.share-status:empty,
 .send-status:empty {
   display: none;
 }
 
+.send-text,
+.share-text,
+.challenge-text {
+  margin: 0.25rem 0 0;
+  padding: 0.5rem 0.75rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+/* ---- The day card: a score sheet ---- */
+
+.day-card {
+  margin-top: 1rem;
+  padding: 1rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+main > .day-card > h2 {
+  margin: 0;
+  font-size: 1.5rem;
+}
+
+.day-card p {
+  margin: 0.25rem 0;
+}
+
+.day-chips strong {
+  font-size: 2rem;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The day's marks: a full square for a right call, an empty one for a wrong one, drawn, not taken from a font. */
+.marks {
+  display: flex;
+  gap: 0.375rem;
+}
+
+.mark {
+  box-sizing: border-box;
+  width: 1.5rem;
+  height: 1.5rem;
+  border: 2px solid var(--accent);
+  border-radius: 4px;
+  font-size: 0;
+}
+
+.mark.is-right {
+  border-width: 0.75rem;
+}
+
+.day-lines {
+  margin: 0.75rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* One row a program: lines between the rows, not a box round each. */
+main button.reopen {
+  width: 100%;
+  padding-inline: 0.5rem;
+  text-align: left;
+  border-width: 1px 0 0;
+  border-color: var(--border);
+  border-radius: 0;
+}
+
+.day-lines li:last-child {
+  border-bottom: 1px solid var(--border);
+}
+
+.countdown {
+  color: var(--muted);
+}
+
+main button.new-day {
+  margin-top: 0.5rem;
+}
+
+.day-card .share {
+  margin-top: 0.75rem;
+}
+
+/* On a wide screen: the score at the left, the five programs at the right. */
+@media (min-width: 48rem) {
+  .day-card {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 0 3rem;
+    padding: 1.5rem;
+  }
+  main > .day-card > h2 {
+    font-size: 2rem;
+  }
+  .day-card > * {
+    grid-column: 1;
+    justify-self: start;
+  }
+  .day-card > .day-lines {
+    grid-column: 2;
+    grid-row: 1 / span 9;
+    justify-self: stretch;
+    margin: 0;
+  }
+}
+
+/* ---- The rule book: About, Privacy, "Why?" and "The one nobody knows" ---- */
+
+.about p,
+.privacy p,
+.why > p,
+.nobody > p,
+.why-lesson p {
+  max-width: 42rem;
+}
+
+.about h3,
+.privacy h3 {
+  margin: 1.25rem 0 0;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
+}
+
+.about h3 + p,
+.privacy h3 + p {
+  margin-top: 0.5rem;
+}
+
+/* The jar of the page's own example, red 13. */
+.about-jar {
+  float: right;
+  margin: 0.25rem 0 0.5rem 1rem;
+}
+.about-jar .jar-picture {
+  width: 4.5rem;
+}
+
+.why-question {
+  font-size: 1.125rem;
+}
+
 .why-program-label {
   margin: 0 0 0.25rem;
-  font-weight: 600;
+  color: var(--muted);
+}
+
+.why > .table {
+  margin-top: 0.5rem;
+}
+
+.why-outcome,
+.nobody-result {
+  font-weight: 700;
+}
+
+.why-outcome:empty,
+.nobody-result:empty,
+.nobody-problem:empty {
+  display: none;
 }
 
 .nobody-form {
@@ -600,47 +1421,107 @@ main a.button-link {
   flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem;
-  margin: 0.75rem 0;
+  margin: 0;
+}
+
+.nobody-form label {
+  flex-basis: 100%;
 }
 
 .nobody-box {
   width: 9rem;
-  min-height: 44px;
-  box-sizing: border-box;
-  padding: 0.375rem 0.5rem;
-  font: inherit;
-  border: 2px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface);
-  color: var(--text);
 }
 
 .nobody-problem {
   color: var(--wrong);
-  font-weight: 600;
+  font-weight: 700;
 }
 
-.send {
-  margin: 0.5rem 0;
+.nobody .table {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 0 1.25rem;
 }
 
-.send-text {
-  margin: 0.25rem 0 0;
-  padding: 0.5rem;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  font: inherit;
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: 6px;
+.nobody .table > p {
+  grid-column: 1 / -1;
+  margin: 0.75rem 0 0;
 }
 
-/* Make your own (AC-34): the card, kept in view at the top while the lists change, then "Ask the referee", then the
-   lists; from 48rem the card and the referee beside the lists (D-69). A control the focus goes back to after a change
-   is never left under the card. */
+.nobody-bound {
+  color: var(--muted);
+}
+
+/* On a wide screen a rule book has its headings in the margin. */
+@media (min-width: 48rem) {
+  .about,
+  .privacy {
+    display: grid;
+    grid-template-columns: 14rem minmax(0, 42rem) 1fr;
+  }
+  .about > *,
+  .privacy > * {
+    grid-column: 2;
+  }
+  .about > :is(h2, h2 ~ p:not(h3 ~ p)),
+  .privacy > :is(h2, h2 ~ p:not(h3 ~ p)) {
+    grid-column: 1 / 3;
+  }
+  .about > p:not(h3 ~ p),
+  .privacy > p:not(h3 ~ p) {
+    margin: 0 0 1.5rem;
+    font-size: 1.25rem;
+  }
+  .about p,
+  .privacy p {
+    margin: 0 0 0.75rem;
+  }
+  .about > h3,
+  .privacy > h3 {
+    grid-column: 1;
+    margin: 0.5rem 0 0;
+    padding: 1rem 1.5rem 0 0;
+  }
+  .about > h3 + p,
+  .privacy > h3 + p {
+    margin-top: 0.5rem;
+    padding-top: 1rem;
+    max-width: none;
+    border-top: 1px solid var(--border);
+  }
+  .about > .about-jar {
+    grid-column: 3;
+    grid-row: 1 / span 2;
+    justify-self: end;
+    margin: 1.5rem 0 0;
+  }
+  .about-jar .jar-picture {
+    width: 7.5rem;
+  }
+  .why {
+    max-width: 44rem;
+  }
+  .why-question {
+    font-size: 1.25rem;
+  }
+  .duo {
+    grid-template-columns: minmax(0, 9fr) minmax(0, 8fr);
+    margin: 1.25rem 0;
+  }
+}
+
+/* ---- Make your own (AC-34) ---- */
+
+/* The card, kept in view at the top while the lists change, then "Ask the referee", then the lists; from 48rem the
+   card and the referee beside the lists (D-69). A control the focus goes back to after a change is never left under
+   the card. */
+.mk-intro {
+  max-width: 42rem;
+}
 .mk-layout {
   display: grid;
-  gap: 1rem;
+  gap: 1rem 1.5rem;
   align-items: start;
 }
 .mk-card {
@@ -667,6 +1548,7 @@ main a.button-link {
 @media (min-width: 48rem) {
   .mk-layout {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
   }
   .mk-layout .mk-form {
     grid-column: 1;
@@ -676,25 +1558,44 @@ main a.button-link {
   .mk-layout .mk-referee {
     grid-column: 2;
   }
+  .mk-card .card {
+    padding: 1.25rem 1.5rem;
+  }
+  .mk-card .program {
+    font-size: 1.25rem;
+  }
 }
+
+/* The parts lie on the table, one rule between two. */
 .mk-form {
-  display: grid;
-  gap: 0.75rem;
+  --button-edge: var(--table-line);
+  --button-fill: transparent;
+  --button-hover: var(--surface);
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 0.25rem 1rem 1rem;
+  background: var(--table);
+  color: var(--table-ink);
+  border-radius: 12px;
 }
 .mk-part {
-  border: 1px solid var(--border);
-  border-radius: 0.5rem;
-  padding: 0.5rem 0.75rem 0.75rem;
-  margin: 0;
-  min-width: 0;
   display: flex;
   flex-wrap: wrap;
   gap: 0.5rem;
   align-items: center;
+  min-width: 0;
+  margin: 0;
+  padding: 0.75rem 0;
+  border: 0;
+}
+.mk-part ~ .mk-part {
+  border-top: 1px solid color-mix(in srgb, var(--table-line) 45%, var(--table));
 }
 .mk-part legend {
-  font-weight: 600;
-  padding: 0 0.25rem;
+  float: left;
+  width: 100%;
+  padding: 0;
+  font-weight: 700;
 }
 .mk-if,
 .mk-action,
@@ -712,103 +1613,178 @@ main a.button-link {
   font: inherit;
   min-height: 2.75rem;
   max-width: 100%;
-  padding: 0 0.25rem;
+  padding: 0 0.375rem;
   color: var(--text);
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: 0.375rem;
+  background: var(--surface);
+  border: 1px solid var(--field-border);
+  border-radius: 8px;
 }
 .mk-word {
-  color: var(--muted);
+  color: var(--table-muted);
 }
-.mk-small {
-  font: inherit;
-  min-height: 2.75rem;
-}
-.mk-referee {
-  margin: 0;
-}
-.mk-ask {
-  font: inherit;
-  font-weight: 600;
-  min-height: 2.75rem;
-  padding: 0 1rem;
+.mk-form > button {
+  margin-bottom: 0.75rem;
 }
 .mk-problem {
-  font-weight: 600;
+  font-weight: 700;
 }
-.challenge-text {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+.challenge-status {
+  margin: 0.5rem 0 0;
+}
+.challenge-status:empty {
+  margin: 0;
+}
+.mk-referee > :first-child {
+  margin-top: 0;
+}
+.mk-referee:has(.mk-verdict, .mk-problem) {
+  padding: 1rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.mk-verdict {
+  margin: 0;
+  font-size: 1.25rem;
 }
 
-/* Sign-in (AC-39; S3-3). Every bar button (Google, Email code, the person, Sign out) takes Google's button values for
-   the page's theme, from the tokens above (white, or Google's dark button on a dark page), with Google's dark G on a
-   dark page; the open panel, its boxes and "Delete my account" take the page's surface and text. */
-.top-bar #signin:empty {
-  display: none;
-}
-.hw-signin .hw-signin-button {
-  background: var(--signin-fill);
-  border-color: var(--signin-stroke);
-  color: var(--signin-text);
-}
-.hw-signin .hw-signin-button:focus-visible {
-  outline-color: var(--focus);
-}
-.hw-signin-google-logo .hw-g-light {
-  display: var(--g-light);
-}
-.hw-signin-google-logo .hw-g-dark {
-  display: var(--g-dark);
-}
-.hw-signin-panel {
-  background: var(--surface);
-  color: var(--text);
-  border-color: var(--border);
-}
-.hw-signin-panel input {
-  background: var(--surface);
-  color: var(--text);
-  border-color: var(--field-border);
+/* ---- My record and the admin panel: a ledger ---- */
+
+.record,
+.admin {
+  max-width: 44rem;
 }
 
-/* My record, the admin panel, the guest question. */
 .record-numbers,
 .admin-totals {
   display: grid;
-  grid-template-columns: auto auto;
-  gap: 0.25rem 1rem;
-  justify-content: start;
+  grid-template-columns: minmax(0, 1fr) auto;
+  margin: 1rem 0;
+  border-bottom: 1px solid var(--border);
+}
+.record-numbers > *,
+.admin-totals > * {
+  margin: 0;
+  padding: 0.5rem 0;
+  border-top: 1px solid var(--border);
 }
 .record-numbers dd,
 .admin-totals dd {
-  margin: 0;
-  font-weight: 600;
+  padding-left: 1rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.record-whose,
+.record-signin {
+  margin: 0 0 0.25rem;
+  color: var(--muted);
+}
+.delete-box {
+  padding: 1rem;
+  background: var(--surface);
+  border: 1px solid var(--wrong);
+  border-radius: 12px;
+}
+.delete-box p {
+  margin: 0 0 0.75rem;
+}
+.delete-box button {
+  margin-right: 0.5rem;
+}
+main button.delete-confirm {
+  border-color: var(--wrong);
+  color: var(--wrong);
+  font-weight: 700;
+}
+
+.admin h3 {
+  margin: 1.5rem 0 0.5rem;
 }
 .admin-people {
   border-collapse: collapse;
   display: block;
   overflow-x: auto;
   max-width: 100%;
+  font-size: 0.9375rem;
 }
 .admin-people th,
 .admin-people td {
   text-align: left;
-  padding: 0.25rem 0.5rem;
+  padding: 0.375rem 0.75rem 0.375rem 0;
   border-bottom: 1px solid var(--border);
-  overflow-wrap: anywhere;
+  white-space: nowrap;
 }
+/* A long address or name breaks; a date and a heading do not. The table scrolls in its own box. */
+.admin-people td:nth-child(-n + 2) {
+  min-width: 9rem;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.admin-people th {
+  color: var(--muted);
+}
+
 .guest-offer {
-  max-width: 44rem;
+  max-width: 58rem;
   margin: 0.5rem auto;
   padding: 0.75rem 1rem;
   box-sizing: border-box;
   background: var(--accent-soft);
-  border-radius: 0.5rem;
+  border-radius: 12px;
 }
 .guest-offer button {
   font: inherit;
   min-height: 2.75rem;
   margin-right: 0.5rem;
+}
+
+/* ---- Other ways to see the page ---- */
+
+/* In a high-contrast mode the page's fills go: the device's own radio buttons come back, the number beside each, and
+   the table keeps an edge. */
+@media (forced-colors: active) {
+  .stake-option {
+    display: inline-flex;
+    width: auto;
+    gap: 0.25rem;
+  }
+  .stake-option input {
+    appearance: auto;
+    position: static;
+    width: 1.25rem;
+    height: 1.25rem;
+  }
+  .table,
+  .mk-form {
+    border: 1px solid;
+  }
+}
+
+@media print {
+  hw-theme-toggle {
+    display: none !important;
+  }
+}
+
+/* On paper, where most browsers leave the fills out, edges and ink say what they said, whatever is printed. */
+@media print {
+  .table,
+  .mk-form {
+    border: 1px solid var(--border);
+  }
+  .stake-option,
+  main button {
+    background: var(--surface) !important;
+    color: var(--text) !important;
+    transition: none !important;
+  }
+  .stake-option input:checked {
+    border: 4px solid var(--text);
+    box-shadow: none;
+  }
+  .play > :is(.card, .settled),
+  .mk-card {
+    position: static !important;
+  }
 }
