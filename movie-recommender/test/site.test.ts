@@ -76,8 +76,16 @@ describe('AC-22: the About page', () => {
     expect(text).toContain("Whether a title's stored facts are fresh or already fetched can show that the other person (or you, on another device) looked the title up, tapped, imported or rated it lately, or liked a title that TMDB recommends it for; never their rating. \"Keep to myself\" does not hide this.");
     expect(text).not.toContain('looked it up or marked it lately; never what they thought');
     expect(rows).toHaveLength(12);
-    // only what milestone 4 has
-    for (const later of ['Tonight', 'JustWatch', 'Show me', 'Want to see', 'Not for me']) expect([later, text.includes(later)]).toEqual([later, false]);
+    // milestone 5: the Loved switch, the two Show lists and what a missing title tells (S3-5), We disagree, the intents
+    expect(rows.join(' ')).toContain('"Share my Loved list"');
+    expect(rows.join(' ')).toContain('"Want to see" and "Not for me"');
+    expect(text).toContain('"Show me" and "Show <their name>", only while you have both switched on "Share my Loved list": each of you sees the titles the other rated Loved that you have not seen, and which of your own Loved titles the other has not seen. Never another rating.');
+    expect(text).toContain('So after you take back "We watched this together", you can tell whether they had answered.');
+    expect(text).toContain('"We disagree": for a title you have both rated two or more steps apart, each of you sees the other\'s rating. Nothing about other titles.');
+    expect(text).toContain('"Want to see" is shown to you only.');
+    expect(text).toContain('your "Want to see" and "Not for me"), the titles you pressed "We watched this together" on, your sharing choices');
+    // only what milestone 5 has
+    for (const later of ['Tonight', 'JustWatch']) expect([later, text.includes(later)]).toEqual([later, false]);
   });
 
   it('is reachable signed out and signed in, and its logo is smaller than the app\'s name in the stylesheet', async () => {
@@ -103,11 +111,11 @@ describe('R4.2-1: the README\'s privacy promises match the disclosure (CR-34 opt
     // the README wraps lines at 120 characters: compare its words on one line
     const text = read('README.md').replace(/\s+/g, ' ');
     for (const m of text.matchAll(/[^.]*stays hidden[^.]*\./g)) expect(m[0]).toMatch(/^ ?When the app is used normally, /);
-    expect(text).toContain('When the app is used normally, your rating of a title stays hidden from the other person until both of you have rated it.');
+    expect(text).toContain('When the app is used normally, your rating of a title stays hidden from the other person until both of you have rated it, unless you both switch on "Share my Loved list", which shows each of you the titles the other rated Loved.');
     expect(text).not.toContain('## One honest limitation');
     expect(text).toContain('## Two honest limitations');
     expect(text).toContain(FACTS_DISCLOSURE);
-    expect(text).toContain("The ratings are hidden from the other person when the app is used normally, but whoever runs HintWise's database could read them outside the app.");
+    expect(text).toContain("The ratings are hidden from the other person when the app is used normally (apart from what you both choose to share), but whoever runs HintWise's database could read them outside the app.");
     expect(text).not.toMatch(/made-up title facts|outside the app's pages/);
   });
 });

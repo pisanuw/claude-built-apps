@@ -3,12 +3,13 @@
 A private app for two people who watch together. Each of you taps the films and series you have seen, says in
 private what you thought (Loved, Liked, It was OK, Didn't like, or Can't remember), and sees the titles you both
 liked. When the app is used normally, your rating of a title stays hidden from the other person until both of you
-have rated it.
+have rated it, unless you both switch on "Share my Loved list", which shows each of you the titles the other rated
+Loved.
 
 It is for two invited people only. It is not listed anywhere, and search engines are asked not to index it.
 Address: `https://movie-recommender.hintwise.org`.
 
-## What it does now (milestones 1 to 4)
+## What it does now (milestones 1 to 5)
 
 - **Pair up.** A HintWise admin starts the pair and makes an invitation link (valid for 7 days, used once). The
   other person opens it, signs in (Google or an emailed code) and accepts. Either can leave; the starter can remove
@@ -42,13 +43,19 @@ Address: `https://movie-recommender.hintwise.org`.
   did not at least 5 points more often than ordering by popularity does. Each of you sees only your own numbers.
   If the other person uses programming tools to get around the app, they can find out what you thought of a title they
   choose; the Accept screen and About say so plainly (accepted because a pair is two people, one invited by the other).
+- **Show each other** (Lists; off until both of you switch on "Share my Loved list" on the Pair page): "Show me"
+  lists the titles the other rated Loved that you have not seen, and "Show <their name>" your Loved titles they have
+  not seen. It shows no other rating. "Keep to myself" takes single titles out.
+- **We disagree** (Lists): the titles you have both rated two or more steps apart, with both ratings.
+- **Want to see** and **Not for me** on a suggested or shown title: "Want to see" is a badge only you see; "Not for
+  me" takes the title out of New for both and Show me. Press either again to take it back.
 
 A later milestone adds what you can stream tonight (see the plan in the project's records).
 
 ## What is stored, and where
 
-- **Your marks and ratings, your pair, when you first and last used the app, and an invitation's fingerprint**
-  (never the code): in HintWise's Supabase database (Postgres, US East), in the schema `app_movie_recommender`,
+- **Your marks and ratings (with "Want to see" and "Not for me"), your pair and your sharing choices, when you first
+  and last used the app, and an invitation's fingerprint** (never the code): in HintWise's Supabase database (Postgres, US East), in the schema `app_movie_recommender`,
   behind row level security. Every read that crosses two people goes through a database function that shows only
   what the About page says.
 - **Your sign-in** (email address and name): Supabase Auth, shared by HintWise apps.
@@ -74,8 +81,8 @@ keeps about you.
 
 ## Two honest limitations
 
-The ratings are hidden from the other person when the app is used normally, but whoever runs HintWise's database
-could read them outside the app. For this app, that is the person who started the pair.
+The ratings are hidden from the other person when the app is used normally (apart from what you both choose to
+share), but whoever runs HintWise's database could read them outside the app. For this app, that is the person who started the pair.
 
 If the other person in your pair uses programming tools to get around the app, they can find out what you thought of
 a title they choose, such as whether you liked it, without rating it themselves. This is accepted because a pair is

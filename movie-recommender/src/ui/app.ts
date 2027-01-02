@@ -14,14 +14,16 @@
  */
 import { h, type Child } from './dom';
 import { aboutPage } from './about';
-import { BackendError, type Backend, type Card, type Mark, type NewAnswer, type NewItem, type Partner, type QueueCard, type Status, type TestResult, type TitlePage } from '../app/backend';
+import { BackendError, type Backend, type Card, type DisagreeItem, type Intent, type Mark, type NewAnswer, type NewItem, type Partner, type QueueCard, type ShowAnswer, type ShowItem, type Status, type TestResult, type TitlePage } from '../app/backend';
 import { ImportPage } from './import-page';
 import { codeFromHash, forgetCode, freshHeld, inviteLink, keepCode, keptCode, normalizeCode, type HeldCode, type KeyStore } from '../core/invite';
-import { acceptText, APP_NAME, episodesLine, KEYS, keepText, needMore, newDetails, partnerNotReady, PROMISE, RATINGS, ratingLabel, reasonText, shareText, SKIP_LABEL, T, testText, togetherAsk, togetherNote, togetherText } from '../core/words';
+import { acceptText, APP_NAME, episodesLine, KEYS, keepText, lovedText, needMore, newDetails, partnerNotReady, PROMISE, RATINGS, ratingLabel, reasonText, shareText, showMeEmpty, showMeLead, showOff, showThem, showThemEmpty, showThemLead, SKIP_LABEL, T, testText, togetherAsk, togetherNote, togetherText } from '../core/words';
 import { DECADES, DEFAULT_DECADE, GRID_LANGUAGES, isGridLanguage, MAX_DETAIL_IDS, TOP_PAGES, type Decade, type DetailItem, type Media, type TitleItem } from '../core/title';
 
-export type Route = 'home' | 'rate' | 'card' | 'lists' | 'new' | 'ratings' | 'import' | 'pair' | 'about';
-const ROUTES: Route[] = ['rate', 'card', 'lists', 'new', 'ratings', 'import', 'pair', 'about'];
+export type Route = 'home' | 'rate' | 'card' | 'lists' | 'new' | 'show' | 'disagree' | 'ratings' | 'import' | 'pair' | 'about';
+const ROUTES: Route[] = ['rate', 'card', 'lists', 'new', 'show', 'disagree', 'ratings', 'import', 'pair', 'about'];
+/** The routes under Lists (screens 8, 9 and 13). */
+const LIST_ROUTES: Route[] = ['lists', 'new', 'show', 'disagree', 'ratings'];
 /** Where this browser keeps the decades picked (AC-27). */
 export const DECADES_KEY = 'movie-recommender.decades';
 /** The most of the other's rated titles one grid screen mixes in, with sharing on for both (AC-33). */
@@ -193,6 +195,41 @@ interface NewState {
 function freshNew(kind: Media = 'movie'): NewState {
   return { kind, state: 'idle', step: '', answer: null, partial: false, test: { state: 'idle', result: null } };
 }
+/** Screen 13, "Show each other" (AC-62 to AC-64, AC-67): both lists from one show_lists call, one offset for both. */
+interface ShowState {
+  filter: Media | null;
+  on: boolean;
+  forMe: ShowItem[];
+  forThem: Card[];
+  moreForMe: boolean;
+  moreForThem: boolean;
+  /** The offset of the next "Show more" (the rows each list has loaded). */
+  offset: number;
+  /** 'alone': no partner now (no_partner). */
+  state: 'idle' | 'loading' | 'ok' | 'error' | 'alone';
+  busy: boolean;
+  /** The partner the lists were computed with, as show_lists' own answer names them (as Both liked, R1.2-1). */
+  partner: Partner | null;
+  rereads: number;
+}
+function freshShow(filter: Media | null = null): ShowState {
+  return { filter, on: false, forMe: [], forThem: [], moreForMe: false, moreForThem: false, offset: 0, state: 'idle', busy: false, partner: null, rereads: 0 };
+}
+/** Screen 13, "We disagree" (AC-65, AC-67). */
+interface DisagreeState {
+  filter: Media | null;
+  items: DisagreeItem[];
+  more: boolean;
+  state: 'idle' | 'loading' | 'ok' | 'error';
+  busy: boolean;
+  partner: Partner | null;
+  rereads: number;
+}
+function freshDisagree(filter: Media | null = null): DisagreeState {
+  return { filter, items: [], more: false, state: 'idle', busy: false, partner: null, rereads: 0 };
+}
+/** The person's own intent on a suggested or shown title: a press in this view, else what the list's read said. */
+const intentOf = (x: { want: boolean; intent?: Intent }): Intent => (x.intent !== undefined ? x.intent : x.want ? 'want' : null);
 
 function freshRatings(over: Partial<RatingsState> = {}): RatingsState {
   return { media: null, rating: null, language: null, items: [], more: false, state: 'idle', busy: false, message: '', ...over };
@@ -247,6 +284,12 @@ export class App {
   private liked: LikedState = freshLiked();
   private ratings: RatingsState = freshRatings();
   private news: NewState = freshNew();
+  private show: ShowState = freshShow();
+  private disagree: DisagreeState = freshDisagree();
+  /** "Want to see" and "Not for me" saves in flight, by title key, with the value being saved (AC-66; as `keeping`). */
+  private intending = new Map<string, Intent>();
+  /** What the last "Want to see" or "Not for me" press could not do, shown on the screen it was pressed on. */
+  private intentMessage = '';
   /**
    * AC-52: the kinds whose well-known titles and candidates' details this page load has fetched, with whether every
    * fetch worked. Once per visit (a page load), so at most CANDIDATE_DETAILS candidates a visit per kind.
@@ -414,6 +457,8 @@ export class App {
     // the saves in flight belong to the last person: a new map, so a late answer of theirs touches nothing of the next (F2-2)
     this.keeping = new Map();
     this.pressing = new Map();
+    this.intending = new Map();
+    this.intentMessage = '';
     this.imp = this.newImport();
     this.status = null;
     this.statusState = 'idle';
@@ -422,6 +467,8 @@ export class App {
     this.liked = freshLiked();
     this.ratings = freshRatings();
     this.news = freshNew();
+    this.show = freshShow();
+    this.disagree = freshDisagree();
     this.prepared = new Map();
     this.ownRun = null;
     this.data = { confirm: false, typed: '', busy: false, message: '' };
@@ -551,6 +598,8 @@ export class App {
     if (!this.status.member) return;
     if (this.route === 'card') void this.loadCard(this.kind);
     if (this.route === 'lists') void this.loadLiked(false);
+    if (this.route === 'show' && this.status.partner) void this.loadShow(false);
+    if (this.route === 'disagree' && this.status.partner) void this.loadDisagree(false);
     if (this.route === 'ratings') void this.loadRatings(false);
     if (this.route === 'new' && this.news.state !== 'working' && this.status.partner) void this.loadNew();
   }
@@ -565,6 +614,9 @@ export class App {
     // New for both is asked again on every visit, as Both liked is: the other's ratings may have changed elsewhere; the
     // fetching from TMDB runs once a page load (prepared)
     if (this.route === 'new' && this.news.state !== 'working' && this.status.partner) void this.loadNew();
+    // Show each other and We disagree are read again on every visit too: the other's ratings and marks change elsewhere
+    if (this.route === 'show' && this.status.partner) void this.loadShow(false);
+    if (this.route === 'disagree' && this.status.partner) void this.loadDisagree(false);
   }
 
   // ---- invitations -------------------------------------------------------------------------------------------------
@@ -688,6 +740,8 @@ export class App {
   /** After leaving or removing: nothing of the pair stays on the page. */
   private clearShared(): void {
     this.liked = freshLiked(this.liked.filter);
+    this.show = freshShow(this.show.filter);
+    this.disagree = freshDisagree(this.disagree.filter);
     this.made = null;
   }
 
@@ -1304,26 +1358,37 @@ export class App {
     if ((this.route === 'card' || this.route === 'rate') && this.kind === item.media) void this.loadCard(item.media);
   }
 
-  /** AC-32: the person's own "Put each other's titles first" switch. */
-  private async setSharing(on: boolean): Promise<void> {
+  /**
+   * AC-32 and AC-62: the person's own sharing switches, "Put each other's titles first" and "Share my Loved list". The
+   * call carries the key of the partner the page names (D-116): if the pair changed since, a switch turned on is
+   * refused with partner_changed, the page says so and reads the status again, so it never switches sharing on for
+   * someone its text did not name (D-56).
+   */
+  private async setSharing(which: 'titles' | 'loved', on: boolean): Promise<void> {
     const t = this.ticket();
     if (!t || !this.d.backend || this.shareBusy || !this.status) return;
     this.shareBusy = true;
     this.pair.message = '';
     this.render();
     try {
-      const r = await this.d.backend.rpc<{ share: Status['share'] }>('set_sharing', { p_me: t.me, p_titles: on, p_loved: null });
+      const r = await this.d.backend.rpc<{ share: Status['share'] }>('set_sharing', {
+        p_me: t.me, p_titles: which === 'titles' ? on : null, p_loved: which === 'loved' ? on : null, p_partner: this.status.partner?.key ?? null,
+      });
       if (!this.still(t)) return;
       if (r.ok && this.status) {
         this.status.share = r.share;
+        if (which === 'loved') this.show = freshShow(this.show.filter);
         // the grid mixes the other's titles only while both have it on: the next screen follows the switch
         // (a load already running is dropped, so it cannot bring back titles tapped meanwhile: R2.1-7)
-        for (const k of ['movie', 'tv'] as Media[]) {
+        else for (const k of ['movie', 'tv'] as Media[]) {
           const g = this.grid[k];
           if (g.items.length) continue;
           g.gen += 1;
           g.state = 'idle';
         }
+      } else if (!r.ok && r.error === 'partner_changed') {
+        this.pair.message = T.partnerChanged;
+        void this.loadStatus(true);
       } else if (!r.ok && r.error === 'session_changed') {
         this.pair.message = T.sessionChanged;
         void this.resync();
@@ -1485,8 +1550,11 @@ export class App {
    * every rated title, the whole backlog included). A title TMDB no longer knows, or answers with no usable title, is
    * recorded as checked (R4.1-3, D-108). A title missing_details gives again after it was tried in this run could not be
    * fetched or saved: it is passed over from then on (p_skip, at most MAX_SKIP, D-110), so failures at the head do not
-   * hide the older titles. The run stops after OWN_IDLE_ROUNDS fetching rounds in a row that save nothing (TMDB down).
-   * True only when missing_details finally answers with no title and nothing was passed over: false while any of the
+   * hide the older titles. A fetching round is idle when every /api/details call in it failed as a whole (R4.3-1): since
+   * D-109 that is TMDB down or refusing, or every title of each call failing. After OWN_IDLE_ROUNDS idle rounds in a
+   * row the run asks once whether the function reaches TMDB at all (/api/health): if not, it stops (a TMDB that is down
+   * costs 4 /api/details calls); if it does, the titles fail one by one, and the run goes on to the older ones, bounded
+   * by MAX_SKIP and OWN_DETAIL_ROUNDS. True only when missing_details finally answers with no title and nothing was passed over: false while any of the
    * person's own rated titles is still without details, which shows "Some titles could not be checked" (AC-61).
    */
   private async completeDetails(): Promise<boolean> {
@@ -1495,6 +1563,7 @@ export class App {
     const tried = new Set<string>();
     const skip: { media: Media; id: number }[] = [];
     let idle = 0;
+    let tmdbUp = false;
     for (let round = 0; ; round++) {
       let r;
       try {
@@ -1513,25 +1582,40 @@ export class App {
       for (const x of fresh) tried.add(keyOf(x));
       const got = await this.fetchDetails(fresh, t);
       if (!got) return false;
-      idle = got.saved ? 0 : idle + 1;
-      if (idle >= OWN_IDLE_ROUNDS) return false;
+      idle = got.calls > 0 && got.whole === got.calls ? idle + 1 : 0;
+      if (idle >= OWN_IDLE_ROUNDS && !tmdbUp) {
+        // TMDB down, or these titles failing one by one? Asked once a run (R4.3-1)
+        tmdbUp = await this.d.backend.tmdbUp();
+        if (!tmdbUp || !this.still(t)) return false;
+      }
     }
   }
 
   /**
    * Fetches the listing fields and details of the titles given (20 ids a call to /api/details) and saves them
-   * (save_titles, 20 a call). Returns how many were saved and whether a fetch or a save failed; null when the person
-   * changed meanwhile.
+   * (save_titles, 20 a call). Returns how many were saved, whether a fetch or a save failed, how many /api/details calls
+   * it made and how many of them failed as a whole (no answer: R4.3-1); null when the person changed meanwhile.
    */
-  private async fetchDetails(keys: { media: Media; id: number }[], t: { me: string; gen: number }): Promise<{ saved: number; failed: boolean } | null> {
+  private async fetchDetails(keys: { media: Media; id: number }[], t: { me: string; gen: number }): Promise<{ saved: number; failed: boolean; calls: number; whole: number } | null> {
     let saved = 0;
     let failed = false;
+    let calls = 0;
+    let whole = 0;
     for (const kind of ['movie', 'tv'] as Media[]) {
       const ids = keys.filter((k) => k.media === kind).map((k) => k.id);
       for (let i = 0; i < ids.length; i += MAX_DETAIL_IDS) {
+        const asked = ids.slice(i, i + MAX_DETAIL_IDS);
+        calls += 1;
+        let got;
         try {
-          const asked = ids.slice(i, i + MAX_DETAIL_IDS);
-          const got = await this.d.backend!.details(kind, asked);
+          got = await this.d.backend!.details(kind, asked);
+        } catch {
+          if (!this.still(t)) return null;
+          failed = true;
+          whole += 1;
+          continue;
+        }
+        try {
           if (!this.still(t)) return null;
           // a title TMDB no longer knows is checked, not failed: it is recorded so that it is not asked again (R4.1-3)
           if (got.items.length + got.gone.length < asked.length) failed = true;
@@ -1550,7 +1634,7 @@ export class App {
         }
       }
     }
-    return { saved, failed };
+    return { saved, failed, calls, whole };
   }
 
   /**
@@ -1689,6 +1773,173 @@ export class App {
     this.render();
   }
 
+  // ---- milestone 5: Show each other, We disagree, Want to see and Not for me -------------------------------------
+
+  /**
+   * Screen 13, "Show each other" (AC-62 to AC-64, AC-67): "Show me" and "Show <name>" from one show_lists call; "Show
+   * more" asks the next 60 of both with one offset. As Both liked, the lists are drawn only while the partner they
+   * were computed with is the one the status names; a difference reads the status once (R1.2-1, R1.3-1).
+   */
+  private async loadShow(more: boolean): Promise<void> {
+    const t = this.ticket();
+    const v = this.show;
+    if (!t || !this.d.backend || v.busy) return;
+    const filter = v.filter;
+    const wasAlone = v.state === 'alone';
+    v.busy = true;
+    if (!more && v.state !== 'ok') v.state = 'loading';
+    this.render();
+    try {
+      const r = await this.d.backend.rpc<ShowAnswer>('show_lists', { p_media: filter, p_offset: more ? v.offset : 0, p_limit: 60 });
+      if (!this.still(t) || this.show !== v) return;
+      if (!r.ok) {
+        if (r.error !== 'no_partner') throw new BackendError('server');
+        v.state = 'alone';
+        v.busy = false;
+        this.render();
+        // the pair changed elsewhere: the status is read again, once (with no partner, loadRoute does not ask again;
+        // a second no_partner in a row does not read it again, so the two can never loop)
+        if (this.status?.partner && !wasAlone) void this.loadStatus(true);
+        return;
+      }
+      if (r.me !== t.me) throw new BackendError('server');
+      // a page of "Show more" computed with another partner than the first is not added to it: the lists start again
+      if (more && !samePartner(v.partner, r.partner)) {
+        const fresh = (this.show = freshShow(filter));
+        fresh.state = 'loading';
+        this.render();
+        if (!(await this.loadStatus(true)) && this.show === fresh && (fresh.state as ShowState['state']) !== 'ok') {
+          fresh.state = 'error';
+          this.render();
+        }
+        return;
+      }
+      Object.assign(v, {
+        on: r.on,
+        forMe: more ? [...v.forMe, ...r.for_me] : r.for_me,
+        forThem: more ? [...v.forThem, ...r.for_them] : r.for_them,
+        moreForMe: r.more_for_me,
+        moreForThem: r.more_for_them,
+        offset: (more ? v.offset : 0) + 60,
+        partner: r.partner,
+        state: 'ok',
+      });
+    } catch {
+      if (!this.still(t) || this.show !== v) return;
+      v.state = 'error';
+    }
+    v.busy = false;
+    this.render();
+    if (await this.followPartner(() => this.show, v)) void this.refreshStale(null, [...v.forMe, ...v.forThem]);
+  }
+
+  /** Screen 13, "We disagree" (AC-65, AC-67), read as Both liked is. */
+  private async loadDisagree(more: boolean): Promise<void> {
+    const t = this.ticket();
+    const v = this.disagree;
+    if (!t || !this.d.backend || v.busy) return;
+    const filter = v.filter;
+    v.busy = true;
+    if (!more && v.state !== 'ok') v.state = 'loading';
+    this.render();
+    try {
+      const r = await this.d.backend.rpc<{ me: string; items: DisagreeItem[]; more: boolean; partner: Partner | null }>('disagreements', { p_media: filter, p_offset: more ? v.items.length : 0, p_limit: 60 });
+      if (!this.still(t) || this.disagree !== v) return;
+      if (!r.ok || r.me !== t.me) throw new BackendError('server');
+      if (more && !samePartner(v.partner, r.partner)) {
+        const fresh = (this.disagree = freshDisagree(filter));
+        fresh.state = 'loading';
+        this.render();
+        if (!(await this.loadStatus(true)) && this.disagree === fresh && (fresh.state as DisagreeState['state']) !== 'ok') {
+          fresh.state = 'error';
+          this.render();
+        }
+        return;
+      }
+      Object.assign(v, { items: more ? [...v.items, ...r.items] : r.items, more: r.more, partner: r.partner, state: 'ok' });
+    } catch {
+      if (!this.still(t) || this.disagree !== v) return;
+      v.state = 'error';
+    }
+    v.busy = false;
+    this.render();
+    if (await this.followPartner(() => this.disagree, v)) void this.refreshStale(null, v.items);
+  }
+
+  /**
+   * After a list's answer: true when the list names the partner the status names (it is drawn). Otherwise one of the
+   * two is older: the status is read again once, which reads the list again after it (loadRoute); if they still
+   * differ, or the status cannot be read, the list says so with "Try again", so the reads never go on without end
+   * (R1.3-1, as Both liked).
+   */
+  private async followPartner<V extends { state: string; partner: Partner | null; rereads: number }>(now: () => V, v: V): Promise<boolean> {
+    if (v.state !== 'ok') return false;
+    if (samePartner(v.partner, this.status?.partner)) {
+      v.rereads = 0;
+      return true;
+    }
+    if (v.rereads >= 1) {
+      v.state = 'error';
+      this.render();
+      return false;
+    }
+    v.rereads += 1;
+    if (!(await this.loadStatus(true)) && now() === v && v.state === 'ok' && !samePartner(v.partner, this.status?.partner)) {
+      v.state = 'error';
+      this.render();
+    }
+    return false;
+  }
+
+  /** "Try again" on Show each other or We disagree: the status first, then the list. */
+  private async retryList(which: 'show' | 'disagree'): Promise<void> {
+    const fresh = which === 'show' ? (this.show = freshShow(this.show.filter)) : (this.disagree = freshDisagree(this.disagree.filter));
+    fresh.state = 'loading';
+    this.render();
+    const still = () => (which === 'show' ? this.show : this.disagree) === fresh;
+    if (!(await this.loadStatus(true))) {
+      if (still()) {
+        fresh.state = 'error';
+        this.render();
+      }
+      return;
+    }
+    if (still() && fresh.state === 'loading' && !fresh.busy && this.route === which) void (which === 'show' ? this.loadShow(false) : this.loadDisagree(false));
+  }
+
+  /**
+   * AC-66: "Want to see" or "Not for me" on a suggested or shown title, or either taken back (null). While it is being
+   * saved its buttons show the value being saved and a press does nothing; once saved, every list of this page that
+   * shows the title shows it. "Not for me" leaves the title on screen, marked, so it can be taken back; the next read
+   * of the list leaves it out.
+   */
+  private async setIntent(item: { media: Media; id: number }, value: Intent): Promise<void> {
+    const t = this.ticket();
+    const k = keyOf(item);
+    if (!t || !this.d.backend || this.intending.has(k)) return;
+    const saving = this.intending;
+    saving.set(k, value);
+    this.intentMessage = '';
+    this.render();
+    try {
+      const r = await this.d.backend.rpc('set_intent', { p_me: t.me, p_media: item.media, p_id: item.id, p_intent: value, p_title: null });
+      if (!this.still(t) || saving !== this.intending) return;
+      if (r.ok) {
+        for (const x of [...(this.news.answer?.items ?? []), ...this.show.forMe])
+          if (keyOf(x) === k) Object.assign(x, { intent: value, want: value === 'want' });
+      } else if (r.error === 'session_changed') {
+        this.intentMessage = T.sessionChanged;
+        void this.resync();
+      } else this.intentMessage = r.error === 'too_many' ? T.tooMany : T.notSaved;
+    } catch {
+      if (!this.still(t) || saving !== this.intending) return;
+      this.intentMessage = T.notSaved;
+    } finally {
+      saving.delete(k);
+    }
+    this.render();
+  }
+
   // ---- drawing ----------------------------------------------------------------------------------------------------------
 
   render(): void {
@@ -1704,7 +1955,7 @@ export class App {
   private navItems(): Node[] {
     if (!this.status?.member) return [];
     const link = (r: Route, label: string) => {
-      const current = this.route === r || (r === 'rate' && this.route === 'card') || (r === 'lists' && (this.route === 'ratings' || this.route === 'new'));
+      const current = this.route === r || (r === 'rate' && this.route === 'card') || (r === 'lists' && LIST_ROUTES.includes(this.route));
       return h('a', { href: `#/${r}`, class: 'nav-link', 'aria-current': current ? 'page' : null }, label);
     };
     return [link('rate', 'Rate'), link('lists', 'Lists'), link('import', 'Import'), link('pair', 'Pair'), link('about', 'About')];
@@ -1721,6 +1972,8 @@ export class App {
     if (this.route === 'lists') return this.likedScreen();
     if (this.route === 'ratings') return this.ratingsScreen();
     if (this.route === 'new') return this.newScreen();
+    if (this.route === 'show') return this.showScreen();
+    if (this.route === 'disagree') return this.disagreeScreen();
     if (this.route === 'import') return this.imp.view();
     if (this.route === 'pair') return this.pairScreen();
     return this.rateScreen();
@@ -1848,13 +2101,20 @@ export class App {
     // AC-32: the sharing switch, with what it shares; on only when both have switched it on
     if (name) {
       const sh = s.share;
+      const state = (both: boolean, mine: boolean) => (both ? 'On for both of you.' : mine ? `On for you. It starts when ${name} switches it on too.` : `Off. It works only when you and ${name} both switch it on.`);
       out.push(h('section', { class: 'panel', 'aria-labelledby': 'share-h' },
         h('h2', { id: 'share-h' }, 'Sharing'),
         h('label', { class: 'switch' },
-          h('input', { type: 'checkbox', 'data-key': 'share-titles', checked: sh.titles_mine, 'aria-describedby': 'share-text', disabled: this.shareBusy, onchange: (e: Event) => void this.setSharing((e.target as HTMLInputElement).checked) }),
+          h('input', { type: 'checkbox', 'data-key': 'share-titles', checked: sh.titles_mine, 'aria-describedby': 'share-text', disabled: this.shareBusy, onchange: (e: Event) => void this.setSharing('titles', (e.target as HTMLInputElement).checked) }),
           ' ', T.shareTitles),
         h('p', { id: 'share-text' }, shareText(name)),
-        h('p', { class: 'muted', role: 'status' }, sh.titles_on ? 'On for both of you.' : sh.titles_mine ? `On for you. It starts when ${name} switches it on too.` : `Off. It works only when you and ${name} both switch it on.`)));
+        h('p', { class: 'muted', role: 'status', 'data-key': 'titles-state' }, state(sh.titles_on, sh.titles_mine)),
+        // AC-62: a switch of its own, separate from "Put each other's titles first"
+        h('label', { class: 'switch' },
+          h('input', { type: 'checkbox', 'data-key': 'share-loved', checked: sh.loved_mine, 'aria-describedby': 'loved-text', disabled: this.shareBusy, onchange: (e: Event) => void this.setSharing('loved', (e.target as HTMLInputElement).checked) }),
+          ' ', T.shareLoved),
+        h('p', { id: 'loved-text' }, lovedText(name)),
+        h('p', { class: 'muted', role: 'status', 'data-key': 'loved-state' }, state(sh.loved_on, sh.loved_mine))));
     }
     if (p.message) out.push(h('p', { class: 'error', role: 'alert' }, p.message));
     out.push(h('section', { class: 'panel', 'aria-labelledby': 'data-h' }, h('h2', { id: 'data-h' }, 'Your data'), ...this.dataControls()));
@@ -1973,18 +2233,25 @@ export class App {
     ];
   }
 
+  /** AC-67 (and AC-13): films, series or both. */
+  private kindFilter(prefix: string, current: Media | null, onPick: (f: Media | null) => void): HTMLElement {
+    return h('div', { class: 'tabs', role: 'group', 'aria-label': 'Show films, series or both' },
+      ...([['Both', null], ['Films', 'movie'], ['Series', 'tv']] as [string, Media | null][]).map(([label, f]) =>
+        h('button', { type: 'button', class: 'tab', 'data-key': `${prefix}-${label}`, 'aria-pressed': String(current === f), onclick: () => onPick(f) }, label)));
+  }
+
+  /** What a list under Lists shows with no partner (Both liked, New for both, Show each other, We disagree). */
+  private alone(s: Status): Child[] {
+    const out: Child[] = [h('p', {}, s.starter ? T.inviteFirst : 'You are not paired with anyone now.')];
+    if (s.starter) out.push(h('button', { type: 'button', class: 'button primary', 'data-key': 'to-invite', onclick: () => this.go('pair') }, T.invite));
+    return out;
+  }
+
   private likedScreen(): Child[] {
     const s = this.status!;
     const l = this.liked;
-    const filters = h('div', { class: 'tabs', role: 'group', 'aria-label': 'Show films, series or both' },
-      ...([['Both', null], ['Films', 'movie'], ['Series', 'tv']] as [string, Media | null][]).map(([label, f]) =>
-        h('button', { type: 'button', class: 'tab', 'data-key': `filter-${label}`, 'aria-pressed': String(l.filter === f), onclick: () => this.setFilter(f) }, label)));
-    const out: Child[] = [h('h1', {}, 'Both liked'), this.listTabs(), filters, this.languageSelect('liked-language', l.language, (v) => this.setLikedLanguage(v))];
-    if (!s.partner) {
-      out.push(h('p', {}, s.starter ? T.inviteFirst : 'You are not paired with anyone now.'));
-      if (s.starter) out.push(h('button', { type: 'button', class: 'button primary', 'data-key': 'to-invite', onclick: () => this.go('pair') }, T.invite));
-      return out;
-    }
+    const out: Child[] = [h('h1', {}, 'Both liked'), this.listTabs(), this.kindFilter('filter', l.filter, (f) => this.setFilter(f)), this.languageSelect('liked-language', l.language, (v) => this.setLikedLanguage(v))];
+    if (!s.partner) return [...out, ...this.alone(s)];
     if (l.state === 'error') return [...out, h('p', { class: 'error', role: 'alert' }, T.listError), h('button', { type: 'button', class: 'button', 'data-key': 'retry-liked', onclick: () => void this.retryLiked() }, T.tryAgain)];
     if (l.state !== 'ok' || !l.partner || !samePartner(l.partner, s.partner)) return [...out, h('ul', { class: 'stubs', 'aria-hidden': 'true' }, ...Array.from({ length: 3 }, () => h('li', { class: 'stub placeholder' })))];
     if (!l.items.length) return [...out, h('p', {}, T.nothingYet)];
@@ -2001,11 +2268,7 @@ export class App {
     const kinds = h('div', { class: 'tabs', role: 'group', 'aria-label': 'Films or series' },
       ...(['movie', 'tv'] as Media[]).map((k) => h('button', { type: 'button', class: 'tab', 'data-key': `new-${k}`, 'aria-pressed': String(n.kind === k), onclick: () => this.setNewKind(k) }, kindWord(k))));
     const out: Child[] = [h('h1', {}, T.newForBoth), this.listTabs(), kinds];
-    if (!s.partner || n.state === 'alone') {
-      out.push(h('p', {}, s.starter ? T.inviteFirst : 'You are not paired with anyone now.'));
-      if (s.starter) out.push(h('button', { type: 'button', class: 'button primary', 'data-key': 'to-invite', onclick: () => this.go('pair') }, T.invite));
-      return out;
-    }
+    if (!s.partner || n.state === 'alone') return [...out, ...this.alone(s)];
     if (n.state === 'error') return [...out, h('p', { class: 'error', role: 'alert' }, T.listError), h('button', { type: 'button', class: 'button', 'data-key': 'retry-new', onclick: () => { this.news = freshNew(n.kind); void this.loadNew(); } }, T.tryAgain)];
     const a = n.answer;
     // while it works, the screen says what it is doing (AC-61); an answer already shown stays under it
@@ -2019,6 +2282,7 @@ export class App {
     if (n.partial && n.state === 'ok') out.push(h('p', { class: 'note', role: 'status' }, T.someUnchecked));
     if (!a.items.length) out.push(h('p', {}, T.noSuggestions));
     else out.push(h('ul', { class: 'suggestions' }, ...a.items.map((x, i) => this.suggestion(x, i, n.kind))));
+    if (this.intentMessage) out.push(h('p', { class: 'error', role: 'alert' }, this.intentMessage));
     out.push(h('div', { class: 'test-mine' },
       h('button', { type: 'button', class: 'button', 'data-key': 'test-mine', 'aria-disabled': n.test.state === 'loading' ? 'true' : null, onclick: () => void this.testMine() }, T.testMine),
       n.test.state === 'loading' ? h('p', { class: 'muted', role: 'status' }, T.loading) : null,
@@ -2031,15 +2295,94 @@ export class App {
     return h('li', { class: 'suggestion', 'data-row': keyOf(x) },
       posterImage(x.poster, i >= 4),
       h('div', { class: 'suggestion-text' },
-        h('div', { class: 'stub-title' }, h('span', { class: 'stub-name' }, x.name ?? 'A title whose name is not stored yet'), x.year ? h('span', { class: 'muted' }, ` ${x.year}`) : null,
-          x.want ? h('span', { class: 'sample-tag' }, T.wantToSee) : null),
-        h('ul', { class: 'reasons small' }, ...x.reasons.map((r) => h('li', {}, reasonText(r, kind))))));
+        this.titleLine(x),
+        h('ul', { class: 'reasons small' }, ...x.reasons.map((r) => h('li', {}, reasonText(r, kind)))),
+        this.intentControls(x)));
   }
 
-  /** Lists: Both liked, New for both and Your ratings. */
+  /** A title's name and year, and the person's own "Want to see" badge (AC-66: shown to that person only). */
+  private titleLine(x: Card & { want?: boolean; intent?: Intent }): HTMLElement {
+    const want = x.want !== undefined && this.intentNow(x as { media: Media; id: number; want: boolean; intent?: Intent }) === 'want';
+    return h('div', { class: 'stub-title' }, h('span', { class: 'stub-name' }, x.name ?? 'A title whose name is not stored yet'), x.year ? h('span', { class: 'muted' }, ` ${x.year}`) : null,
+      want ? h('span', { class: 'sample-tag want-badge' }, T.wantToSee) : null);
+  }
+
+  /** The intent a title's buttons show: the value being saved, else the saved one. */
+  private intentNow(x: { media: Media; id: number; want: boolean; intent?: Intent }): Intent {
+    const k = keyOf(x);
+    return this.intending.has(k) ? this.intending.get(k)! : intentOf(x);
+  }
+
+  /** AC-66: "Want to see" and "Not for me" on a suggested or shown title, each pressed again to take it back. */
+  private intentControls(x: { media: Media; id: number; name: string | null; want: boolean; intent?: Intent }): HTMLElement {
+    const k = keyOf(x);
+    const now = this.intentNow(x);
+    const saving = this.intending.has(k) ? 'true' : null;
+    const press = (v: 'want' | 'not_for_me') => void this.setIntent(x, now === v ? null : v);
+    return h('div', { class: 'intents' },
+      h('div', { class: 'row', role: 'group', 'aria-label': `Your view of ${x.name ?? 'this title'}` },
+        // aria-disabled, not disabled, while saving: a disabled button would drop the keyboard focus (F2-1)
+        h('button', { type: 'button', class: 'button quiet', 'data-key': `want-${k}`, 'aria-pressed': String(now === 'want'), 'aria-disabled': saving, onclick: () => press('want') }, T.wantToSee),
+        h('button', { type: 'button', class: 'button quiet', 'data-key': `not-${k}`, 'aria-pressed': String(now === 'not_for_me'), 'aria-disabled': saving, onclick: () => press('not_for_me') }, T.notForMe)),
+      now === 'not_for_me' ? h('p', { class: 'small muted' }, T.notForMeNote) : null);
+  }
+
+  /** Screen 13, "Show each other": "Show me" and "Show <name>" (AC-62 to AC-64, AC-66 to AC-68). */
+  private showScreen(): Child[] {
+    const s = this.status!;
+    const v = this.show;
+    const out: Child[] = [h('h1', {}, T.showEachOther), this.listTabs(), this.kindFilter('sfilter', v.filter, (f) => {
+      this.show = freshShow(f);
+      void this.loadShow(false);
+    })];
+    if (!s.partner || v.state === 'alone') return [...out, ...this.alone(s)];
+    if (v.state === 'error') return [...out, h('p', { class: 'error', role: 'alert' }, T.listError), h('button', { type: 'button', class: 'button', 'data-key': 'retry-show', onclick: () => void this.retryList('show') }, T.tryAgain)];
+    if (v.state !== 'ok' || !v.partner || !samePartner(v.partner, s.partner)) return [...out, h('p', { class: 'muted', role: 'status' }, T.loading), h('ul', { class: 'stubs', 'aria-hidden': 'true' }, ...Array.from({ length: 3 }, () => h('li', { class: 'stub placeholder' })))];
+    const name = v.partner.name;
+    if (!v.on) return [...out, h('p', { 'data-key': 'show-off' }, showOff(name, s.share.loved_mine)), h('a', { href: '#/pair', class: 'button' }, 'Pair and sharing')];
+    out.push(h('section', { class: 'show-list', 'aria-labelledby': 'show-me-h' },
+      h('h2', { id: 'show-me-h' }, T.showMe),
+      h('p', { class: 'muted' }, showMeLead(name)),
+      v.forMe.length
+        ? h('ul', { class: 'suggestions', 'data-key': 'show-me' }, ...v.forMe.map((x, i) => h('li', { class: 'suggestion', 'data-row': keyOf(x) },
+          posterImage(x.poster, i >= 4),
+          h('div', { class: 'suggestion-text' }, this.titleLine(x), this.intentControls(x)))))
+        : h('p', { 'data-key': 'show-me-empty' }, showMeEmpty(name))));
+    if (this.intentMessage) out.push(h('p', { class: 'error', role: 'alert' }, this.intentMessage));
+    out.push(h('section', { class: 'show-list', 'aria-labelledby': 'show-them-h' },
+      h('h2', { id: 'show-them-h' }, showThem(name)),
+      h('p', { class: 'muted' }, showThemLead(name)),
+      v.forThem.length
+        ? h('ul', { class: 'suggestions', 'data-key': 'show-them' }, ...v.forThem.map((x, i) => h('li', { class: 'suggestion', 'data-row': keyOf(x) },
+          posterImage(x.poster, i >= 4),
+          h('div', { class: 'suggestion-text' }, this.titleLine(x)))))
+        : h('p', { 'data-key': 'show-them-empty' }, showThemEmpty(name))));
+    if (v.moreForMe || v.moreForThem) out.push(h('button', { type: 'button', class: 'button', 'data-key': 'show-more', 'aria-disabled': v.busy ? 'true' : null, onclick: () => void this.loadShow(true) }, 'Show more'));
+    return out;
+  }
+
+  /** Screen 13, "We disagree" (AC-65, AC-67, AC-68): both ratings on the torn stub. */
+  private disagreeScreen(): Child[] {
+    const s = this.status!;
+    const v = this.disagree;
+    const out: Child[] = [h('h1', {}, T.weDisagree), this.listTabs(), this.kindFilter('dfilter', v.filter, (f) => {
+      this.disagree = freshDisagree(f);
+      void this.loadDisagree(false);
+    })];
+    if (!s.partner) return [...out, ...this.alone(s)];
+    if (v.state === 'error') return [...out, h('p', { class: 'error', role: 'alert' }, T.listError), h('button', { type: 'button', class: 'button', 'data-key': 'retry-disagree', onclick: () => void this.retryList('disagree') }, T.tryAgain)];
+    if (v.state !== 'ok' || !v.partner || !samePartner(v.partner, s.partner)) return [...out, h('ul', { class: 'stubs', 'aria-hidden': 'true' }, ...Array.from({ length: 3 }, () => h('li', { class: 'stub placeholder' })))];
+    if (!v.items.length) return [...out, h('p', { 'data-key': 'disagree-empty' }, T.disagreeEmpty)];
+    const name = v.partner.name;
+    out.push(h('ul', { class: 'stubs', 'data-key': 'disagree-list' }, ...v.items.map((x) => stub(x.name ?? 'A title whose name is not stored yet', x.year, x.mine, name, x.theirs))));
+    if (v.more) out.push(h('button', { type: 'button', class: 'button', 'data-key': 'disagree-more', 'aria-disabled': v.busy ? 'true' : null, onclick: () => void this.loadDisagree(true) }, 'Show more'));
+    return out;
+  }
+
+  /** Lists: Both liked, New for both, Show each other, We disagree and Your ratings. */
   private listTabs(): HTMLElement {
     const link = (r: Route, label: string) => h('a', { href: `#/${r}`, class: 'mode', 'aria-current': this.route === r ? 'page' : null }, label);
-    return h('div', { class: 'modes', role: 'group', 'aria-label': 'Lists' }, link('lists', 'Both liked'), link('new', T.newForBoth), link('ratings', 'Your ratings'));
+    return h('div', { class: 'modes', role: 'group', 'aria-label': 'Lists' }, link('lists', 'Both liked'), link('new', T.newForBoth), link('show', T.showEachOther), link('disagree', T.weDisagree), link('ratings', 'Your ratings'));
   }
 
   /** AC-37: "Keep to myself", with its two lines. */
@@ -2071,9 +2414,7 @@ export class App {
   /** Screen 9, "Your ratings" (AC-30). */
   private ratingsScreen(): Child[] {
     const l = this.ratings;
-    const kinds = h('div', { class: 'tabs', role: 'group', 'aria-label': 'Show films, series or both' },
-      ...([['Both', null], ['Films', 'movie'], ['Series', 'tv']] as [string, Media | null][]).map(([label, f]) =>
-        h('button', { type: 'button', class: 'tab', 'data-key': `rfilter-${label}`, 'aria-pressed': String(l.media === f), onclick: () => this.setRatingsFilter({ media: f }) }, label)));
+    const kinds = this.kindFilter('rfilter', l.media, (f) => this.setRatingsFilter({ media: f }));
     const rating = h('select', { id: 'ratings-rating', 'data-key': 'ratings-rating', onchange: (e: Event) => { const v = (e.target as HTMLSelectElement).value; this.setRatingsFilter({ rating: v === '' ? null : Number(v) }); } },
       h('option', { value: '' }, 'Any rating'), ...RATINGS.map((r) => h('option', { value: String(r.value) }, r.label)), h('option', { value: '0' }, 'Not rated yet'));
     rating.value = l.rating === null ? '' : String(l.rating);

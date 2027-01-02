@@ -75,7 +75,29 @@ export const T = {
   testMine: 'Test my suggestions',
   wantToSee: 'Want to see',
   wellKnown: 'Well known',
+  // milestone 5
+  showEachOther: 'Show each other',
+  showMe: 'Show me',
+  weDisagree: 'We disagree',
+  notForMe: 'Not for me',
+  shareLoved: 'Share my Loved list',
+  notForMeNote: 'Not for me: this title leaves your lists. Press "Not for me" again to take it back.',
+  disagreeEmpty: 'Nothing here. A title appears here when you have both rated it and your ratings are two or more steps apart.',
+  partnerChanged: 'Your pair has changed since this page was loaded. Nothing was switched on. Look at the switch again.',
 };
+
+/** AC-62's sentence, with the other's name. */
+export const lovedText = (name: string): string => `${name} will see titles you rated Loved that they have not seen, and you will see which of your Loved titles they have not seen.`;
+/** Screen 13, "Show each other": the heading of the second list, and what each list holds (AC-63, AC-64). */
+export const showThem = (name: string): string => `Show ${name}`;
+export const showMeLead = (name: string): string => `Titles ${name} rated Loved that you have not seen.`;
+export const showThemLead = (name: string): string => `Your Loved titles that ${name} has not seen.`;
+/** AC-68: the empty states, which say what would fill the list and hold no count of the other's activity. */
+export const showMeEmpty = (name: string): string => `Nothing here yet. A title appears here when ${name} rates it Loved and you have not seen it.`;
+export const showThemEmpty = (name: string): string => `Nothing here yet. A title appears here when you rate it Loved and ${name} has not seen it.`;
+export const showOff = (name: string, mine: boolean): string => mine
+  ? `"Share my Loved list" is on for you. These lists start when ${name} switches it on too.`
+  : `"Share my Loved list" is off. These lists work when you and ${name} have both switched it on, on the Pair page.`;
 
 /** AC-61: what the screen is doing while it fetches the details of candidates. */
 export const newDetails = (n: number): string => `Checking the details of ${n} title${n === 1 ? '' : 's'}`;

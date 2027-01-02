@@ -37,10 +37,38 @@ export interface Reason {
   name?: string;
 }
 
-/** An item of "New for both" (new_for_both): a card, its reasons, and the person's own "Want to see". */
+/** The person's own "Want to see" or "Not for me" on a title (AC-66), or neither. */
+export type Intent = 'want' | 'not_for_me' | null;
+
+/** An item of "New for both" (new_for_both): a card, its reasons, and the person's own "Want to see". `intent` is set by
+ * the page after a press in this view (AC-66); the next read gives `want` again. */
 export interface NewItem extends Card {
   reasons: Reason[];
   want: boolean;
+  intent?: Intent;
+}
+
+/** A title of "Show me" (show_lists' for_me): a card and the person's own "Want to see" (AC-66). */
+export interface ShowItem extends Card {
+  want: boolean;
+  intent?: Intent;
+}
+
+/** show_lists (AC-62 to AC-64): both lists, one offset for both, and the partner they were computed with. */
+export interface ShowAnswer {
+  me: string;
+  on: boolean;
+  for_me: ShowItem[];
+  for_them: Card[];
+  more_for_me: boolean;
+  more_for_them: boolean;
+  partner: Partner | null;
+}
+
+/** An item of "We disagree" (disagreements, AC-65): a card and both ratings. */
+export interface DisagreeItem extends Card {
+  mine: number;
+  theirs: number;
 }
 
 export interface NewAnswer {
@@ -122,6 +150,9 @@ export interface Backend {
   topTitles(kind: Media, page: number): Promise<TitlePage>;
   /** At most 5 results for each of up to 20 names of a kind, in a POST body (AC-45, AC-51). */
   search(kind: Media, names: string[]): Promise<TitleItem[][]>;
+  /** Whether the function reaches TMDB now (`/api/health`, AC-18; asked without the sign-in token, which it does not
+   * need). False for any other answer or none. */
+  tmdbUp(): Promise<boolean>;
 }
 
 export function makeBackend(client: AppClient, apiFetch: ApiFetch): Backend {
@@ -185,6 +216,17 @@ export function makeBackend(client: AppClient, apiFetch: ApiFetch): Backend {
       const body = await api<TitlePage>(`/api/titles?kind=${kind}&list=top&page=${page}`);
       if (!Array.isArray(body.items)) throw new BackendError('tmdb');
       return body;
+    },
+
+    async tmdbUp(): Promise<boolean> {
+      try {
+        const res = await apiFetch('/api/health', { headers: { accept: 'application/json' } });
+        if (!res.ok) return false;
+        const body = (await res.json()) as { tmdb?: unknown } | null;
+        return body?.tmdb === 'ok';
+      } catch {
+        return false;
+      }
     },
 
     async search(kind: Media, names: string[]): Promise<TitleItem[][]> {
