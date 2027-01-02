@@ -82,6 +82,9 @@ export const T = {
   notForMe: 'Not for me',
   shareLoved: 'Share my Loved list',
   notForMeNote: 'Not for me: this title leaves your lists. Press "Not for me" again to take it back.',
+  seenIt: 'Seen it',
+  seenNote: 'Marked seen. It waits for your rating on Rate, and leaves this list.',
+  rateIt: 'Rate it',
   disagreeEmpty: 'Nothing here. A title appears here when you have both rated it and your ratings are two or more steps apart.',
   partnerChanged: 'Your pair has changed since this page was loaded. Nothing was switched on. Look at the switch again.',
 };

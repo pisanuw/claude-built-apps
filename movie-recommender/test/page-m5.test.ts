@@ -535,3 +535,103 @@ describe('screen 13\'s error and "not paired" states for the new lists (AC-77\'s
     expect(await intentOf(C.id, 1)).toBeUndefined();
   });
 });
+
+describe('CR-44: "Seen it" on a suggested or shown title', () => {
+  it('on Show me, after "Want to see": the title is marked seen (its "Want to see" kept), waits on Rate, is rated there, and leaves Show me and the other\'s Show <name>', async () => {
+    await films(3, [1, 2]);
+    await lovedOn(A, B);
+    await open(A);
+    await showReady();
+    click(byKey('want-movie:1'));
+    await until(async () => (await intentOf(A.id, 1)) === 'want', 'want saved');
+    await until(() => byKey('seen-movie:1')?.getAttribute('aria-disabled') === null);
+    click(byKey('seen-movie:1'));
+    await until(() => !!byKey('seen-note-movie:1'), 'the note');
+    expect(byKey('seen-note-movie:1')!.textContent).toContain(T.seenNote);
+    const mark = async () => (await w.rest.su(`select seen, rating, intent, source from ${S}.marks where user_id = $1 and media = 'movie' and tmdb_id = 1`, [A.id]))[0];
+    expect(await mark()).toEqual({ seen: true, rating: null, intent: 'want', source: 'tap' });
+    // before A rates it, B's "Show Person A" already leaves it out: A has now seen it
+    const bView = await w.rest.rpc<{ for_them: { id: number }[] }>(B.id, 'show_lists', { p_media: null, p_offset: 0, p_limit: 60 });
+    expect(bView.for_them.map((x) => x.id)).toEqual([2]);
+    // "Rate it" opens the card, where the title waits
+    click(byKey('rate-it-movie:1'));
+    await until(() => w.root.querySelector('.rating-card h2')?.textContent === 'Shown Invented 1', 'the card');
+    click(w.root.querySelector('[data-key="rate-4"]'));
+    await until(async () => (await mark()).rating === 4, 'rated');
+    location.hash = '#/show';
+    await until(() => rowsOf('show-me').join() === 'movie:2', 'read again without it');
+  });
+
+  it('"Rate it" opens the card of the title\'s kind, read again even when that queue was read empty before', async () => {
+    await w.rest.su(`insert into ${S}.titles (media, tmdb_id, name, original_name, genre_ids, vote_count, fetched_at) values ('tv', 7, 'Shown Series 7', 'Shown Series 7', array[18], 5, now())`);
+    await w.rest.su(`insert into ${S}.marks (user_id, media, tmdb_id, seen, rating) values ($1, 'tv', 7, true, 4)`, [B.id]);
+    await lovedOn(A, B);
+    // both queues read, and empty, while the page shows films
+    await open(A, '#/card');
+    await until(() => w.text().includes(T.nothingWaiting), 'films: nothing waiting');
+    click(byKey('kind-tv'));
+    await until(() => byKey('kind-tv')!.getAttribute('aria-pressed') === 'true' && w.text().includes(T.nothingWaiting), 'series: nothing waiting');
+    click(byKey('kind-movie'));
+    location.hash = '#/show';
+    await until(() => rowsOf('show-me').join() === 'tv:7', 'the series in Show me');
+    click(byKey('seen-tv:7'));
+    await until(() => !!byKey('rate-it-tv:7'), 'Rate it');
+    click(byKey('rate-it-tv:7'));
+    await until(() => w.root.querySelector('.rating-card h2')?.textContent === 'Shown Series 7', 'the series waits on its card');
+    expect(byKey('kind-tv')!.getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('on New for both: marked seen, and left out at the next opening', async () => {
+    await w.rest.su(`insert into ${S}.titles (media, tmdb_id, name, original_name, year, genre_ids, vote_count, fetched_at, maker_ids, cast_ids, rec_ids, runtime, details_at)
+      select 'movie', 300000 + g, 'Rated Invented ' || g, 'Rated Invented ' || g, 1990 + g % 10, case when g <= 12 then array[18] else array[99] end,
+             case when g <= 12 then g else 1000 + g end, now(), '{}', '{}', '{}'::integer[], 100, now() from generate_series(1, 20) g`);
+    for (const p of [A, B]) await w.rest.su(`insert into ${S}.marks (user_id, media, tmdb_id, seen, rating) select $1, 'movie', 300000 + g, true, case when g <= 12 then 4 else 1 end from generate_series(1, 20) g`, [p.id]);
+    await open(A, '#/new');
+    await until(() => !!byKey('new-heading'), 'New for both drawn');
+    const rows = () => [...w.root.querySelectorAll<HTMLElement>('ul.suggestions > li')].map((li) => li.dataset.row!);
+    const first = rows()[0];
+    click(byKey(`seen-${first}`));
+    await until(() => !!byKey(`seen-note-${first}`), 'the note');
+    const id = Number(first.split(':')[1]);
+    expect((await w.rest.su(`select seen, intent from ${S}.marks where user_id = $1 and media = 'movie' and tmdb_id = $2`, [A.id, id]))[0]).toEqual({ seen: true, intent: null });
+    expect(byKey(`want-${first}`)).toBeNull();
+    location.hash = '#/lists';
+    await turns(20);
+    location.hash = '#/new';
+    await until(() => !!byKey('new-heading') && !rows().includes(first), 'read again without it');
+  });
+
+  it('while "Seen it" is saved, no other press is sent; a refusal says "Not saved" and the buttons stay', async () => {
+    await films(2, [1]);
+    await lovedOn(A, B);
+    await open(A);
+    await showReady();
+    const held = gate();
+    w.rest.hold = (fn) => (fn === 'tap_marks' ? held.wait : undefined);
+    click(byKey('seen-movie:1'));
+    await until(() => rpcCalls('tap_marks').length === 1);
+    await turns(5);
+    expect(byKey('want-movie:1')!.getAttribute('aria-disabled')).toBe('true');
+    click(byKey('want-movie:1'));
+    click(byKey('seen-movie:1'));
+    await turns(10);
+    expect(rpcCalls('set_intent')).toHaveLength(0);
+    expect(rpcCalls('tap_marks')).toHaveLength(1);
+    held.open();
+    w.rest.hold = undefined;
+    await until(() => !!byKey('seen-note-movie:1'));
+    // a refusal, on another title
+    await w.rest.su(`insert into ${S}.titles (media, tmdb_id, name, original_name, genre_ids, vote_count, fetched_at) values ('tv', 7, 'Shown Series 7', 'Shown Series 7', array[18], 5, now())`);
+    await w.rest.su(`insert into ${S}.marks (user_id, media, tmdb_id, seen, rating) values ($1, 'tv', 7, true, 4)`, [B.id]);
+    location.hash = '#/lists';
+    await turns(20);
+    location.hash = '#/show';
+    await until(() => rowsOf('show-me').join() === 'tv:7', 'the series');
+    w.rest.down = true;
+    click(byKey('seen-tv:7'));
+    await until(() => w.text().includes(T.notSaved));
+    w.rest.down = false;
+    expect(byKey('seen-tv:7')).not.toBeNull();
+    expect(byKey('seen-note-tv:7')).toBeNull();
+  });
+});

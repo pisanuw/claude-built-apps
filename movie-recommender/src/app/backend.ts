@@ -46,12 +46,15 @@ export interface NewItem extends Card {
   reasons: Reason[];
   want: boolean;
   intent?: Intent;
+  /** Set by the page after "Seen it" in this view (CR-44); the next read leaves the title out. */
+  seen?: boolean;
 }
 
 /** A title of "Show me" (show_lists' for_me): a card and the person's own "Want to see" (AC-66). */
 export interface ShowItem extends Card {
   want: boolean;
   intent?: Intent;
+  seen?: boolean;
 }
 
 /** show_lists (AC-62 to AC-64): both lists, one offset for both, and the partner they were computed with. */

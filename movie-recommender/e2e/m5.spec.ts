@@ -72,6 +72,16 @@ for (const theme of ['light', 'dark'] as const) {
     await main(pa).getByRole('link', { name: 'Show each other' }).click();
     await expect(showMe).toHaveCount(1);
     await expect(showMe.first().locator('.want-badge')).toBeVisible();
+    // CR-44: A watched it: "Seen it", then "Rate it" opens the card where it waits
+    await showMe.first().getByRole('button', { name: 'Seen it' }).click();
+    await expect(showMe.first()).toContainText('Marked seen. It waits for your rating on Rate');
+    expect(await noSideways(pa)).toBe(true);
+    await showMe.first().getByRole('link', { name: 'Rate it' }).click();
+    await expect(main(pa).locator('.rating-card h2')).toHaveText('Walk Invented 2');
+    await main(pa).getByRole('button', { name: /^Loved/ }).click();
+    await pa.getByRole('link', { name: 'Lists', exact: true }).click();
+    await main(pa).getByRole('link', { name: 'Show each other' }).click();
+    await expect(main(pa).locator('[data-key="show-me-empty"]')).toBeVisible();
 
     // B: We disagree, as a torn stub with both ratings
     await pb.getByRole('link', { name: 'Lists', exact: true }).click();

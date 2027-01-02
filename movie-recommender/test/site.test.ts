@@ -81,6 +81,8 @@ describe('AC-22: the About page', () => {
     expect(rows.join(' ')).toContain('"Want to see" and "Not for me"');
     expect(text).toContain('"Show me" and "Show <their name>", only while you have both switched on "Share my Loved list": each of you sees the titles the other rated Loved that you have not seen, and which of your own Loved titles the other has not seen. Never another rating.');
     expect(text).toContain('So after you take back "We watched this together", you can tell whether they had answered.');
+    // CR-42: the person's own kept title among the reasons
+    expect(text).toContain('is one they marked seen or "Not for me" (never which of the two), one you keep to yourself, one you pressed "We watched this together" on, or one they answered a "Seen it?" about, whatever they answered.');
     expect(text).toContain('"We disagree": for a title you have both rated two or more steps apart, each of you sees the other\'s rating. Nothing about other titles.');
     expect(text).toContain('"Want to see" is shown to you only.');
     expect(text).toContain('your "Want to see" and "Not for me"), the titles you pressed "We watched this together" on, your sharing choices');

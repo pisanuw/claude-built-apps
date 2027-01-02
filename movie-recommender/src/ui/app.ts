@@ -288,6 +288,8 @@ export class App {
   private disagree: DisagreeState = freshDisagree();
   /** "Want to see" and "Not for me" saves in flight, by title key, with the value being saved (AC-66; as `keeping`). */
   private intending = new Map<string, Intent>();
+  /** "Seen it" saves in flight, by title key (CR-44); the title's buttons cannot be pressed meanwhile. */
+  private seeing = new Set<string>();
   /** What the last "Want to see" or "Not for me" press could not do, shown on the screen it was pressed on. */
   private intentMessage = '';
   /**
@@ -458,6 +460,7 @@ export class App {
     this.keeping = new Map();
     this.pressing = new Map();
     this.intending = new Map();
+    this.seeing = new Set();
     this.intentMessage = '';
     this.imp = this.newImport();
     this.status = null;
@@ -1916,7 +1919,7 @@ export class App {
   private async setIntent(item: { media: Media; id: number }, value: Intent): Promise<void> {
     const t = this.ticket();
     const k = keyOf(item);
-    if (!t || !this.d.backend || this.intending.has(k)) return;
+    if (!t || !this.d.backend || this.intending.has(k) || this.seeing.has(k)) return;
     const saving = this.intending;
     saving.set(k, value);
     this.intentMessage = '';
@@ -1936,6 +1939,41 @@ export class App {
       this.intentMessage = T.notSaved;
     } finally {
       saving.delete(k);
+    }
+    this.render();
+  }
+
+  /**
+   * CR-44: "Seen it" on a suggested or shown title marks it seen through tap_marks (which keeps every other field of a
+   * mark, its "Want to see" included), so it waits in the rating queue of its kind as any seen title does. The card
+   * says so, with "Rate it"; the next read of the list leaves the title out. The card's queue and Your ratings are read
+   * again when next shown.
+   */
+  private async markSeen(item: { media: Media; id: number }): Promise<void> {
+    const t = this.ticket();
+    const k = keyOf(item);
+    if (!t || !this.d.backend || this.intending.has(k) || this.seeing.has(k)) return;
+    const seeing = this.seeing;
+    seeing.add(k);
+    this.intentMessage = '';
+    this.render();
+    try {
+      const r = await this.d.backend.rpc('tap_marks', { p_me: t.me, p_items: [{ media: item.media, id: item.id, seen: true, title: null }] });
+      if (!this.still(t) || seeing !== this.seeing) return;
+      if (r.ok) {
+        for (const x of [...(this.news.answer?.items ?? []), ...this.show.forMe]) if (keyOf(x) === k) x.seen = true;
+        this.cardChanged(item);
+        const l = this.ratings;
+        this.ratings = freshRatings({ media: l.media, rating: l.rating, language: l.language });
+      } else if (r.error === 'session_changed') {
+        this.intentMessage = T.sessionChanged;
+        void this.resync();
+      } else this.intentMessage = r.error === 'too_many' ? T.tooMany : T.notSaved;
+    } catch {
+      if (!this.still(t) || seeing !== this.seeing) return;
+      this.intentMessage = T.notSaved;
+    } finally {
+      seeing.delete(k);
     }
     this.render();
   }
@@ -2313,17 +2351,22 @@ export class App {
     return this.intending.has(k) ? this.intending.get(k)! : intentOf(x);
   }
 
-  /** AC-66: "Want to see" and "Not for me" on a suggested or shown title, each pressed again to take it back. */
-  private intentControls(x: { media: Media; id: number; name: string | null; want: boolean; intent?: Intent }): HTMLElement {
+  /** AC-66: "Want to see" and "Not for me" on a suggested or shown title, each pressed again to take it back; CR-44:
+   * "Seen it", after which the card says the title waits on Rate. */
+  private intentControls(x: { media: Media; id: number; name: string | null; want: boolean; intent?: Intent; seen?: boolean }): HTMLElement {
     const k = keyOf(x);
+    if (x.seen)
+      return h('div', { class: 'intents' }, h('p', { class: 'small', role: 'status', 'data-key': `seen-note-${k}` }, T.seenNote, ' ',
+        h('a', { href: '#/card', 'data-key': `rate-it-${k}`, onclick: () => { this.kind = x.media; } }, T.rateIt)));
     const now = this.intentNow(x);
-    const saving = this.intending.has(k) ? 'true' : null;
+    const saving = this.intending.has(k) || this.seeing.has(k) ? 'true' : null;
     const press = (v: 'want' | 'not_for_me') => void this.setIntent(x, now === v ? null : v);
     return h('div', { class: 'intents' },
       h('div', { class: 'row', role: 'group', 'aria-label': `Your view of ${x.name ?? 'this title'}` },
         // aria-disabled, not disabled, while saving: a disabled button would drop the keyboard focus (F2-1)
         h('button', { type: 'button', class: 'button quiet', 'data-key': `want-${k}`, 'aria-pressed': String(now === 'want'), 'aria-disabled': saving, onclick: () => press('want') }, T.wantToSee),
-        h('button', { type: 'button', class: 'button quiet', 'data-key': `not-${k}`, 'aria-pressed': String(now === 'not_for_me'), 'aria-disabled': saving, onclick: () => press('not_for_me') }, T.notForMe)),
+        h('button', { type: 'button', class: 'button quiet', 'data-key': `not-${k}`, 'aria-pressed': String(now === 'not_for_me'), 'aria-disabled': saving, onclick: () => press('not_for_me') }, T.notForMe),
+        h('button', { type: 'button', class: 'button quiet', 'data-key': `seen-${k}`, 'aria-disabled': saving, onclick: () => void this.markSeen(x) }, T.seenIt)),
       now === 'not_for_me' ? h('p', { class: 'small muted' }, T.notForMeNote) : null);
   }
 

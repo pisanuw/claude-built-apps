@@ -48,7 +48,8 @@ Address: `https://movie-recommender.hintwise.org`.
   not seen. It shows no other rating. "Keep to myself" takes single titles out.
 - **We disagree** (Lists): the titles you have both rated two or more steps apart, with both ratings.
 - **Want to see** and **Not for me** on a suggested or shown title: "Want to see" is a badge only you see; "Not for
-  me" takes the title out of New for both and Show me. Press either again to take it back.
+  me" takes the title out of New for both and Show me. Press either again to take it back. **Seen it** marks the title
+  seen, so it waits on Rate for your rating and leaves those lists.
 
 A later milestone adds what you can stream tonight (see the plan in the project's records).
 
