@@ -449,6 +449,99 @@ describe('AC-52: candidates, seeds and details', () => {
   });
 });
 
+describe('R4.1-3: save_titles records a title TMDB no longer knows', () => {
+  it('a gone title the caller rated or that is a seed is recorded as checked, with no details; others are skipped', async () => {
+    await title('movie', { id: 1, recs: [11, 12] });
+    await rate(A, 'movie', 1, 4);
+    await title('movie', { id: 2, makers: [7], cast: [1], recs: [40] }); // A's, with details and a listing
+    await rate(A, 'movie', 2, 3);
+    await rate(A, 'movie', 3, 1); // A's, stored nowhere
+    await title('movie', { id: 12, details: false }); // A's seed with a listing
+    const before = await d.su<{ fetched_at: string }>(`select fetched_at::text from ${S}.titles where tmdb_id = 2`);
+    const items = [
+      { media: 'movie', id: 2, gone: true },
+      { media: 'movie', id: 3, gone: true },
+      { media: 'movie', id: 11, gone: true }, // a seed stored nowhere
+      { media: 'movie', id: 12, gone: true },
+      { media: 'movie', id: 31, gone: true }, // nobody's reason: skipped
+    ];
+    expect(await d.rpc(A, 'save_titles', [A, items])).toEqual({ ok: true, saved: 4 });
+    const rows = await d.su<{ tmdb_id: number; name: string | null; runtime: number | null; maker_ids: number[]; cast_ids: number[]; rec_ids: number[]; checked: boolean; listing: boolean }>(
+      `select tmdb_id, name, runtime, maker_ids, cast_ids, rec_ids, details_at is not null as checked, fetched_at is not null as listing from ${S}.titles where tmdb_id in (2, 3, 11, 12, 31) order by tmdb_id`);
+    expect(rows).toEqual([
+      { tmdb_id: 2, name: 'Invented movie 2', runtime: null, maker_ids: [], cast_ids: [], rec_ids: [], checked: true, listing: true },
+      { tmdb_id: 3, name: null, runtime: null, maker_ids: [], cast_ids: [], rec_ids: [], checked: true, listing: false },
+      { tmdb_id: 11, name: null, runtime: null, maker_ids: [], cast_ids: [], rec_ids: [], checked: true, listing: false },
+      { tmdb_id: 12, name: 'Invented movie 12', runtime: null, maker_ids: [], cast_ids: [], rec_ids: [], checked: true, listing: true },
+    ]);
+    // the listing and its time are kept
+    expect(await d.su(`select fetched_at::text from ${S}.titles where tmdb_id = 2`)).toEqual(before);
+    // gone: false is an ordinary item
+    expect(await d.rpc(A, 'save_titles', [A, [{ media: 'movie', id: 2, gone: false, title: titleItem(2) }]])).toEqual({ ok: true, saved: 1 });
+    // nothing asks for them again, and a nameless one is no candidate
+    expect((await d.rpc<{ items: unknown[] }>(A, 'missing_details')).items).toEqual([]);
+    expect((await d.rpc<{ missing: number[] }>(A, 'my_seeds', ['movie'])).missing).toEqual([]);
+  });
+
+  it('a gone item carries nothing else, and gone must be a boolean', async () => {
+    await rate(A, 'movie', 2, 3);
+    for (const it of [
+      { media: 'movie', id: 2, gone: true, title: titleItem(2) },
+      { media: 'movie', id: 2, gone: true, details: { runtime: 1, makers: [], cast: [], recs: [] } },
+      { media: 'movie', id: 2, gone: true, well_known: true },
+      { media: 'movie', id: 2, gone: 'yes' },
+      { media: 'movie', id: 2, gone: 1 },
+    ]) expect([it, await d.rpc(A, 'save_titles', [A, [it]])]).toEqual([it, { ok: false, error: 'bad_input' }]);
+    expect(await count(`select count(*) as n from ${S}.titles`)).toBe(0);
+    // well_known false and null details are nothing, so allowed
+    expect(await d.rpc(A, 'save_titles', [A, [{ media: 'movie', id: 2, gone: true, well_known: false, title: null, details: null }]])).toEqual({ ok: true, saved: 1 });
+  });
+
+  it('a record of a gone title stored nowhere is not made at a full catalog; a stored one is still marked checked', async () => {
+    await title('movie', { id: 1, recs: [11] });
+    await rate(A, 'movie', 1, 4);
+    await title('movie', { id: 2 });
+    await rate(A, 'movie', 2, 3);
+    await d.su(`insert into ${S}.titles (media, tmdb_id, name, fetched_at) select 'tv', g, 'Invented Filler', now() from generate_series(1, 49998) g`);
+    await rate(A, 'tv', 1, 4); // keeps one filler row
+    expect(await count(`select count(*) as n from ${S}.titles`)).toBe(50000);
+    expect(await d.rpc(A, 'save_titles', [A, [{ media: 'movie', id: 2, gone: true }, { media: 'movie', id: 11, gone: true }]])).toEqual({ ok: true, saved: 2 });
+    expect(await count(`select count(*) as n from ${S}.titles where media = 'movie' and tmdb_id = 11`)).toBe(0);
+    expect(await count(`select count(*) as n from ${S}.titles where media = 'movie' and tmdb_id = 2 and details_at is not null and maker_ids = '{}'`)).toBe(1);
+    expect(await count(`select count(*) as n from ${S}.titles`)).toBe(50000);
+  });
+});
+
+describe('R4.1-6: the rules of D-93 and D-94', () => {
+  it('my_seeds\' missing leaves out titles the caller marked seen or "Not for me", seeds and well-known alike', async () => {
+    await title('movie', { id: 1, recs: [50, 51, 52] });
+    await rate(A, 'movie', 1, 4);
+    for (const [id, votes] of [[60, 9], [61, 8], [62, 7]] as const) await title('movie', { id, votes, wellKnown: true, details: false });
+    await rate(A, 'movie', 61, null, { seen: true }); // seen well-known title without details
+    await rate(A, 'movie', 62, null, { seen: false, intent: 'not_for_me' });
+    await rate(A, 'movie', 51, null, { seen: true }); // a seen seed
+    await rate(B, 'movie', 60, null, { seen: true }); // B's marks change nothing of A's
+    expect((await d.rpc<{ missing: number[] }>(A, 'my_seeds', ['movie'])).missing).toEqual([50, 52, 60]);
+  });
+
+  it('missing lists candidates whose details are not stored; one with details and a blanked listing is not in it', async () => {
+    await title('movie', { id: 1, recs: [50] });
+    await rate(A, 'movie', 1, 4);
+    await title('movie', { id: 50, name: null });
+    expect((await d.rpc<{ missing: number[] }>(A, 'my_seeds', ['movie'])).missing).toEqual([]);
+  });
+
+  it('_well_known holds at most 500 titles of the kind, by votes, with a name', async () => {
+    await d.su(`insert into ${S}.titles (media, tmdb_id, name, vote_count, well_known, fetched_at) select 'movie', g, 'Invented ' || g, 1000 - g, true, now() from generate_series(1, 501) g`);
+    await d.su(`insert into ${S}.titles (media, tmdb_id, name, vote_count, well_known, fetched_at) values ('movie', 9000, null, 100000, true, now()), ('tv', 9001, 'Invented Series', 100000, true, now())`);
+    const ids = (await d.su<{ tmdb_id: number }>(`select tmdb_id from ${S}._well_known('movie')`)).map((r) => r.tmdb_id);
+    expect(ids.length).toBe(500);
+    expect(ids[0]).toBe(1);
+    expect(ids).not.toContain(501);
+    expect(ids).not.toContain(9000);
+  });
+});
+
 describe('AC-59: the weights are section 5\'s constants, and nothing learns them', () => {
   it('the migration writes the weights and the factors as constants; no table holds a weight', async () => {
     const sql = MIGRATIONS[3];

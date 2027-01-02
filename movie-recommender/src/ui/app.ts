@@ -39,8 +39,9 @@ export const GRID_PAGE_TRIES = 10;
 export const GRID_RUN_PAGES = 30;
 /** AC-52: the most candidates whose details one visit fetches (a visit: one page load, per kind). */
 export const CANDIDATE_DETAILS = 100;
-/** AC-52: the rounds of missing_details (40 titles each) one visit takes to complete the person's own rated titles. */
-export const OWN_DETAIL_ROUNDS = 5;
+/** AC-52: the most rounds of missing_details (40 titles each) one run takes to complete the person's own rated titles:
+ * 250 × 40 is 10,000, the most marks a person can hold (AC-25), so every rated title is reached (the re-check of AC-52). */
+export const OWN_DETAIL_ROUNDS = 250;
 /** TMDB's most-voted list is read this many pages at a time. */
 export const TOP_PARALLEL = 5;
 
@@ -1445,7 +1446,7 @@ export class App {
       for (const id of ids) this.refreshed.add(`${kind}:${id}`);
       for (let i = 0; i < ids.length; i += MAX_DETAIL_IDS) {
         try {
-          const got = await this.d.backend.details(kind, ids.slice(i, i + MAX_DETAIL_IDS));
+          const got = (await this.d.backend.details(kind, ids.slice(i, i + MAX_DETAIL_IDS))).items;
           if (!this.still(t)) return;
           if (!got.length) continue;
           const r = await this.d.backend.rpc('save_titles', { p_me: t.me, p_items: got.map(saveItem) });
@@ -1467,8 +1468,8 @@ export class App {
   // ---- milestone 4: New for both ---------------------------------------------------------------------------------
 
   /**
-   * AC-52: this visit's completion of the person's own rated titles' details (run once a page load; again when the
-   * last run could not fetch everything). True when every fetch worked.
+   * AC-52: the completion of the person's own rated titles' details at the first status read of a page load (New for
+   * both runs it again at each opening, R4.1-2). True when every fetch worked.
    */
   private ownDetails(): Promise<boolean> {
     const run = this.ownRun ?? (this.ownRun = this.completeDetails());
@@ -1476,15 +1477,17 @@ export class App {
   }
 
   /**
-   * missing_details, then /api/details and save_titles for those titles, in rounds of 40, until none is missing, a
-   * round saves nothing, or OWN_DETAIL_ROUNDS have run. A title TMDB no longer knows is asked once a visit.
+   * missing_details, then /api/details and save_titles for those titles, in rounds of 40, until none is missing (AC-52:
+   * every rated title, the whole backlog included). A title TMDB no longer knows is recorded as checked (R4.1-3); a
+   * title whose fetch failed is not asked again in the same run. True only when missing_details finally answers with
+   * no title: false while any of the person's own rated titles is still without details, which shows "Some titles could
+   * not be checked" (AC-61).
    */
   private async completeDetails(): Promise<boolean> {
     const t = this.ticket();
     if (!t || !this.d.backend) return false;
     const tried = new Set<string>();
-    let ok = true;
-    for (let round = 0; round < OWN_DETAIL_ROUNDS; round++) {
+    for (let round = 0; ; round++) {
       let r;
       try {
         r = await this.d.backend.rpc<{ me: string; items: { media: Media; id: number }[] }>('missing_details');
@@ -1492,15 +1495,13 @@ export class App {
         return false;
       }
       if (!this.still(t) || !r.ok || r.me !== t.me) return false;
+      if (!r.items.length) return true;
       const fresh = r.items.filter((x) => !tried.has(keyOf(x)));
-      if (!fresh.length) break;
+      if (!fresh.length || round >= OWN_DETAIL_ROUNDS) return false;
       for (const x of fresh) tried.add(keyOf(x));
       const got = await this.fetchDetails(fresh, t);
-      if (!got) return false;
-      if (got.failed) ok = false;
-      if (!got.saved) break;
+      if (!got || !got.saved) return false;
     }
-    return ok;
   }
 
   /**
@@ -1515,11 +1516,14 @@ export class App {
       const ids = keys.filter((k) => k.media === kind).map((k) => k.id);
       for (let i = 0; i < ids.length; i += MAX_DETAIL_IDS) {
         try {
-          const got = await this.d.backend!.details(kind, ids.slice(i, i + MAX_DETAIL_IDS));
+          const asked = ids.slice(i, i + MAX_DETAIL_IDS);
+          const got = await this.d.backend!.details(kind, asked);
           if (!this.still(t)) return null;
-          if (got.length < Math.min(MAX_DETAIL_IDS, ids.length - i)) failed = true;
-          if (!got.length) continue;
-          const r = await this.d.backend!.rpc<{ saved: number }>('save_titles', { p_me: t.me, p_items: got.map(saveItem) });
+          // a title TMDB no longer knows is checked, not failed: it is recorded so that it is not asked again (R4.1-3)
+          if (got.items.length + got.gone.length < asked.length) failed = true;
+          const items = [...got.items.map(saveItem), ...got.gone.map((id) => ({ media: kind, id, gone: true }))];
+          if (!items.length) continue;
+          const r = await this.d.backend!.rpc<{ saved: number }>('save_titles', { p_me: t.me, p_items: items });
           if (!this.still(t)) return null;
           if (r.ok) saved += r.saved;
           else {
@@ -1550,10 +1554,12 @@ export class App {
     n.state = 'working';
     n.step = T.newChecking;
     this.render();
-    // the last run of this visit could not fetch everything: try it once more now
-    if (this.ownRun && !(await this.ownRun)) this.ownRun = null;
+    // the person's own titles are completed again at each opening (R4.1-2): titles rated since the last run have no
+    // details yet; when nothing is missing this costs one missing_details call
+    if (this.ownRun) await this.ownRun;
     if (!still()) return;
-    const ownOk = await this.ownDetails();
+    this.ownRun = this.completeDetails();
+    const ownOk = await this.ownRun;
     if (!still()) return;
     n.partial = !ownOk;
     try {

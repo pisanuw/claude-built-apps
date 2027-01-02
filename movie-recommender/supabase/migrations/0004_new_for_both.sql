@@ -147,8 +147,8 @@ $$;
 -- affinity is the sum over the four fifths, divided by their number + 2; the recommended-by part counts only titles
 -- of the other four). Over every pair of a liked title (3 or 4) and one not liked (1 or 2), `ours` is how often the
 -- liked one scores higher, ties half; `popular` the same for the vote count alone (a title with no stored count
--- counts 0). It passes with at least 10 liked, 5 not liked and a lead of at least 0.05. ours and popular are
--- rounded to 4 decimals for the page; passes is decided on the exact values.
+-- counts 0); both counted as a rank sum (R4.1-4). It passes with at least 10 liked, 5 not liked and a lead of at
+-- least 0.05. ours and popular are rounded to 4 decimals for the page; passes is decided on the exact values.
 create or replace function app_movie_recommender._test(p_user uuid, p_media text) returns jsonb
 language sql stable security definer set search_path = '' as $$
   with t as (
@@ -190,10 +190,22 @@ language sql stable security definer set search_path = '' as $$
       left join rech on rech.id = t.id
   ),
   cnt as (select count(*) filter (where sc.rating >= 3) as liked, count(*) filter (where sc.rating <= 2) as not_liked from sc),
+  -- the pairs counted as a rank sum (R4.1-4): titles grouped by equal score (then by equal votes), each group's liked
+  -- titles beat every not-liked title of a lower group and tie half with those of their own; the same exact sums as
+  -- the join of every liked title with every not-liked one, in n log n, not n squared
+  gs as (
+    select count(*) filter (where sc.rating >= 3) as l, count(*) filter (where sc.rating <= 2) as n,
+           coalesce(sum(count(*) filter (where sc.rating <= 2)) over (order by sc.score rows between unbounded preceding and 1 preceding), 0) as below
+    from sc group by sc.score
+  ),
+  gv as (
+    select count(*) filter (where sc.rating >= 3) as l, count(*) filter (where sc.rating <= 2) as n,
+           coalesce(sum(count(*) filter (where sc.rating <= 2)) over (order by sc.votes rows between unbounded preceding and 1 preceding), 0) as below
+    from sc group by sc.votes
+  ),
   pr as (
-    select sum(case when l.score > d.score then 1.0 when l.score = d.score then 0.5 else 0 end) as ours,
-           sum(case when l.votes > d.votes then 1.0 when l.votes = d.votes then 0.5 else 0 end) as popular
-    from sc l join sc d on l.rating >= 3 and d.rating <= 2
+    select (select sum(gs.l * (gs.below + 0.5 * gs.n)) from gs) as ours,
+           (select sum(gv.l * (gv.below + 0.5 * gv.n)) from gv) as popular
   ),
   res as (
     select cnt.liked, cnt.not_liked,
@@ -239,7 +251,8 @@ $$;
 
 -- ---- The functions of the contract (milestone 4) --------------------------------------------------------------
 
--- AC-36, AC-52: writes at most 40 titles {media, id, title, details (optional), well_known (optional)}; no mark is
+-- AC-36, AC-52: writes at most 40 titles {media, id, title, details (optional), well_known (optional)}, or {media, id,
+-- gone: true} for a title TMDB no longer knows (R4.1-3, D-103); no mark is
 -- made (replaces 0002's). A title is written when the caller has a mark on it (as before, R2.1-8), when it comes with
 -- the well-known mark (TMDB's most-voted list, which "New for both" stores), when it is stored as well known already,
 -- or when one of the caller's own Liked or Loved titles recommends it (a seed); the others are skipped. The listing
@@ -253,6 +266,7 @@ declare
   me uuid := app_movie_recommender._me();
   it jsonb;
   mine jsonb;
+  adding integer;
 begin
   if p_me is distinct from me then return app_movie_recommender._no('session_changed'); end if;
   if not exists (select 1 from app_movie_recommender.members m where m.user_id = me) then
@@ -260,6 +274,13 @@ begin
   end if;
   if not app_movie_recommender._valid_keys(p_items, 40) then return app_movie_recommender._no('bad_input'); end if;
   for it in select e from pg_catalog.jsonb_array_elements(p_items) e loop
+    if coalesce(pg_catalog.jsonb_typeof(it -> 'gone'), 'null') not in ('null', 'boolean') then return app_movie_recommender._no('bad_input'); end if;
+    if coalesce((it ->> 'gone')::boolean, false) then
+      -- a title TMDB no longer knows (R4.1-3): nothing else comes with it
+      if coalesce(pg_catalog.jsonb_typeof(it -> 'title'), 'null') <> 'null' or coalesce(pg_catalog.jsonb_typeof(it -> 'details'), 'null') <> 'null'
+         or coalesce((it ->> 'well_known')::boolean, false) then return app_movie_recommender._no('bad_input'); end if;
+      continue;
+    end if;
     if not app_movie_recommender._valid_title(it -> 'title') then return app_movie_recommender._no('bad_input'); end if;
     if coalesce(pg_catalog.jsonb_typeof(it -> 'details'), 'null') <> 'null' and not app_movie_recommender._valid_details(it -> 'details') then
       return app_movie_recommender._no('bad_input');
@@ -289,6 +310,28 @@ begin
   update app_movie_recommender.titles t set well_known = true
   from pg_catalog.jsonb_array_elements(mine) e
   where t.media = e ->> 'media' and t.tmdb_id = (e ->> 'id')::numeric::integer and coalesce((e ->> 'well_known')::boolean, false) and not t.well_known;
+  -- R4.1-3: a title TMDB no longer knows is recorded as checked, with no details (and no listing when none is stored),
+  -- so it is not asked again at every visit; the purge removes the record after 180 days like any details
+  if exists (select 1 from pg_catalog.jsonb_array_elements(mine) e where coalesce((e ->> 'gone')::boolean, false)) then
+    perform app_movie_recommender._lock_catalog();
+    update app_movie_recommender.titles t set runtime = null, maker_ids = '{}', cast_ids = '{}', rec_ids = '{}', details_at = pg_catalog.now()
+    from pg_catalog.jsonb_array_elements(mine) e
+    where t.media = e ->> 'media' and t.tmdb_id = (e ->> 'id')::numeric::integer and coalesce((e ->> 'gone')::boolean, false);
+    select count(*) into adding
+    from pg_catalog.jsonb_array_elements(mine) e
+    where coalesce((e ->> 'gone')::boolean, false)
+      and not exists (select 1 from app_movie_recommender.titles t where t.media = e ->> 'media' and t.tmdb_id = (e ->> 'id')::numeric::integer);
+    -- a record of a missing title is not worth a listing's room: only while the catalog has room for it
+    if adding > 0 and (select count(*) from app_movie_recommender.titles) + adding <= 50000 then
+      insert into app_movie_recommender.titles (media, tmdb_id, maker_ids, cast_ids, rec_ids, details_at)
+      select e ->> 'media', (e ->> 'id')::numeric::integer, '{}', '{}', '{}', pg_catalog.now()
+      from pg_catalog.jsonb_array_elements(mine) e
+      where coalesce((e ->> 'gone')::boolean, false)
+        and not exists (select 1 from app_movie_recommender.titles t where t.media = e ->> 'media' and t.tmdb_id = (e ->> 'id')::numeric::integer)
+      order by e ->> 'media', (e ->> 'id')::numeric::integer
+      on conflict (media, tmdb_id) do nothing;
+    end if;
+  end if;
   return pg_catalog.jsonb_build_object('ok', true, 'saved', pg_catalog.jsonb_array_length(mine));
 end $$;
 
@@ -314,8 +357,8 @@ begin
 end $$;
 
 -- AC-52: ids, the titles the caller's own Liked or Loved titles of a kind recommend (at most 500, most recommended
--- first), and missing (DEVIATION, D-93): the caller's candidates of that kind whose details or listing are not stored,
--- at most 100, seeds first (most recommended first), then well-known titles by votes; titles the caller marked seen
+-- first), and missing (DEVIATION, D-93): the caller's candidates of that kind whose details are not stored (a
+-- listing alone blanked is not asked for, R4.1-6, D-105), at most 100, seeds first (most recommended first), then well-known titles by votes; titles the caller marked seen
 -- or "Not for me" left out. The page fetches those (at most 100 a visit) before it asks new_for_both.
 create or replace function app_movie_recommender.my_seeds(p_media text) returns jsonb
 language plpgsql stable security definer set search_path = '' as $$

@@ -108,7 +108,7 @@ async function readJson(res: Response): Promise<unknown> {
   try {
     text = await res.text();
   } catch {
-    // the body was cut off, or the call's deadline passed while it came (R3.2-3)
+    // the body was cut off (the time limits are applied while it comes, in api.ts withDeadline, R3.2-3)
     throw new TmdbError('unreachable');
   }
   if (text.length > MAX_TMDB_BYTES) throw new TmdbError('unreachable');
@@ -206,17 +206,27 @@ export function mapDetails(media: Media, raw: unknown): Details {
 /**
  * Up to 20 titles of one kind, by id, from TMDB's details (AC-36: a blanked title fetched again; AC-52: the details),
  * one request each with `credits` and `recommendations` appended. TMDB's details give `genres` as objects where a list
- * gives `genre_ids`; the listing mapping is otherwise the list's. An id TMDB no longer knows (404) is left out; a
- * refused or failed request fails the whole call, as one word.
+ * gives `genre_ids`; the listing mapping is otherwise the list's. An id TMDB no longer knows (404) is left out of
+ * `items` and listed in `gone`, so the page can record it as checked (R4.1-3); an answer that is not the title asked
+ * for is left out of both; a refused or failed request fails the whole call, as one word.
  */
-export async function details(media: Media, ids: readonly number[], token: string | undefined, fetchImpl: typeof fetch): Promise<DetailItem[]> {
+export async function details(
+  media: Media,
+  ids: readonly number[],
+  token: string | undefined,
+  fetchImpl: typeof fetch,
+): Promise<{ items: DetailItem[]; gone: number[] }> {
+  const gone: number[] = [];
   const got = await Promise.all(
     ids.map(async (id) => {
       let body: unknown;
       try {
         body = await get(`/${media}/${id}`, { append_to_response: 'credits,recommendations' }, token, fetchImpl);
       } catch (e) {
-        if (e instanceof GoneError) return null;
+        if (e instanceof GoneError) {
+          gone.push(id);
+          return null;
+        }
         throw e;
       }
       if (!body || typeof body !== 'object') return null;
@@ -227,7 +237,7 @@ export async function details(media: Media, ids: readonly number[], token: strin
       return t && t.id === id ? ({ ...t, details: mapDetails(media, r) } as DetailItem) : null;
     }),
   );
-  return got.filter((t): t is DetailItem => t !== null);
+  return { items: got.filter((t): t is DetailItem => t !== null), gone: ids.filter((id) => gone.includes(id)) };
 }
 
 /**

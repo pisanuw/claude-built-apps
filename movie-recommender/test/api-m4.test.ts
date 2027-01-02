@@ -7,6 +7,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { handle, titleParams, type ApiDeps, type HealthMemo, type Membership } from '../src/server/api';
 import { mapDetails } from '../src/server/tmdb';
+import { makeBackend, type AppClient } from '../src/app/backend';
 import { TOP_PAGES, validDetails, type DetailItem } from '../src/core/title';
 import { fakeResult, fakeTmdb, GOOD_TOKEN, type FakeTmdb } from './fake-tmdb';
 
@@ -95,5 +96,25 @@ describe('AC-52: the details /api/details carries', () => {
     expect(items[1].details!.cast).toHaveLength(5);
     for (const c of tmdb.calls) expect(new URL(c.url).searchParams.get('append_to_response')).toBe('credits,recommendations');
     for (const x of items) expect(validDetails(x.details!)).toBe(true);
+    expect((body(r) as { gone: number[] }).gone).toEqual([]);
+  });
+
+  it('R4.1-3: an id TMDB no longer knows (404) is listed in gone, in the order asked, and left out of items', async () => {
+    // 200999 and 200998 are beyond the made-up list
+    const r = await get('/api/details?kind=tv&ids=200999,200003,200998');
+    expect(r.status).toBe(200);
+    const b = body(r) as { items: DetailItem[]; gone: number[] };
+    expect(b.items.map((x) => x.id)).toEqual([200003]);
+    expect(b.gone).toEqual([200999, 200998]);
+  });
+});
+
+describe('R4.1-3: the page\'s client reads gone', () => {
+  const client = { auth: { getSession: async () => ({ data: { session: { access_token: 't' } } }) }, rpc: async () => ({ data: null, error: null }) } as unknown as AppClient;
+  const answering = (b: unknown) => makeBackend(client, async () => Response.json(b));
+  it('counts as gone only ids that were asked for, and no gone field as none', async () => {
+    expect(await answering({ items: [], gone: [5, 99, '6'] }).details('movie', [5, 6])).toEqual({ items: [], gone: [5] });
+    expect(await answering({ items: [] }).details('movie', [5])).toEqual({ items: [], gone: [] });
+    await expect(answering({ gone: [5] }).details('movie', [5])).rejects.toThrow();
   });
 });

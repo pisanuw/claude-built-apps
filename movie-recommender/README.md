@@ -39,6 +39,8 @@ Address: `https://movie-recommender.hintwise.org`.
   model. The list is headed "These are guesses" unless "Test my suggestions" passes for both of you: each title you
   rated is hidden in turn and scored from the rest, and the test passes when it puts titles you liked above ones you
   did not at least 5 points more often than ordering by popularity does. Each of you sees only your own numbers.
+  Someone who writes made-up title facts into the app's database, outside the app's pages, can learn from New for both
+  what the other thought of a title they pick; the Accept screen and About say so (accepted while both are invited).
 
 A later milestone adds what you can stream tonight (see the plan in the project's records).
 
@@ -86,8 +88,10 @@ npm run e2e        # Playwright: two people on a stand-in back end; MR_CHROMIUM=
   timing of New for both (AC-60) need a real Postgres:
   `MR_PG_URL=postgres://postgres:race@127.0.0.1:55441/postgres` (CI starts one).
 - The function at `/api/*` (`src/server/`) holds `TMDB_READ_TOKEN`. Tests and builds use made-up TMDB answers only.
-  `/api/search` takes names in a POST body only and logs nothing. Each TMDB request has a 3-second limit and each call
-  8 seconds, so a slow TMDB answers the function's own 503 and an import stops with "Try again", keeping what it found.
+  `/api/search` takes names in a POST body only and logs nothing. Each TMDB request, its body included, has a
+  3-second limit and each call 8 seconds, so a TMDB that is slow to answer or to send its body gets the function's own
+  503, and an import stops with "Try again", keeping what it found. `/api/details` lists the ids TMDB no longer knows
+  in `gone`, and the page records them as checked.
   The scoring of New for both is in the database only (`0004_new_for_both.sql`); `test/score-ref.ts` writes section
   5's formula a second time for the tests. The import's parser is `src/core/imports.ts`;
   every test file is invented.

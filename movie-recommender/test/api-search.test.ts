@@ -180,6 +180,60 @@ describe('AC-51: POST /api/search', () => {
     expect(never.signal.aborted).toBe(false);
   });
 
+  // R3.2-3 reopened (review-m4-r1.md, the reviewer's probe): TMDB sends its headers at once and then the body does
+  // not finish; the limits still end the call, and the request's signal is aborted
+  for (const [which, deaf] of [['deadline', false], ['limit', false], ['deadline', true]] as const)
+    it(`R3.2-3: a body that does not finish${deaf ? ' and ignores its signal' : ''} is cut off by the ${which === 'deadline' ? 'call\'s deadline' : 'request\'s own limit'}: 503 unreachable`, async () => {
+      const deadline = new AbortController();
+      const limit = new AbortController();
+      let saw: AbortSignal | undefined;
+      let sent = false;
+      const slowBody = (async (_i: RequestInfo | URL, init?: RequestInit) => {
+        saw = init?.signal ?? undefined;
+        sent = true;
+        // one byte, then nothing; like undici, the body errors when the request's signal aborts
+        const stream = new ReadableStream<Uint8Array>({
+          start(c) {
+            c.enqueue(new TextEncoder().encode('{'));
+            if (!deaf) init?.signal?.addEventListener('abort', () => c.error(new DOMException('aborted', 'AbortError')));
+          },
+        });
+        return new Response(stream, { status: 200, headers: { 'content-type': 'application/json' } });
+      }) as typeof fetch;
+      let settled = false;
+      const p = handle({ method: 'GET', path: '/api/details?kind=movie&ids=11', headers: { authorization: 'Bearer t' } },
+        deps({ tmdbFetch: slowBody, deadline: () => deadline.signal, requestLimit: () => limit.signal })).then((r) => {
+        settled = true;
+        return r;
+      });
+      while (!sent) await new Promise((r) => setTimeout(r, 0));
+      for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 0));
+      // the headers came; the body has not: nothing answered yet
+      expect(settled).toBe(false);
+      (which === 'deadline' ? deadline : limit).abort();
+      const r = await p;
+      expect([r.status, json(r)]).toEqual([503, { error: 'tmdb', tmdb: 'unreachable' }]);
+      expect(saw?.aborted).toBe(true);
+    });
+
+  it('R3.2-3, the nearest case: a whole body that comes in pieces is read, and a 404 still leaves the title out', async () => {
+    const pieces = (async () => {
+      const text = JSON.stringify({ page: 1, results: [], total_pages: 1 });
+      const stream = new ReadableStream<Uint8Array>({
+        start(c) {
+          for (const ch of text) c.enqueue(new TextEncoder().encode(ch));
+          c.close();
+        },
+      });
+      return new Response(stream, { status: 200 });
+    }) as typeof fetch;
+    expect(json(await post({ kind: 'movie', names: ['Orchard Lane'] }, 'Bearer t', deps({ tmdbFetch: pieces })))).toEqual({ results: [[]] });
+    const gone = (async () => new Response('{"status_code":34}', { status: 404 })) as typeof fetch;
+    const d = await handle({ method: 'GET', path: '/api/details?kind=movie&ids=5', headers: { authorization: 'Bearer t' } }, deps({ tmdbFetch: gone }));
+    expect(d.status).toBe(200);
+    expect(json(d)).toEqual({ items: [], gone: [5] });
+  });
+
   it('R3.2-3: the default limit of one request is 3 seconds, well inside the call\'s 8', async () => {
     expect(TMDB_REQUEST_MS).toBe(3_000);
     expect(TMDB_REQUEST_MS * 2).toBeLessThan(API_DEADLINE_MS);

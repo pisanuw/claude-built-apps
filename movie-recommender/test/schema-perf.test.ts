@@ -3,7 +3,8 @@
  * 1,000 candidates (500 well-known titles, 500 seeds) and 500 ratings each, new_for_both answers in under 2 seconds,
  * and in at most 8 times the time it takes with 250 candidates, best of five runs each. Both people's tests pass in
  * the fixture, so both are computed (the slowest path). In CI a missing address fails the test; outside CI it is
- * skipped without one. Each size gets a database of its own, dropped at the end. Every title is invented.
+ * skipped without one. Each size gets a database of its own, dropped at the end. Every title is invented. R4.1-4:
+ * `_test` alone with 1,000 and 4,000 ratings, as the mark cap allows many more than AC-60's 500.
  */
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
@@ -50,7 +51,7 @@ describe.skipIf(!URL_)('AC-60: new_for_both on a real Postgres', () => {
   let admin: pg.Client;
   const clients: pg.Client[] = [];
 
-  async function database(n: number): Promise<pg.Client> {
+  async function database(n: number, fixture: (n: number) => string = fixtureSql): Promise<pg.Client> {
     const name = `mr_perf_${n}_${randomUUID().replace(/-/g, '')}`;
     await admin.query(`create database ${name}`);
     made.push(name);
@@ -67,7 +68,7 @@ describe.skipIf(!URL_)('AC-60: new_for_both on a real Postgres', () => {
     await c.query(`insert into auth.users (id, email) values ('${A}', 'a@example.com'), ('${B}', 'b@example.com')`);
     const g = await c.query<{ id: string }>(`insert into ${S}.groups (started_by) values ('${A}') returning id`);
     await c.query(`insert into ${S}.members (user_id, group_id) values ('${A}', $1), ('${B}', $1)`, [g.rows[0].id]);
-    await c.query(fixtureSql(n));
+    await c.query(fixture(n));
     await c.query('analyze');
     return c;
   }
@@ -122,4 +123,39 @@ describe.skipIf(!URL_)('AC-60: new_for_both on a real Postgres', () => {
     expect(b.ms).toBeLessThan(2000);
     expect(b.ms).toBeLessThanOrEqual(8 * s.ms);
   }, 120_000);
+
+  it('R4.1-4: _test grows about with the ratings, not their square: 4,000 ratings in under 2 seconds and at most 8 times 1,000', async () => {
+    const big = await database(4000, ratingsSql);
+    const small = await database(1000, ratingsSql);
+    const time = async (c: pg.Client) => {
+      let ms = Infinity;
+      let answer: { liked: number; not_liked: number } | undefined;
+      for (let i = 0; i < 4; i++) {
+        const t0 = performance.now();
+        const r = await c.query<{ r: { liked: number; not_liked: number } }>(`select ${S}._test($1, 'movie') as r`, [A]);
+        if (i > 0) ms = Math.min(ms, performance.now() - t0);
+        answer = r.rows[0].r;
+      }
+      return { ms, answer: answer! };
+    };
+    const b = await time(big);
+    const s = await time(small);
+    expect(b.answer).toMatchObject({ liked: 2000, not_liked: 2000 });
+    expect(s.answer).toMatchObject({ liked: 500, not_liked: 500 });
+    console.info(`R4.1-4: _test best of three: ${b.ms.toFixed(1)} ms with 4,000 ratings, ${s.ms.toFixed(1)} ms with 1,000 (ratio ${(b.ms / s.ms).toFixed(2)})`);
+    expect(b.ms).toBeLessThan(2000);
+    expect(b.ms).toBeLessThanOrEqual(8 * s.ms);
+  }, 120_000);
 });
+
+/** A rates n films, half liked, with the features of the AC-60 fixture (R4.1-4's timing of _test alone). */
+function ratingsSql(n: number): string {
+  return `
+    insert into ${S}.titles (media, tmdb_id, name, original_name, genre_ids, maker_ids, cast_ids, year, vote_count, rec_ids, fetched_at, details_at, runtime)
+      select 'movie', g, 'Invented Rated ' || g, 'Invented Rated ' || g, array[(g % 20) + 1, ((g / 20) % 20) + 21], array[(g % 300) + 1],
+             array[(g % 2000) + 1, ((g + 400) % 2000) + 1, ((g + 800) % 2000) + 1], 1950 + g % 70, g % 500,
+             array[((g * 7) % ${n}) + 1, ((g * 13) % ${n}) + 1], now(), now(), 100
+      from generate_series(1, ${n}) g;
+    insert into ${S}.marks (user_id, media, tmdb_id, seen, rating)
+      select '${A}', 'movie', g, true, case when g % 2 = 0 then 3 + (g / 2) % 2 else 1 + (g / 2) % 2 end from generate_series(1, ${n}) g;`;
+}

@@ -115,8 +115,9 @@ export interface Backend {
   rpc<T>(fn: string, args?: Record<string, unknown>): Promise<Answer<T>>;
   /** One page of the most-voted titles of a kind and decade, in one original language or any (AC-27, AC-28). */
   titles(kind: Media, page: number, decade?: number, language?: string | null): Promise<TitlePage>;
-  /** The listing fields of up to 20 titles of a kind, fetched again (AC-36), with their details (AC-52). */
-  details(kind: Media, ids: number[]): Promise<DetailItem[]>;
+  /** The listing fields of up to 20 titles of a kind, fetched again (AC-36), with their details (AC-52), and the ids
+   * asked for that TMDB no longer knows (R4.1-3). */
+  details(kind: Media, ids: number[]): Promise<{ items: DetailItem[]; gone: number[] }>;
   /** One page (1 to 25) of TMDB's most-voted titles of a kind, which "New for both" stores as well known (AC-52). */
   topTitles(kind: Media, page: number): Promise<TitlePage>;
   /** At most 5 results for each of up to 20 names of a kind, in a POST body (AC-45, AC-51). */
@@ -172,10 +173,12 @@ export function makeBackend(client: AppClient, apiFetch: ApiFetch): Backend {
       return body;
     },
 
-    async details(kind: Media, ids: number[]): Promise<DetailItem[]> {
-      const body = await api<{ items: DetailItem[] }>(`/api/details?kind=${kind}&ids=${ids.join(',')}`);
+    async details(kind: Media, ids: number[]): Promise<{ items: DetailItem[]; gone: number[] }> {
+      const body = await api<{ items: DetailItem[]; gone?: unknown }>(`/api/details?kind=${kind}&ids=${ids.join(',')}`);
       if (!Array.isArray(body.items)) throw new BackendError('tmdb');
-      return body.items;
+      // only ids that were asked for count as gone
+      const gone = Array.isArray(body.gone) ? ids.filter((id) => (body.gone as unknown[]).includes(id)) : [];
+      return { items: body.items, gone };
     },
 
     async topTitles(kind: Media, page: number): Promise<TitlePage> {

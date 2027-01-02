@@ -224,14 +224,114 @@ describe('AC-52: each visit completes the details of the person\'s own rated tit
     expect(w.rest.calls.filter((c) => c.url.endsWith('/missing_details')).every((c) => c.who === A.id)).toBe(true);
   });
 
-  it('a title TMDB does not know is asked once a visit, and the rounds stop', async () => {
+  const bare = async () => Number((await w.rest.su<{ n: number }>(`select count(*)::int as n from ${S}.marks m left join ${S}.titles t on t.media = m.media and t.tmdb_id = m.tmdb_id
+    where m.user_id = $1 and m.rating is not null and t.details_at is null`, [A.id]))[0].n);
+  /** The number of A's rated titles without details when "New for both" is first asked, read before it runs. */
+  function bareAtFirstList(): { value: number | null } {
+    const seen: { value: number | null } = { value: null };
+    w.rest.hold = (fn, who) => {
+      if (fn !== 'new_for_both' || who !== A.id || seen.value !== null) return;
+      seen.value = -1;
+      return bare().then((n) => void (seen.value = n));
+    };
+    return seen;
+  }
+
+  it('R4.1-3: a title TMDB no longer knows is recorded as checked: no note, and not asked again at the next opening', async () => {
+    await ready();
     await w.rest.rpc(A.id, 'set_marks', { p_me: A.id, p_items: [{ media: 'movie', id: 999999, seen: true, rating: 4, skipped: false, title: null }] });
-    await open(A, '#/rate');
-    await until(() => detailIds().length > 0, 'the details asked');
+    await open(A);
+    await done();
+    expect(detailIds().filter((id) => id === 999999)).toEqual([999999]);
+    const row = (await w.rest.su<{ name: string | null; rec_ids: number[]; maker_ids: number[]; checked: boolean }>(
+      `select name, rec_ids, maker_ids, details_at is not null as checked from ${S}.titles where media = 'movie' and tmdb_id = 999999`))[0];
+    expect(row).toEqual({ name: null, rec_ids: [], maker_ids: [], checked: true });
+    expect(await bare()).toBe(0);
+    expect(w.root.textContent).not.toContain(T.someUnchecked);
+    // New for both opened again in the same page load: the own titles are completed again, and the gone one is not asked
+    location.hash = '#/lists';
+    await until(() => !byKey('new-heading'));
+    const asked = w.rest.calls.filter((c) => c.url.endsWith('/missing_details')).length;
+    location.hash = '#/new';
+    await until(() => w.rest.calls.filter((c) => c.url.endsWith('/missing_details')).length > asked && !!byKey('new-heading'), 'drawn again');
+    await turns(20);
+    expect(detailIds().filter((id) => id === 999999)).toEqual([999999]);
+    expect(w.root.textContent).not.toContain(T.someUnchecked);
+  });
+
+  it('R4.1-3: 40 gone titles at the head of missing_details do not stop the older ones being completed', async () => {
+    await ready();
+    // 45 older films TMDB knows, then 40 newer ones it does not (ids beyond the made-up list)
+    for (let n = 0; n < 45; n++)
+      await w.rest.su(`insert into ${S}.marks (user_id, media, tmdb_id, seen, rating, updated_at) values ($1, 'movie', $2, true, 4, now() - interval '1 day')`, [A.id, 100001 + n]);
+    for (let n = 0; n < 40; n++)
+      await w.rest.su(`insert into ${S}.marks (user_id, media, tmdb_id, seen, rating, updated_at) values ($1, 'movie', $2, true, 1, now())`, [A.id, 990001 + n]);
+    const first = bareAtFirstList();
+    await open(A);
+    await done();
+    expect(first.value).toBe(0);
+    expect(await bare()).toBe(0);
+    expect(w.root.textContent).not.toContain(T.someUnchecked);
+  });
+
+  it('AC-52 (re-check): a backlog of 230 rated titles without details is completed before the list is worked out', async () => {
+    w.tmdb.total = 400;
+    await ready();
+    await w.rest.su(`insert into ${S}.marks (user_id, media, tmdb_id, seen, rating) select $1, 'movie', 100000 + g, true, case when g % 3 = 0 then 1 else 4 end from generate_series(1, 230) g`, [A.id]);
+    expect(await bare()).toBe(230);
+    const first = bareAtFirstList();
+    await open(A);
+    await done();
+    expect(first.value).toBe(0);
+    expect(w.root.textContent).not.toContain(T.someUnchecked);
+    // each of the 230 asked once
+    const own = detailIds().filter((id) => id > 100000 && id <= 100230);
+    expect(new Set(own).size).toBe(230);
+  });
+
+  it('R4.1-2: titles rated after the page loaded are completed before the list is worked out (the reviewer\'s visit probe)', async () => {
+    // B is ready, with details stored; A opens the app with nothing rated, on another screen
+    await w.rest.su(`insert into ${S}.titles (media, tmdb_id, name, original_name, year, genre_ids, vote_count, fetched_at, maker_ids, cast_ids, rec_ids, runtime, details_at)
+      select 'movie', 300000 + g, 'Rated Invented ' || g, 'Rated Invented ' || g, 1990, array[18], g, now(), '{}', '{}', '{}', 100, now() from generate_series(1, 20) g`);
+    await w.rest.su(`insert into ${S}.marks (user_id, media, tmdb_id, seen, rating) select $1, 'movie', 300000 + g, true, 4 from generate_series(1, 20) g`, [B.id]);
+    await open(A, '#/lists');
+    await until(() => w.rest.calls.some((c) => c.url.endsWith('/missing_details')), 'missing_details asked');
     await turns(40);
-    // the round saved nothing, so the visit asks no more
-    expect(w.rest.calls.filter((c) => c.url.endsWith('/missing_details')).length).toBe(1);
-    expect(detailIds()).toEqual([999999]);
+    // A then rates 20 films in this page load (as set_marks does: listing only, no details)
+    await w.rest.su(`insert into ${S}.titles (media, tmdb_id, name, original_name, year, genre_ids, vote_count, fetched_at)
+      select 'movie', 100000 + g, 'Invented A ' || g, 'Invented A ' || g, 1990, array[18], 5, now() from generate_series(1, 20) g on conflict do nothing`);
+    await w.rest.su(`insert into ${S}.marks (user_id, media, tmdb_id, seen, rating) select $1, 'movie', 100000 + g, true, case when g <= 14 then 4 else 1 end from generate_series(1, 20) g`, [A.id]);
+    const first = bareAtFirstList();
+    location.hash = '#/new';
+    await done();
+    expect(first.value).toBe(0);
+    const stored = Number((await w.rest.su<{ n: number }>(`select count(*)::int as n from ${S}.titles where tmdb_id between 100001 and 100020 and details_at is not null`))[0].n);
+    expect(stored).toBe(20);
+    // reasons can now name A's own titles, not only "Well known"
+    expect(w.root.querySelector('.suggestions')!.textContent).toMatch(/Same director|TMDB recommends it for/);
+  });
+
+  it('AC-61: while one of the person\'s own rated titles could not be fetched, "Some titles could not be checked" shows', async () => {
+    await ready();
+    // a film and a series, asked in calls of their own: the series is saved, the film's call fails
+    await w.rest.rpc(A.id, 'set_marks', { p_me: A.id, p_items: [{ media: 'movie', id: 100007, seen: true, rating: 4, skipped: false, title: null }, { media: 'tv', id: 200008, seen: true, rating: 3, skipped: false, title: null }] });
+    w.tmdb.hold = (u) => (u.pathname === '/3/movie/100007' ? Promise.reject(new TypeError('fetch failed')) : undefined);
+    await open(A);
+    await done();
+    // the next round finds only the film, already tried: the run stops there, and says so
+    expect(await bare()).toBe(1);
+    expect(w.root.textContent).toContain(T.someUnchecked);
+  });
+
+  it('R4.1-3: a candidate TMDB no longer knows is checked, not failed: no note', async () => {
+    await ready();
+    // A's and B's liked film 300002 recommends a film beyond the made-up list: a seed of A's that is gone
+    await w.rest.su(`update ${S}.titles set rec_ids = array[999998] where media = 'movie' and tmdb_id = 300002`);
+    await open(A);
+    await done();
+    expect(detailIds()).toContain(999998);
+    expect(Number((await w.rest.su<{ n: number }>(`select count(*)::int as n from ${S}.titles where media = 'movie' and tmdb_id = 999998 and details_at is not null and name is null`))[0].n)).toBe(1);
+    expect(w.root.textContent).not.toContain(T.someUnchecked);
   });
 });
 

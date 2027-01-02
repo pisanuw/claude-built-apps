@@ -12,7 +12,8 @@
  *   the kind, which "New for both" stores as well known.
  * - `GET /api/details?kind=movie|tv&ids=1,2,...` (at most 20 ids, AC-36, AC-52): the same 401, 400 and 403, else the
  *   listing fields of those titles, mapped the same way, and their details (running time, directors or creators,
- *   first 5 cast, recommendations).
+ *   first 5 cast, recommendations), as `{"items":[...],"gone":[...]}`: `gone` holds the ids TMDB no longer knows
+ *   (404), which the page records as checked (R4.1-3).
  * - `POST /api/search` with the body `{"kind":"movie"|"tv","names":[...]}` (1 to 20 names of 1 to 300 characters,
  *   AC-51): the same 401, 400 and 403, else `{"results":[[...],...]}`, at most 5 mapped results for each name, in the
  *   order of the names. Names come in the body only, never in the address, and no name is logged (AC-45): an
@@ -81,8 +82,9 @@ export const API_DEADLINE_MS = 8_000;
 export const TMDB_REQUEST_MS = 3_000;
 
 /**
- * fetch for TMDB that gives up when the call's deadline passes or the request's own limit does: the request is
- * aborted and its promise rejects as TMDB unreachable.
+ * fetch for TMDB that gives up when the call's deadline passes or the request's own limit does, whether the headers
+ * or the body are late: the request is aborted and its promise rejects as TMDB unreachable. It resolves only once the
+ * whole body has arrived, with a Response holding it.
  */
 export function withDeadline(fetchImpl: typeof fetch, deadline: AbortSignal, perRequest: () => AbortSignal = () => AbortSignal.timeout(TMDB_REQUEST_MS)): typeof fetch {
   return ((input: RequestInfo | URL, init?: RequestInit) => {
@@ -100,9 +102,14 @@ export function withDeadline(fetchImpl: typeof fetch, deadline: AbortSignal, per
       deadline.addEventListener('abort', stop, { once: true });
       own.addEventListener('abort', stop, { once: true });
     });
-    const asked = fetchImpl(input, { ...init, signal: both.signal });
-    // a fetch that ignores the signal still gives up at the limit
-    return Promise.race([asked, stopped]).finally(() => {
+    // a fetch that ignores the signal still gives up at the limit; and the body is read inside the limits too, so a
+    // body that is slow to arrive is cut off as well (R3.2-3, round 1 of milestone 4): the answer handed on is whole
+    const whole = (async () => {
+      const res = await Promise.race([fetchImpl(input, { ...init, signal: both.signal }), stopped]);
+      const text = await Promise.race([res.text(), stopped]);
+      return new Response(res.status === 204 || res.status === 304 ? null : text, { status: res.status, statusText: res.statusText, headers: res.headers });
+    })();
+    return whole.finally(() => {
       deadline.removeEventListener('abort', stop);
       own.removeEventListener('abort', stop);
     });
@@ -263,7 +270,7 @@ export async function handle(req: ApiRequest, given: ApiDeps): Promise<ApiRespon
         ? 'top' in listing
           ? await topList(listing.kind, listing.page, deps.token(), deps.tmdbFetch)
           : await discover(listing.kind, listing.decade, listing.page, deps.token(), deps.tmdbFetch, listing.language)
-        : { items: await details(byId!.kind, byId!.ids, deps.token(), deps.tmdbFetch) };
+        : await details(byId!.kind, byId!.ids, deps.token(), deps.tmdbFetch);
       // The browser may keep the answer a day at most, and no shared cache at all (SPEC.md section 6, TMDB's terms).
       return json(200, body, 'GET', { 'cache-control': 'private, max-age=86400' });
     } catch (e) {
